@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { detectsCoverLetterRequest, prescore } from "../../src/lib/matching/heuristic";
+import { CvSchema, emptyProfile, type NormalisedJob } from "../../src/lib/types";
+
+const cv = CvSchema.parse({ skills: ["SQL", "Power BI", "Excel", "Python"].map((name, i) => ({ id: `s${i}`, name, category: "" })) });
+const profile = { ...emptyProfile(), targetTitles: ["Data Analyst"] };
+const job = (title: string, description: string): NormalisedJob => ({
+  source: "test", externalId: "1", url: null, title, company: "Acme", location: "Belfast", remote: "onsite", description, postedAt: new Date().toISOString(),
+});
+
+test("long requirement lists never reduce the score (wishlist, not checklist)", () => {
+  const short = prescore(job("Data Analyst", "Use SQL and Power BI."), profile, cv);
+  const long = prescore(
+    job("Data Analyst", "Use SQL and Power BI. Essential: 10 years Snowflake, dbt, Airflow, Kubernetes, Scala, a PhD, Mandarin, SAS, Looker, Spark."),
+    profile,
+    cv,
+  );
+  assert.ok(long.score >= short.score, `${long.score} < ${short.score}`);
+});
+
+test("title and skills drive relevance", () => {
+  const good = prescore(job("Senior Data Analyst", "SQL, Python and Power BI reporting."), profile, cv);
+  const bad = prescore(job("Chef de Partie", "Busy kitchen in Belfast."), profile, cv);
+  assert.ok(good.score > 60, String(good.score));
+  assert.ok(bad.score < 20, String(bad.score));
+});
+
+test("exclude keywords are the user's choice", () => {
+  const r = prescore(job("Data Analyst", "Commission only role."), { ...profile, excludeKeywords: ["commission only"] }, cv);
+  assert.ok(r.excluded);
+});
+
+test("cover letter detection", () => {
+  assert.ok(detectsCoverLetterRequest("Please send your CV and a covering letter to…"));
+  assert.ok(detectsCoverLetterRequest("Applicants must submit a supporting statement."));
+  assert.ok(!detectsCoverLetterRequest("Apply with your CV."));
+});

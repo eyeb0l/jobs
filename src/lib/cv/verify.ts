@@ -1,0 +1,131 @@
+import type { Cv } from "../types";
+import type { Flag, Statement } from "./doc-types";
+
+/** Map of citable id → the text it stands for (bullets carry their role context). */
+export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}): Map<string, string> {
+  const m = new Map<string, string>();
+  if (cv.headline) m.set("headline", cv.headline);
+  if (cv.summary) m.set("summary", cv.summary);
+  for (const e of cv.experience) {
+    const header = `${e.title} at ${e.employer} ${e.location} ${e.start} – ${e.end}`;
+    m.set(e.id, header);
+    for (const b of e.bullets) m.set(b.id, `${b.text} (${header})`);
+  }
+  for (const p of cv.projects) {
+    m.set(p.id, `${p.name} ${p.url}`);
+    for (const b of p.bullets) m.set(b.id, `${b.text} (project: ${p.name})`);
+  }
+  for (const e of cv.education) m.set(e.id, [e.qualification, e.institution, e.grade, e.start, e.end, e.details].join(" "));
+  for (const c of cv.certifications) m.set(c.id, [c.name, c.issuer, c.date].join(" "));
+  for (const s of cv.skills) m.set(s.id, s.name);
+  for (const l of cv.languages) m.set(l.id, `${l.name} ${l.level}`);
+  for (const f of cv.facts) m.set(f.id, f.text);
+  if (cv.interests) m.set("interests", cv.interests);
+  if (extra.job) m.set("job", extra.job);
+  if (extra.goals) m.set("goals", extra.goals);
+  return m;
+}
+
+const WORD_NUMBERS: Record<string, string> = {
+  one: "1", two: "2", three: "3", four: "4", five: "5", six: "6", seven: "7", eight: "8", nine: "9", ten: "10",
+  eleven: "11", twelve: "12", fifteen: "15", twenty: "20", thirty: "30", fifty: "50", hundred: "100", dozen: "12",
+};
+
+/** Numbers mentioned in text, normalised ("1,200" → "1200", "five" → "5"). */
+export function numbersIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) out.add(m[0].replace(/,/g, "").replace(/\.0+$/, ""));
+  for (const w of text.toLowerCase().match(/\b[a-z]+\b/g) ?? []) if (WORD_NUMBERS[w]) out.add(WORD_NUMBERS[w]);
+  return [...out];
+}
+
+const INFLATION_FAMILIES: [string, RegExp][] = [
+  ["led", /\b(led|lead|leads|leading|leader|leadership)\b/i],
+  ["managed", /\b(manage|managed|manages|managing|manager|management)\b/i],
+  ["headed", /\b(head|headed|heading)\b/i],
+  ["spearheaded", /\bspearhead(ed|ing|s)?\b/i],
+  ["owned", /\b(own|owned|owning|owner|ownership)\b/i],
+  ["directed", /\b(direct|directed|directing|director)\b/i],
+  ["architected", /\barchitect(ed|ing|ure)?\b/i],
+  ["founded", /\b(found|founded|founder|co-founded)\b/i],
+  ["oversaw", /\b(oversaw|oversee|oversees|overseeing|oversight)\b/i],
+  ["supervised", /\bsupervis(e|ed|es|ing|or)\b/i],
+  ["mentored", /\bmentor(ed|ing|s|ship)?\b/i],
+  ["expert", /\b(expert|expertise)\b/i],
+  ["senior", /\bsenior\b/i],
+];
+
+const COMMON_CAPS = new Set(
+  ("I A An The My Our This That These In On At For With And But Or As By From To Of Over Under During Across Within Since " +
+    "Dear Yours Kind Regards Sincerely Faithfully Hiring Manager Team Ltd UK NI CV Northern Ireland Belfast British English " +
+    "January February March April May June July August September October November December Present Current").split(" "),
+);
+
+/** Distinctive terms: capitalised words mid-sentence, acronyms, or tech-like tokens (C#, Node.js, ISO 27001). */
+export function distinctiveTerms(text: string): string[] {
+  const out = new Set<string>();
+  const sentences = text.split(/(?<=[.!?:;])\s+|\n+/);
+  for (const sentence of sentences) {
+    const words = sentence.match(/[A-Za-z][A-Za-z0-9+#.\-/&']*[A-Za-z0-9+#]|[A-Z]/g) ?? [];
+    words.forEach((w, i) => {
+      const clean = w.replace(/['’]s$/, "");
+      if (COMMON_CAPS.has(clean)) return;
+      const techy = /[+#]|\.[a-z]|[a-z][A-Z]|\d/.test(clean);
+      const acronym = /^[A-Z]{2,}$/.test(clean);
+      const capitalised = /^[A-Z]/.test(clean) && i > 0;
+      if (techy || acronym || capitalised) out.add(clean);
+    });
+  }
+  return [...out];
+}
+
+const has = (hay: string, needle: string) => hay.toLowerCase().includes(needle.toLowerCase());
+
+/**
+ * Deterministic checks that don't need a model:
+ * citations exist, numbers appear in cited facts, distinctive terms exist in the fact base,
+ * and claim strength (led/managed/…) isn't stronger than the cited facts.
+ */
+export function checkStatement(
+  s: Pick<Statement, "text" | "sourceIds">,
+  sources: Map<string, string>,
+  opts: { allowJobTerms: boolean },
+): Flag[] {
+  const flags: Flag[] = [];
+  const text = s.text.trim();
+  if (!text) return flags;
+  const known = s.sourceIds.filter((id) => sources.has(id));
+  const unknown = s.sourceIds.filter((id) => !sources.has(id));
+  if (!s.sourceIds.length) flags.push({ kind: "no_source", severity: "error", message: "No supporting fact cited." });
+  if (unknown.length)
+    flags.push({ kind: "unknown_source", severity: "error", message: `Cites facts that don't exist (${unknown.join(", ")}).` });
+
+  const cited = known.map((id) => sources.get(id)!).join("\n");
+  const factText = [...sources.entries()].filter(([k]) => k !== "job").map(([, v]) => v).join("\n");
+  const jobText = sources.get("job") ?? "";
+
+  const citedNums = new Set(numbersIn(cited));
+  const missingNums = numbersIn(text).filter((n) => !citedNums.has(n));
+  if (missingNums.length)
+    flags.push({
+      kind: "number",
+      severity: "error",
+      message: `Number${missingNums.length > 1 ? "s" : ""} ${missingNums.join(", ")} not found in the cited facts.`,
+    });
+
+  const novel = distinctiveTerms(text).filter((t) => !has(factText, t) && !(opts.allowJobTerms && has(jobText, t)));
+  if (novel.length) {
+    const fromJob = novel.filter((t) => has(jobText, t));
+    const other = novel.filter((t) => !has(jobText, t));
+    if (fromJob.length)
+      flags.push({ kind: "new_term", severity: "warning", message: `“${fromJob.join("”, “")}” comes from the job advert, not your CV.` });
+    if (other.length) flags.push({ kind: "new_term", severity: "warning", message: `“${other.join("”, “")}” isn't in your CV.` });
+  }
+
+  for (const [label, re] of INFLATION_FAMILIES) {
+    if (re.test(text) && !re.test(cited) && !(opts.allowJobTerms && known.includes("job") && re.test(jobText) && !/\b(I|my)\b/.test(text))) {
+      flags.push({ kind: "inflation", severity: "warning", message: `Says “${label}”, which the cited facts don't.` });
+    }
+  }
+  return flags;
+}

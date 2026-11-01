@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkStatement, distinctiveTerms, numbersIn, sourceMap } from "../../src/lib/cv/verify";
+import { CvSchema } from "../../src/lib/types";
+
+const cv = CvSchema.parse({
+  headline: "Data Analyst",
+  summary: "Analyst with experience in reporting and SQL.",
+  experience: [
+    {
+      id: "e1",
+      employer: "Ulster Bank",
+      title: "Data Analyst",
+      location: "Belfast",
+      start: "2021",
+      end: "Present",
+      bullets: [
+        { id: "b1", text: "Built weekly Power BI dashboards used by 40 branch managers." },
+        { id: "b2", text: "Helped with migration of reporting from Excel to SQL Server." },
+      ],
+    },
+  ],
+  skills: [{ id: "s1", name: "SQL", category: "" }, { id: "s2", name: "Power BI", category: "" }],
+});
+const sources = sourceMap(cv, { job: "We need someone with Tableau and Python who has led a team of 5." });
+
+test("supported rewording passes", () => {
+  const flags = checkStatement({ text: "Built weekly Power BI dashboards for 40 branch managers.", sourceIds: ["b1"] }, sources, { allowJobTerms: false });
+  assert.deepEqual(flags, []);
+});
+
+test("invented number is an error", () => {
+  const flags = checkStatement({ text: "Built Power BI dashboards used by 120 managers.", sourceIds: ["b1"] }, sources, { allowJobTerms: false });
+  assert.ok(flags.some((f) => f.kind === "number" && f.severity === "error"));
+});
+
+test("word numbers are compared too", () => {
+  const flags = checkStatement({ text: "Built dashboards used by forty managers and fifteen directors.", sourceIds: ["b1"] }, sources, { allowJobTerms: false });
+  assert.ok(flags.some((f) => f.kind === "number"));
+});
+
+test("terms from the job advert but not the CV are flagged", () => {
+  const flags = checkStatement({ text: "Built dashboards in Tableau and Python.", sourceIds: ["b1"] }, sources, { allowJobTerms: false });
+  const f = flags.find((x) => x.kind === "new_term");
+  assert.ok(f, "expected new_term flag");
+  assert.match(f!.message, /Tableau/);
+  assert.match(f!.message, /job advert/);
+});
+
+test("scope inflation is flagged", () => {
+  const flags = checkStatement({ text: "Led the migration of reporting from Excel to SQL Server.", sourceIds: ["b2"] }, sources, { allowJobTerms: false });
+  assert.ok(flags.some((f) => f.kind === "inflation"));
+});
+
+test("missing or unknown citations are errors", () => {
+  assert.ok(checkStatement({ text: "Did things.", sourceIds: [] }, sources, { allowJobTerms: false }).some((f) => f.kind === "no_source"));
+  assert.ok(checkStatement({ text: "Did things.", sourceIds: ["zzz"] }, sources, { allowJobTerms: false }).some((f) => f.kind === "unknown_source"));
+});
+
+test("cover letter may mention employer facts from the advert", () => {
+  const flags = checkStatement({ text: "The role calls for Tableau and Python.", sourceIds: ["job"] }, sources, { allowJobTerms: true });
+  assert.deepEqual(flags.filter((f) => f.kind === "new_term"), []);
+});
+
+test("helpers", () => {
+  assert.deepEqual(numbersIn("Saved £1,200 (15%) over five months"), ["1200", "15", "5"]);
+  assert.ok(distinctiveTerms("Worked with Node.js and C# at Kainos.").includes("Node.js"));
+  assert.ok(distinctiveTerms("Worked with Node.js and C# at Kainos.").includes("Kainos"));
+});

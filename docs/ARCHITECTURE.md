@@ -1,0 +1,54 @@
+# Architecture
+
+Next.js 16 (App Router, Server Actions) + React 19 + Tailwind 4, TypeScript, and Node 24's built-in `node:sqlite`. It is a single process: the UI, server actions, background scheduler and exports all run in one `next start` server.
+
+```
+src/
+  app/            pages (app)/…, auth pages, server actions, API routes (export, health)
+  components/     UI primitives, CV editor, document review editor
+  lib/
+    db.ts         SQLite + migrations           crypto.ts   AES-256-GCM, scrypt
+    auth.ts       passphrase + sessions         settings.ts typed config + encrypted secrets
+    profile.ts    profile + CV fact base        jobs.ts / applications.ts / documents.ts
+    location.ts   NI/ROI/UK/remote rules        matching/   heuristic prescore + AI assessment
+    sources/      Adzuna, Reed, Greenhouse, Lever, Ashby, Remotive, Himalayas, fetch orchestrator
+    ai/           model catalogue, provider-neutral structured calls, prompts
+    cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
+    import.ts     add-a-job from URL (ATS APIs → JSON-LD → AI extraction), SSRF-guarded
+    scheduler.ts  periodic fetch (instrumentation.ts)
+```
+
+## Security model
+
+- Loopback-only listener (`127.0.0.1:4850`), published with Tailscale Serve (HTTPS, tailnet only, no Funnel).
+- `proxy.ts` requires the `Tailscale-User-Login` header to match `JOBS_TAILSCALE_USERS`, so tagged devices and other tailnet users are rejected. The header can only be forged by processes on squiggle itself.
+- App passphrase (scrypt) → 30-day HttpOnly, Secure, SameSite=Lax session cookie stored as a SHA-256 hash. Login is throttled. Every page, action and route re-validates the session.
+- Field-level AES-256-GCM, with the field/record name bound as associated data. This covers the profile, CV (text, file and structure), notes, documents, fit assessments and API keys. The key lives in `~/.config/jobs/master.key`, outside the data directory. Job listings themselves are public data and stored in plain text.
+- Contact details (name, email, phone, postcode) are never sent to AI providers. Documents get them locally. OpenAI calls use `store: false`.
+- Untrusted text (adverts, pages, CVs) is fenced and labelled as data in prompts. Models have no tools.
+- URL import blocks private, loopback and tailnet addresses (including through redirects) and caps response size.
+
+## How "never invent" is enforced
+
+1. **Fact base.** The CV is parsed into stable-id facts (roles, bullets, skills, education, extra facts). Parsed items whose wording isn't found in the uploaded file are flagged for review.
+2. **Citations.** The model returns statements with `sourceIds`. Role titles, employers, dates, education and certifications are copied from the fact base by code, never by the model. Skills can only be picked by id.
+3. **Deterministic checks** (`cv/verify.ts`): uncited or unknown citations and numbers not in the cited facts are errors. Distinctive terms missing from the fact base, especially ones lifted from the advert, are warnings. So are stronger verbs than the source (led/managed/owned…).
+4. **AI fact-check** (separate task/model): it labels each statement supported, overstated or unsupported.
+5. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
+
+## Matching
+
+`prescore` (keywords) only rewards positive overlap (title similarity and your skills mentioned) and never penalises long requirement lists. It ranks jobs and gates which ones get an AI assessment (budget-capped per fetch). The AI rubric treats requirements as a wishlist and reserves `hardBlockers` for legal or licensing prerequisites.
+
+## Data model (SQLite)
+
+`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + match), `applications` + `application_events`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+
+## Roadmap hooks (auto-apply)
+
+The pieces auto-apply will need are already separate:
+
+- `applications.method` records how an application was made.
+- Documents are per-job and versioned, with "final" status as the approval gate.
+- `jobs.apply_url` is kept separately from the listing URL.
+- Model routing is per task, so an "apply agent" task can be added with its own model and budget.

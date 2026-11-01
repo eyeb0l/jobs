@@ -1,0 +1,301 @@
+import "server-only";
+import { newId, openJSON, sealJSON } from "./crypto";
+import { all, get, now, run } from "./db";
+import type { MatchResult } from "./matching/schema";
+import type { NormalisedJob, RemoteType, Triage } from "./types";
+
+export interface Job {
+  id: string;
+  source: string;
+  externalId: string | null;
+  url: string | null;
+  applyUrl: string | null;
+  title: string;
+  company: string | null;
+  location: string | null;
+  remote: RemoteType;
+  salaryMin: number | null;
+  salaryMax: number | null;
+  salaryCurrency: string | null;
+  salaryPeriod: string | null;
+  salaryText: string | null;
+  contractType: string | null;
+  description: string;
+  descriptionTruncated: boolean;
+  postedAt: string | null;
+  closingDate: string | null;
+  triage: Triage;
+  locationOk: boolean;
+  filterReason: string | null;
+  prescore: number | null;
+  matchScore: number | null;
+  matchVerdict: string | null;
+  matchModel: string | null;
+  matchedAt: string | null;
+  matchError: string | null;
+  coverLetterRequested: boolean | null;
+  createdAt: string;
+  updatedAt: string;
+  applicationStatus: string | null;
+}
+
+interface JobRow {
+  id: string;
+  source: string;
+  external_id: string | null;
+  url: string | null;
+  apply_url: string | null;
+  title: string;
+  company: string | null;
+  location: string | null;
+  remote: RemoteType;
+  salary_min: number | null;
+  salary_max: number | null;
+  salary_currency: string | null;
+  salary_period: string | null;
+  salary_text: string | null;
+  contract_type: string | null;
+  description: string;
+  description_truncated: number;
+  posted_at: string | null;
+  closing_date: string | null;
+  triage: Triage;
+  location_ok: number;
+  filter_reason: string | null;
+  prescore: number | null;
+  match_score: number | null;
+  match_verdict: string | null;
+  match_json: string | null;
+  match_model: string | null;
+  matched_at: string | null;
+  match_error: string | null;
+  cover_letter_requested: number | null;
+  created_at: string;
+  updated_at: string;
+  application_status?: string | null;
+}
+
+function toJob(r: JobRow): Job {
+  return {
+    id: r.id,
+    source: r.source,
+    externalId: r.external_id,
+    url: r.url,
+    applyUrl: r.apply_url,
+    title: r.title,
+    company: r.company,
+    location: r.location,
+    remote: r.remote,
+    salaryMin: r.salary_min,
+    salaryMax: r.salary_max,
+    salaryCurrency: r.salary_currency,
+    salaryPeriod: r.salary_period,
+    salaryText: r.salary_text,
+    contractType: r.contract_type,
+    description: r.description,
+    descriptionTruncated: !!r.description_truncated,
+    postedAt: r.posted_at,
+    closingDate: r.closing_date,
+    triage: r.triage,
+    locationOk: !!r.location_ok,
+    filterReason: r.filter_reason,
+    prescore: r.prescore,
+    matchScore: r.match_score,
+    matchVerdict: r.match_verdict,
+    matchModel: r.match_model,
+    matchedAt: r.matched_at,
+    matchError: r.match_error,
+    coverLetterRequested: r.cover_letter_requested === null ? null : !!r.cover_letter_requested,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    applicationStatus: r.application_status ?? null,
+  };
+}
+
+const norm = (s: string | null | undefined) =>
+  (s ?? "")
+    .toLowerCase()
+    .replace(/\b(ltd|limited|plc|inc|llc|group|uk|ni|the)\b/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+export function fingerprintOf(j: Pick<NormalisedJob, "company" | "title">): string {
+  return `${norm(j.company)}|${norm(j.title)}`;
+}
+
+export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "url" | "title" | "company">): string {
+  if (j.externalId) return `${j.source}:${j.externalId}`;
+  if (j.url) return `url:${j.url.replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase()}`;
+  return `manual:${newId()}`;
+}
+
+/** Returns the existing job id if this listing (or an obvious cross-source duplicate) is already stored. */
+export function findDuplicate(j: NormalisedJob): string | null {
+  const byKey = get<{ id: string }>("SELECT id FROM jobs WHERE dedupe_key = ?", dedupeKeyOf(j));
+  if (byKey) return byKey.id;
+  if (!j.company) return null;
+  const since = new Date(Date.now() - 45 * 86400_000).toISOString();
+  return get<{ id: string }>("SELECT id FROM jobs WHERE fingerprint = ? AND created_at >= ?", fingerprintOf(j), since)?.id ?? null;
+}
+
+export function insertJob(
+  j: NormalisedJob,
+  meta: { triage?: Triage; locationOk: boolean; filterReason: string | null; prescore: number | null; coverLetterRequested: boolean | null },
+): string {
+  const id = newId();
+  const ts = now();
+  run(
+    `INSERT INTO jobs (id, source, external_id, url, apply_url, title, company, location, remote, salary_min, salary_max,
+      salary_currency, salary_period, salary_text, contract_type, description, description_truncated, posted_at, closing_date,
+      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    id,
+    j.source,
+    j.externalId,
+    j.url,
+    j.applyUrl ?? j.url,
+    j.title.slice(0, 300),
+    j.company?.slice(0, 200) ?? null,
+    j.location?.slice(0, 300) ?? null,
+    j.remote,
+    j.salaryMin ?? null,
+    j.salaryMax ?? null,
+    j.salaryCurrency ?? null,
+    j.salaryPeriod ?? null,
+    j.salaryText ?? null,
+    j.contractType ?? null,
+    j.description.slice(0, 60_000),
+    j.descriptionTruncated ? 1 : 0,
+    j.postedAt ?? null,
+    j.closingDate ?? null,
+    dedupeKeyOf(j),
+    fingerprintOf(j),
+    meta.triage ?? "new",
+    meta.locationOk ? 1 : 0,
+    meta.filterReason,
+    meta.prescore,
+    meta.coverLetterRequested === null ? null : meta.coverLetterRequested ? 1 : 0,
+    ts,
+    ts,
+  );
+  return id;
+}
+
+export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
+  const map: Record<string, unknown> = {
+    title: j.title,
+    company: j.company,
+    location: j.location,
+    remote: j.remote,
+    url: j.url,
+    apply_url: j.applyUrl,
+    salary_text: j.salaryText,
+    salary_min: j.salaryMin,
+    salary_max: j.salaryMax,
+    contract_type: j.contractType,
+    description: j.description,
+    closing_date: j.closingDate,
+  };
+  const entries = Object.entries(map).filter(([, v]) => v !== undefined);
+  if (!entries.length) return;
+  run(
+    `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
+    ...(entries.map(([, v]) => v) as (string | number | null)[]),
+    now(),
+    id,
+  );
+}
+
+const SELECT = `SELECT j.*, a.status AS application_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id`;
+
+export function getJob(id: string): (Job & { match: MatchResult | null }) | null {
+  const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
+  if (!row) return null;
+  return { ...toJob(row), match: openJSON<MatchResult>(row.match_json, `job.match:${id}`) };
+}
+
+export interface JobFilter {
+  view?: "new" | "saved" | "dismissed" | "all";
+  q?: string;
+  source?: string;
+  minScore?: number;
+  sort?: "score" | "recent";
+  limit?: number;
+}
+
+export function listJobs(f: JobFilter = {}): Job[] {
+  const where: string[] = ["j.location_ok = 1"];
+  const params: (string | number)[] = [];
+  if (f.view && f.view !== "all") {
+    where.push("j.triage = ?");
+    params.push(f.view);
+  }
+  if (f.view === "new") where.push("a.id IS NULL");
+  if (f.q) {
+    where.push("(j.title LIKE ? OR j.company LIKE ? OR j.location LIKE ?)");
+    const like = `%${f.q}%`;
+    params.push(like, like, like);
+  }
+  if (f.source) {
+    where.push("j.source = ?");
+    params.push(f.source);
+  }
+  if (f.minScore) {
+    where.push("COALESCE(j.match_score, j.prescore, 0) >= ?");
+    params.push(f.minScore);
+  }
+  const order =
+    f.sort === "recent"
+      ? "COALESCE(j.posted_at, j.created_at) DESC"
+      : "COALESCE(j.match_score, j.prescore * 0.8, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
+  return all<JobRow>(`${SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, f.limit ?? 200).map(toJob);
+}
+
+export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "unscored", number> {
+  const r = get<Record<string, number>>(
+    `SELECT
+      SUM(CASE WHEN j.triage = 'new' AND a.id IS NULL THEN 1 ELSE 0 END) AS new,
+      SUM(CASE WHEN j.triage = 'saved' THEN 1 ELSE 0 END) AS saved,
+      SUM(CASE WHEN j.triage = 'dismissed' THEN 1 ELSE 0 END) AS dismissed,
+      COUNT(*) AS "all",
+      SUM(CASE WHEN j.match_score IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
+     FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.location_ok = 1`,
+  );
+  return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0 };
+}
+
+export function setTriage(id: string, triage: Triage) {
+  run("UPDATE jobs SET triage = ?, updated_at = ? WHERE id = ?", triage, now(), id);
+}
+
+export function deleteJob(id: string) {
+  run("DELETE FROM jobs WHERE id = ?", id);
+}
+
+export function saveMatch(id: string, match: MatchResult, model: string, coverLetterRequested: boolean) {
+  run(
+    `UPDATE jobs SET match_score = ?, match_verdict = ?, match_json = ?, match_model = ?, matched_at = ?, match_error = NULL,
+       cover_letter_requested = ?, updated_at = ? WHERE id = ?`,
+    Math.max(0, Math.min(100, Math.round(match.score))),
+    match.verdict,
+    sealJSON(match, `job.match:${id}`),
+    model,
+    now(),
+    coverLetterRequested ? 1 : 0,
+    now(),
+    id,
+  );
+}
+
+export function saveMatchError(id: string, error: string) {
+  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
+}
+
+export function unscoredCandidates(minPrescore: number, limit: number): Job[] {
+  return all<JobRow>(
+    `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL
+       AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`,
+    minPrescore,
+    limit,
+  ).map(toJob);
+}

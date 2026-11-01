@@ -1,0 +1,26 @@
+[Unit]
+Description=Jobs — personal job search dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/iris/.t3/projects/jobs
+Environment=NODE_ENV=production
+Environment=PATH=/home/iris/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=JOBS_DIST_DIR=.next-prod
+Environment=JOBS_DATA_DIR=/home/iris/.local/share/jobs
+Environment=JOBS_KEY_FILE=/home/iris/.config/jobs/master.key
+Environment=JOBS_SECURE_COOKIES=1
+Environment=JOBS_ALLOWED_ORIGINS=squiggle.spaniel-delta.ts.net:4850
+Environment=JOBS_TAILSCALE_USERS=eyeb0l@github
+ExecStart=/home/iris/.local/bin/node /home/iris/.t3/projects/jobs/node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 4850
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

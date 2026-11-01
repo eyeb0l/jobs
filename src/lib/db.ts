@@ -1,0 +1,189 @@
+import "server-only";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { dataDir } from "./env";
+
+const MIGRATIONS: string[] = [
+  /* 1: initial schema */ `
+  CREATE TABLE auth (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    passphrase_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE sessions (
+    token_hash TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    user_agent TEXT
+  );
+  CREATE TABLE settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE cv (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    structured TEXT,
+    raw_text TEXT,
+    file_name TEXT,
+    file_mime TEXT,
+    file_data TEXT,
+    parse_report TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE jobs (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    external_id TEXT,
+    url TEXT,
+    apply_url TEXT,
+    title TEXT NOT NULL,
+    company TEXT,
+    location TEXT,
+    remote TEXT NOT NULL DEFAULT 'unknown',
+    salary_min REAL,
+    salary_max REAL,
+    salary_currency TEXT,
+    salary_period TEXT,
+    salary_text TEXT,
+    contract_type TEXT,
+    description TEXT NOT NULL DEFAULT '',
+    description_truncated INTEGER NOT NULL DEFAULT 0,
+    posted_at TEXT,
+    closing_date TEXT,
+    dedupe_key TEXT NOT NULL UNIQUE,
+    fingerprint TEXT NOT NULL,
+    triage TEXT NOT NULL DEFAULT 'new',
+    location_ok INTEGER NOT NULL DEFAULT 1,
+    filter_reason TEXT,
+    prescore REAL,
+    match_score REAL,
+    match_verdict TEXT,
+    match_json TEXT,
+    match_model TEXT,
+    matched_at TEXT,
+    match_error TEXT,
+    cover_letter_requested INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX jobs_fingerprint ON jobs (fingerprint);
+  CREATE INDEX jobs_triage ON jobs (triage, location_ok);
+  CREATE TABLE applications (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL UNIQUE REFERENCES jobs (id) ON DELETE CASCADE,
+    status TEXT NOT NULL,
+    applied_at TEXT,
+    method TEXT,
+    next_action TEXT,
+    next_action_at TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE application_events (
+    id TEXT PRIMARY KEY,
+    application_id TEXT NOT NULL REFERENCES applications (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX events_app ON application_events (application_id, created_at);
+  CREATE TABLE documents (
+    id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL REFERENCES jobs (id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    content TEXT NOT NULL,
+    model TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX documents_job ON documents (job_id, created_at);
+  CREATE TABLE fetch_runs (
+    id TEXT PRIMARY KEY,
+    trigger TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    status TEXT NOT NULL,
+    summary TEXT,
+    error TEXT
+  );
+  CREATE TABLE ai_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    task TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd REAL NOT NULL DEFAULT 0,
+    ok INTEGER NOT NULL,
+    error TEXT
+  );
+  `,
+];
+
+const g = globalThis as unknown as { __jobsDb?: DatabaseSync };
+
+function openDb(): DatabaseSync {
+  const dir = dataDir();
+  fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, "jobs.db");
+  const db = new DatabaseSync(/*turbopackIgnore: true*/ file);
+  for (const f of [file, `${file}-wal`, `${file}-shm`]) {
+    if (fs.existsSync(/*turbopackIgnore: true*/ f)) fs.chmodSync(/*turbopackIgnore: true*/ f, 0o600);
+  }
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+  db.exec("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)");
+  const row = db.prepare("SELECT version FROM schema_version").get() as { version: number } | undefined;
+  let version = row?.version ?? 0;
+  if (!row) db.prepare("INSERT INTO schema_version (version) VALUES (0)").run();
+  while (version < MIGRATIONS.length) {
+    db.exec("BEGIN");
+    try {
+      db.exec(MIGRATIONS[version]!);
+      version += 1;
+      db.prepare("UPDATE schema_version SET version = ?").run(version);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  }
+  return db;
+}
+
+export function db(): DatabaseSync {
+  if (!g.__jobsDb) g.__jobsDb = openDb();
+  return g.__jobsDb;
+}
+
+type Params = SQLInputValue[];
+export const all = <T>(sql: string, ...params: Params) => db().prepare(sql).all(...params) as T[];
+export const get = <T>(sql: string, ...params: Params) => db().prepare(sql).get(...params) as T | undefined;
+export const run = (sql: string, ...params: Params) => db().prepare(sql).run(...params);
+
+export function tx<T>(fn: () => T): T {
+  const d = db();
+  d.exec("BEGIN IMMEDIATE");
+  try {
+    const out = fn();
+    d.exec("COMMIT");
+    return out;
+  } catch (err) {
+    d.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export const now = () => new Date().toISOString();

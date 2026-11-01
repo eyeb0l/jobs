@@ -1,0 +1,120 @@
+import "server-only";
+import { z } from "zod";
+import { open, seal } from "./crypto";
+import { get, now, run } from "./db";
+import { DEFAULT_MODEL, TASKS, type Task } from "./ai/models";
+
+const effort = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
+const route = z.object({ model: z.string().min(1), effort });
+
+const routeDefaults = Object.fromEntries(
+  (Object.keys(TASKS) as Task[]).map((t) => [t, { model: DEFAULT_MODEL, effort: TASKS[t].defaultEffort }]),
+) as Record<Task, z.infer<typeof route>>;
+
+export const ConfigSchema = z.object({
+  ai: z
+    .object({
+      routes: z
+        .record(z.string(), route)
+        .default(routeDefaults)
+        .transform((r) => ({ ...routeDefaults, ...r }) as Record<Task, z.infer<typeof route>>),
+      autoScore: z.boolean().default(true),
+      maxAutoScorePerRun: z.number().int().min(0).max(200).default(25),
+      minPrescoreForAI: z.number().min(0).max(100).default(20),
+      autoVerify: z.boolean().default(true),
+      monthlyBudgetUsd: z.number().min(0).default(20),
+    })
+    .prefault({}),
+  search: z
+    .object({
+      keywords: z.array(z.string()).default([]),
+      location: z.string().default("Belfast"),
+      radiusMiles: z.number().int().min(0).max(200).default(30),
+      includeRemote: z.boolean().default(true),
+      includeROI: z.boolean().default(false),
+      maxAgeDays: z.number().int().min(1).max(90).default(21),
+    })
+    .prefault({}),
+  sources: z
+    .object({
+      adzuna: z.object({ enabled: z.boolean().default(false), appId: z.string().default("") }).prefault({}),
+      reed: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+      greenhouse: z.object({ enabled: z.boolean().default(false), boards: z.array(z.string()).default([]) }).prefault({}),
+      lever: z.object({ enabled: z.boolean().default(false), boards: z.array(z.string()).default([]) }).prefault({}),
+      ashby: z.object({ enabled: z.boolean().default(false), boards: z.array(z.string()).default([]) }).prefault({}),
+      remotive: z.object({ enabled: z.boolean().default(true) }).prefault({}),
+      himalayas: z.object({ enabled: z.boolean().default(true) }).prefault({}),
+    })
+    .prefault({}),
+  schedule: z
+    .object({
+      enabled: z.boolean().default(true),
+      intervalHours: z.number().int().min(1).max(168).default(6),
+    })
+    .prefault({}),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+
+export function getConfig(): Config {
+  const row = get<{ value: string }>("SELECT value FROM settings WHERE key = 'config'");
+  const raw = row ? JSON.parse(row.value) : {};
+  const parsed = ConfigSchema.safeParse(raw);
+  return parsed.success ? parsed.data : ConfigSchema.parse({});
+}
+
+export function saveConfig(update: (c: Config) => Config | void) {
+  const current = getConfig();
+  const next = update(current) ?? current;
+  const valid = ConfigSchema.parse(next);
+  run(
+    `INSERT INTO settings (key, value, updated_at) VALUES ('config', ?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    JSON.stringify(valid),
+    now(),
+  );
+}
+
+export const SECRET_NAMES = ["openai_api_key", "anthropic_api_key", "adzuna_app_key", "reed_api_key"] as const;
+export type SecretName = (typeof SECRET_NAMES)[number];
+
+export function getSecret(name: SecretName): string | null {
+  const envName = name.toUpperCase();
+  const row = get<{ value: string }>("SELECT value FROM settings WHERE key = ?", `secret:${name}`);
+  if (row) return open(row.value, `secret:${name}`);
+  // Allow environment variables as a fallback (e.g. OPENAI_API_KEY) — handy for ops.
+  return process.env[envName] || null;
+}
+
+export function setSecret(name: SecretName, value: string | null) {
+  if (!value) {
+    run("DELETE FROM settings WHERE key = ?", `secret:${name}`);
+    return;
+  }
+  run(
+    `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    `secret:${name}`,
+    seal(value, `secret:${name}`),
+    now(),
+  );
+}
+
+export function secretHint(name: SecretName): string | null {
+  const v = getSecret(name);
+  if (!v) return null;
+  return v.length > 8 ? `…${v.slice(-4)}` : "set";
+}
+
+export function getMeta(key: string): string | null {
+  return get<{ value: string }>("SELECT value FROM settings WHERE key = ?", `meta:${key}`)?.value ?? null;
+}
+export function setMeta(key: string, value: string) {
+  run(
+    `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    `meta:${key}`,
+    value,
+    now(),
+  );
+}
