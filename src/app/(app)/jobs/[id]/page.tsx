@@ -278,7 +278,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     <li key={d.id}>
                       <Link href={`/documents/${d.id}`} className="flex items-center justify-between gap-3 py-3 text-[0.9rem] hover:text-accent">
                         <span>
-                          {d.kind === "cv" ? "Tailored CV" : "Cover letter"}
+                          {d.content.kind === "cv" ? `Tailored CV${(d.content.draft ?? 1) > 1 ? ` · draft ${d.content.draft}` : ""}` : "Cover letter"}
                           <span className="block text-[0.78rem] text-faint">{formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
                         </span>
                         {d.status === "final" ? <Badge tone="good">Final</Badge> : flags ? <Badge tone="warn">{flags} to check</Badge> : <Badge>Draft</Badge>}

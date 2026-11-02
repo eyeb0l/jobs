@@ -4,13 +4,13 @@ import { aiAvailable, generateStructured } from "../ai/client";
 import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, jobBlock } from "../ai/prompts";
 import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
-import { createDocument } from "../documents";
+import { createDocument, getDocument, listDocuments } from "../documents";
 import { getJob } from "../jobs";
 import { getConfig } from "../settings";
-import { cvIsEmpty, getCv, getProfile } from "../profile";
+import { cvIsEmpty, getCv, getProfile, saveCv } from "../profile";
 import type { Cv, Profile } from "../types";
-import type { CoverLetter, DocHeader, Statement, TailoredCv } from "./doc-types";
-import { statementsOf } from "./doc-types";
+import type { Clarification, CoverLetter, DocHeader, Statement, TailoredCv } from "./doc-types";
+import { clarificationText, profileFactText, statementsOf } from "./doc-types";
 import { checkStatement, sourceMap } from "./verify";
 
 const StatementSchema = z.object({
@@ -29,9 +29,15 @@ const TailorSchema = z.object({
   ),
   projects: z.array(z.object({ projectId: z.string(), bullets: z.array(StatementSchema) })),
   skillIds: z.array(z.string()).describe("Skill ids most relevant to the role, most relevant first (max 18)"),
-  notes: z
+  extraSkills: z
+    .array(z.object({ name: z.string(), sourceId: z.string() }))
+    .describe("Skills the candidate names in <candidate_answers> that aren't in the skills list, citing the answer id. Empty if none."),
+  notes: z.array(z.string()).describe("Short notes for the candidate: what you emphasised and why"),
+  gaps: z
     .array(z.string())
-    .describe("Short notes for the candidate: what you emphasised, and advert asks the CV doesn't evidence (to add only if true)"),
+    .describe(
+      "Requirements or strong asks in the advert that the fact base doesn't evidence, each a short phrase the candidate can answer, e.g. 'Tableau (desirable)' or 'Experience managing a team'. Most important first, max 8. Leave out any the candidate has already answered.",
+    ),
 });
 
 const CoverLetterSchema = z.object({
@@ -127,23 +133,64 @@ Return one result per statement id. ${UNTRUSTED_NOTE}`,
   return meta;
 }
 
-function mockTailor(cv: Cv): z.infer<typeof TailorSchema> {
+function mockTailor(cv: Cv, answers: Clarification[]): z.infer<typeof TailorSchema> {
   return {
     headline: { text: cv.headline || cv.experience[0]?.title || "", sourceIds: cv.headline ? ["headline"] : cv.experience[0] ? [cv.experience[0].id] : [] },
     summary: { text: cv.summary, sourceIds: cv.summary ? ["summary"] : [] },
     experience: cv.experience.map((e, i) => ({
       experienceId: e.id,
-      bullets: e.bullets.slice(0, i === 0 ? 5 : 3).map((b) => ({ text: b.text, sourceIds: [b.id] })),
+      bullets: [
+        ...(i === 0 ? answers.map((a) => ({ text: a.text, sourceIds: [a.id] })) : []),
+        ...e.bullets.slice(0, i === 0 ? 5 : 3).map((b) => ({ text: b.text, sourceIds: [b.id] })),
+      ],
     })),
     projects: cv.projects.map((p) => ({ projectId: p.id, bullets: p.bullets.slice(0, 2).map((b) => ({ text: b.text, sourceIds: [b.id] })) })),
     skillIds: cv.skills.slice(0, 12).map((s) => s.id),
-    notes: ["Mock tailoring: bullets copied from your CV unchanged."],
+    extraSkills: [],
+    notes: [answers.length ? "Mock tailoring: your answers were added to your most recent role." : "Mock tailoring: bullets copied from your CV unchanged."],
+    gaps: answers.length ? [] : ["Tableau (desirable)"],
   };
 }
 
-export async function tailorCv(jobId: string): Promise<string> {
+/** Answers not already in the fact base (ones saved to the profile keep their id there, so aren't repeated). */
+const notInFacts = (cv: Cv, answers: Clarification[]) => answers.filter((a) => !cv.facts.some((f) => f.id === a.id));
+
+/** Clarifications become facts so citations, the fact-checker and the deterministic checks treat them like the CV. */
+function withAnswers(cv: Cv, answers: Clarification[]): Cv {
+  const extra = notInFacts(cv, answers);
+  return extra.length ? { ...cv, facts: [...cv.facts, ...extra.map((c) => ({ id: c.id, text: clarificationText(c) }))] } : cv;
+}
+
+function answersBlock(cv: Cv, all: Clarification[]): string {
+  const answers = notInFacts(cv, all);
+  if (!answers.length) return "";
+  return `<candidate_answers>
+True facts the candidate added after reading an earlier draft, mostly in answer to gaps you listed. Cite them by id like any other fact.
+${answers.map((c) => `  [${c.id}] ${clarificationText(c)}`).join("\n")}
+</candidate_answers>\n\n`;
+}
+
+/** The previous draft as plain text, so a revision builds on it rather than starting over. */
+function previousDraftBlock(prev: TailoredCv): string {
+  const line = (s: Statement) => `${s.text}${s.origin === "user" ? "  (written by the candidate)" : ""}`;
+  const out = [`Headline: ${line(prev.headline)}`, `Profile: ${line(prev.summary)}`];
+  for (const e of prev.experience) {
+    out.push(`ROLE [${e.experienceId}] ${e.title} — ${e.employer}`);
+    for (const b of e.bullets) out.push(`  - ${line(b)}`);
+  }
+  for (const p of prev.projects) {
+    out.push(`PROJECT [${p.projectId}] ${p.name}`);
+    for (const b of p.bullets) out.push(`  - ${line(b)}`);
+  }
+  out.push(`Skills: ${prev.skills.join(", ")}`);
+  return `<previous_draft>\n${out.join("\n")}\n</previous_draft>\n\n`;
+}
+
+async function generateCv(jobId: string, opts: { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   if (!aiAvailable("cv_tailor")) throw new Error("Add an API key for the CV-tailoring model in Settings.");
+  const { answers, previous } = opts;
+  const revising = !!previous;
   const { data, model } = await generateStructured({
     task: "cv_tailor",
     schema: TailorSchema,
@@ -153,14 +200,27 @@ export async function tailorCv(jobId: string): Promise<string> {
 ${UK_CONTEXT}
 
 ${GROUNDING_RULES}
+For rule 5, list those asks in gaps rather than notes, phrased so the candidate can say whether and how they meet each one.
 
 UK CV conventions: reverse-chronological; a short personal profile at the top; achievement-focused bullets starting with a past-tense verb (present tense for a current role); no photo, date of birth, marital status or "References available on request"; aim for two pages. Include every role from the fact base (gaps in employment history raise questions), but give older or less relevant roles fewer bullets. Only include projects if relevant.
-${profile.writingNotes ? `\nThe candidate's writing preferences: ${profile.writingNotes}` : ""}
+${
+  notInFacts(cv, answers).length
+    ? `
+<candidate_answers> holds things the candidate told you after reading a draft.
+- Put each answer where it does most good: in the profile, as a bullet under the role it relates to (only if the answer says or clearly implies which role), and in extraSkills if it names a skill or tool.
+- Use only what the candidate actually says. Don't upgrade "some exposure" to "experience", or "at university" to a job. If an answer says they don't meet a requirement, leave it out.`
+    : ""
+}${
+  revising
+    ? `
+This is a revision of <previous_draft>. Start from it: keep its wording and structure where it still works, since the goal is to work the new answers in, not to rewrite from scratch. Keep statements marked "(written by the candidate)" as they are unless an answer belongs in that statement.`
+    : ""
+}${profile.writingNotes ? `\nThe candidate's writing preferences: ${profile.writingNotes}` : ""}
 
 ${UNTRUSTED_NOTE}`,
-    input: `<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${jobBlock(job)}`,
+    input: `<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${previous ? previousDraftBlock(previous) : ""}${jobBlock(job)}`,
     maxOutputTokens: 12000,
-    mock: () => mockTailor(cv),
+    mock: () => mockTailor(cv, answers.filter((a) => !previous?.clarifications?.some((c) => c.id === a.id))),
   });
 
   // Assemble: role metadata, education etc. always come from the fact base, never the model.
@@ -168,8 +228,16 @@ ${UNTRUSTED_NOTE}`,
   const projectsOut = new Map(data.projects.map((p) => [p.projectId, p]));
   const skillById = new Map(cv.skills.map((s) => [s.id, s.name]));
   const chosenSkills = data.skillIds.map((id) => skillById.get(id)).filter((s): s is string => !!s);
+  // A new skill is kept only if the candidate wrote that name in the answer it cites.
+  const answerById = new Map(answers.map((a) => [a.id, a.text.toLowerCase()]));
+  const extraSkills = data.extraSkills
+    .map((s) => ({ name: s.name.trim(), answer: answerById.get(s.sourceId) }))
+    .filter((s) => s.name && s.answer?.includes(s.name.toLowerCase()) && !chosenSkills.some((c) => c.toLowerCase() === s.name.toLowerCase()))
+    .map((s) => s.name);
+  const skills = chosenSkills.length ? chosenSkills : cv.skills.map((s) => s.name);
   const doc: TailoredCv = {
     kind: "cv",
+    draft: (previous?.draft ?? 1) + (revising ? 1 : 0),
     header: headerFrom(profile),
     headline: stmt(data.headline),
     summary: stmt(data.summary),
@@ -187,22 +255,57 @@ ${UNTRUSTED_NOTE}`,
     projects: cv.projects
       .filter((p) => projectsOut.has(p.id))
       .map((p) => ({ projectId: p.id, name: p.name, url: p.url, bullets: projectsOut.get(p.id)!.bullets.map((b) => stmt(b)) })),
-    skills: chosenSkills.length ? chosenSkills : cv.skills.map((s) => s.name),
+    skills: [...new Set([...skills, ...extraSkills])],
     education: cv.education.map(({ qualification, institution, start, end, grade, details }) => ({ qualification, institution, start, end, grade, details })),
     certifications: cv.certifications.map(({ name, issuer, date }) => ({ name, issuer, date })),
     languages: cv.languages.map(({ name, level }) => ({ name, level })),
     interests: cv.interests,
     notes: data.notes,
+    gaps: data.gaps.map((g) => g.trim()).filter(Boolean).slice(0, 8),
+    clarifications: answers,
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
-  doc.verification = await verify(statementsOf(doc), sourceMap(cv), false);
+  doc.verification = await verify(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
   const id = createDocument(jobId, doc, model);
-  logDocumentEvent(jobId, "Tailored CV created");
+  logDocumentEvent(jobId, revising ? `Tailored CV draft ${doc.draft} created` : "Tailored CV created");
   return id;
+}
+
+export function tailorCv(jobId: string): Promise<string> {
+  return generateCv(jobId, { answers: latestClarifications(jobId), previous: null });
+}
+
+/**
+ * Write the next draft of a tailored CV, adding facts the candidate says the draft missed.
+ * Earlier answers for the same draft chain are kept, so nothing told to the writer is lost.
+ * Answers marked saveToProfile are added to the CV's additional facts once the draft succeeds.
+ */
+export async function reviseCv(documentId: string, input: { about: string | null; text: string; saveToProfile?: boolean }[]): Promise<string> {
+  const prev = getDocument(documentId);
+  if (!prev || prev.content.kind !== "cv") throw new Error("Document not found.");
+  const fresh: Clarification[] = input
+    .map((a) => ({ id: `you-${newId().slice(0, 8)}`, about: a.about?.trim() || null, text: a.text.trim(), ...(a.saveToProfile ? { savedToProfile: true } : {}) }))
+    .filter((a) => a.text);
+  if (!fresh.length) throw new Error("Tell the writer at least one thing first.");
+  const id = await generateCv(prev.jobId, { answers: [...(prev.content.clarifications ?? []), ...fresh], previous: prev.content });
+  // Saved after the draft so a failed generation doesn't leave facts behind (and a retry can't duplicate them).
+  const toSave = fresh.filter((a) => a.savedToProfile);
+  if (toSave.length) {
+    const { cv } = getCv();
+    saveCv({ ...cv, facts: [...cv.facts, ...toSave.map((a) => ({ id: a.id, text: profileFactText(a) }))] });
+  }
+  return id;
+}
+
+/** What the candidate has told the writer for this job, from the newest tailored CV that has any. */
+export function latestClarifications(jobId: string): Clarification[] {
+  for (const d of listDocuments(jobId)) if (d.content.kind === "cv" && d.content.clarifications?.length) return d.content.clarifications;
+  return [];
 }
 
 export async function writeCoverLetter(jobId: string): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
+  const answers = latestClarifications(jobId);
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
   const { data, model } = await generateStructured({
     task: "cover_letter",
@@ -223,7 +326,7 @@ Cover letter specifics:
 ${profile.writingNotes ? `\nThe candidate's writing preferences: ${profile.writingNotes}` : ""}
 
 ${UNTRUSTED_NOTE}`,
-    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${jobBlock(job)}`,
+    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${jobBlock(job)}`,
     maxOutputTokens: 8000,
     mock: () => ({
       recipientName: null,
@@ -250,7 +353,7 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
-  doc.verification = await verify(doc.paragraphs, sourceMap(cv, { job: job.description, goals: profile.goals }), true);
+  doc.verification = await verify(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: job.description, goals: profile.goals }), true);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, "Cover letter created");
   return id;

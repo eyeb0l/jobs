@@ -31,8 +31,28 @@ export interface DocHeader {
   links: string[];
 }
 
+/**
+ * Something the candidate told the writer after reading a draft: a true fact the CV didn't show.
+ * Citable by id like any fact-base entry, and carried forward to later drafts for the same job.
+ */
+export interface Clarification {
+  id: string;
+  /** The advert requirement it answers, as the writer phrased it; null for free-form extra info. */
+  about: string | null;
+  /** The candidate's own words. */
+  text: string;
+  /** Also added to the CV's additional facts (same id), so other jobs can use it. */
+  savedToProfile?: boolean;
+}
+
 export interface TailoredCv {
   kind: "cv";
+  /** 1 for the first draft; each "second draft" increments it. Missing on older documents. */
+  draft?: number;
+  /** Advert asks the fact base didn't evidence, for the candidate to answer. */
+  gaps?: string[];
+  /** Everything the candidate has told the writer for this job so far. */
+  clarifications?: Clarification[];
   header: DocHeader;
   headline: Statement;
   summary: Statement;
@@ -90,4 +110,14 @@ export function unresolvedFlags(doc: DocContent): number {
 
 export function warningCount(doc: DocContent): number {
   return statementsOf(doc).filter((s) => !s.acknowledged && s.origin === "ai" && s.flags.length > 0).length;
+}
+
+/** How a clarification reads when saved to the CV's additional facts, where it must stand on its own. */
+export function profileFactText(c: Pick<Clarification, "about" | "text">): string {
+  return c.about ? `${c.about}: ${c.text}` : c.text;
+}
+
+/** How a clarification reads in the fact base and to the fact-checker: the question and the candidate's answer together. */
+export function clarificationText(c: Pick<Clarification, "about" | "text">): string {
+  return c.about ? `Asked about “${c.about}”, the candidate says: ${c.text}` : `The candidate says: ${c.text}`;
 }

@@ -22,7 +22,7 @@ E2E_ARTIFACT_DIR=artifacts/e2e pnpm test:e2e
 ```
 
 - Playwright starts its own `next dev` on `127.0.0.1:3247` (override with `E2E_PORT`) with a fresh `.data/e2e-<port>` directory, `JOBS_AI_PROVIDER=mock` (no API spend), `JOBS_SCHEDULER=off`, and all real keys cleared. It never touches production data.
-- Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → add job → assess → tailor CV → PDF/DOCX export → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, which also asserts no horizontal overflow).
+- Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → add job → assess → tailor CV → PDF/DOCX export → answer a gap and write draft 2 → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, including the tailored CV page, which also asserts no horizontal overflow).
 - One worker. Each test fails on browser console errors, page errors, failed requests or 5xx responses (`browser-health.json` is written per test). The one ignored message is Playwright's own injected script being blocked inside the sandboxed, script-free document preview iframe.
 - Screenshots go to `$E2E_ARTIFACT_DIR/screens/`, with traces retained on failure: `pnpm exec playwright show-trace <dir>/trace.zip`. Inspect the PNGs before making visual claims.
 
