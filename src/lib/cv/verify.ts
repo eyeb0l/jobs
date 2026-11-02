@@ -129,3 +129,24 @@ export function checkStatement(
   }
   return flags;
 }
+
+/**
+ * Skills the writer wants to add that aren't on the CV's skills list. Each must cite a candidate-written
+ * source (a job-local answer or a saved additional fact) whose text names the skill, and not repeat a chosen skill.
+ */
+export function groundedExtraSkills(
+  proposed: { name: string; sourceId: string }[],
+  candidateText: Map<string, string>,
+  chosen: string[],
+): string[] {
+  const out: string[] = [];
+  const seen = new Set(chosen.map((c) => c.toLowerCase()));
+  for (const s of proposed) {
+    const name = s.name.trim();
+    const key = name.toLowerCase();
+    if (!name || seen.has(key) || !candidateText.get(s.sourceId)?.toLowerCase().includes(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}

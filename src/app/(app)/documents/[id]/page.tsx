@@ -37,8 +37,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
   for (const l of cv.languages) sources[l.id] = `${l.name} ${l.level}`.trim();
   if (cv.interests) sources.interests = cv.interests;
   if (profile.goals) sources.goals = profile.goals;
-  if (doc.content.kind === "cv")
-    for (const c of doc.content.clarifications ?? []) sources[c.id] = `You told the writer${c.about ? ` (about “${c.about}”)` : ""}: ${c.text}`;
+  for (const c of doc.content.clarifications ?? []) sources[c.id] = `You told the writer${c.about ? ` (about “${c.about}”)` : ""}: ${c.text}`;
   const draft = doc.content.kind === "cv" ? (doc.content.draft ?? 1) : 1;
 
   const quotable = [

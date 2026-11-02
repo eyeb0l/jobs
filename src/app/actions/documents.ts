@@ -22,12 +22,14 @@ const statement = z.object({
 const header = z.object({ name: z.string(), email: z.string(), phone: z.string(), location: z.string(), links: z.array(z.string()) });
 const verification = z.object({ deterministic: z.boolean(), aiModel: z.string().nullable(), aiError: z.string().nullable(), checkedAt: z.string() });
 
+const clarifications = z.array(z.object({ id: z.string(), about: z.string().nullable(), text: z.string(), savedToProfile: z.boolean().optional() })).optional();
+
 const DocSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cv"),
     draft: z.number().int().positive().optional(),
     gaps: z.array(z.string()).optional(),
-    clarifications: z.array(z.object({ id: z.string(), about: z.string().nullable(), text: z.string(), savedToProfile: z.boolean().optional() })).optional(),
+    clarifications,
     header,
     headline: statement,
     summary: statement,
@@ -51,6 +53,7 @@ const DocSchema = z.discriminatedUnion("kind", [
     paragraphs: z.array(statement),
     signOff: z.string(),
     notes: z.array(z.string()),
+    clarifications,
     verification,
   }),
 ]);

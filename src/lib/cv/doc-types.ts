@@ -85,6 +85,8 @@ export interface CoverLetter {
   paragraphs: Statement[];
   signOff: string;
   notes: string[];
+  /** What the candidate had told the writer for this job when the letter was written. */
+  clarifications?: Clarification[];
   verification: VerificationMeta;
 }
 

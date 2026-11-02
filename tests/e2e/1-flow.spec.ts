@@ -117,6 +117,9 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
   await page.getByLabel("Tableau (desirable)").fill(answer);
   await page.getByRole("checkbox", { name: "Also add to my CV's additional facts" }).first().check();
+  // Left unsaved: it lives only on this job's drafts and documents.
+  const unsaved = "Ran weekly SQL training sessions for new starters.";
+  await page.getByLabel("Anything else the writer should know?").fill(unsaved);
   await page.getByRole("button", { name: "Write draft 2" }).click();
   await expect(page).not.toHaveURL(draft1);
   await expect(page.getByRole("heading", { name: "Tailored CV · draft 2" })).toBeVisible();
@@ -139,6 +142,11 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await page.getByRole("button", { name: "Write cover letter" }).click();
   await expect(page.getByRole("heading", { name: "Cover letter" })).toBeVisible();
   await expect(page.getByLabel("Paragraph 1", { exact: true })).toHaveValue(/Data Analyst role at Acme Analytics/);
+  // A paragraph citing a job-local (unsaved) answer still shows that answer as its source.
+  const answerPara = page.locator("div.group", { has: page.locator("textarea", { hasText: unsaved }) });
+  await answerPara.getByRole("button", { name: "Based on 1 fact" }).click();
+  await expect(answerPara.getByText(`You told the writer: ${unsaved}`)).toBeVisible();
+  await expect(page.getByText(/Unknown fact/)).toHaveCount(0);
   await expect(page.locator("iframe[title='Document preview']")).toBeVisible();
   await shot(page, "document-letter", info.project.name);
 });

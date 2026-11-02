@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkStatement, distinctiveTerms, numbersIn, sourceMap } from "../../src/lib/cv/verify";
+import { checkStatement, distinctiveTerms, groundedExtraSkills, numbersIn, sourceMap } from "../../src/lib/cv/verify";
 import { CvSchema } from "../../src/lib/types";
 
 const cv = CvSchema.parse({
@@ -66,4 +66,29 @@ test("helpers", () => {
   assert.deepEqual(numbersIn("Saved £1,200 (15%) over five months"), ["1200", "15", "5"]);
   assert.ok(distinctiveTerms("Worked with Node.js and C# at Kainos.").includes("Node.js"));
   assert.ok(distinctiveTerms("Worked with Node.js and C# at Kainos.").includes("Kainos"));
+});
+
+test("extra skills: a saved profile fact can back a skill for another job", () => {
+  const text = new Map([["you-abc", "Tableau (desirable): Used Tableau for client dashboards on a placement."]]);
+  assert.deepEqual(groundedExtraSkills([{ name: "Tableau", sourceId: "you-abc" }], text, ["SQL"]), ["Tableau"]);
+});
+
+test("extra skills: dropped unless the cited text names them, and never duplicated", () => {
+  const text = new Map([
+    ["f1", "Ran weekly SQL training for new starters."],
+    ["you-1", "Used dbt on a side project."],
+  ]);
+  const out = groundedExtraSkills(
+    [
+      { name: "Python", sourceId: "f1" }, // not in the cited fact
+      { name: "Looker", sourceId: "missing" }, // cites nothing real
+      { name: "sql", sourceId: "f1" }, // already chosen
+      { name: "dbt", sourceId: "you-1" },
+      { name: "DBT", sourceId: "you-1" }, // repeat
+      { name: "  ", sourceId: "you-1" },
+    ],
+    text,
+    ["SQL"],
+  );
+  assert.deepEqual(out, ["dbt"]);
 });
