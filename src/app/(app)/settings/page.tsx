@@ -1,15 +1,17 @@
 import { changePassphraseAction } from "@/app/actions/auth";
-import { saveAiAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
+import { revokeExtensionTokenAction, saveAiAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
+import { ExtensionConnect } from "@/components/extension-connect";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Tabs } from "@/components/tabs";
 import { Badge, Card, Field, Input, Notice, PageHeader, Section, Select, Textarea } from "@/components/ui";
 import { monthSpendUsd } from "@/lib/ai/client";
 import { MODELS, TASKS, modelInfo, type Task } from "@/lib/ai/models";
+import { listApiTokens } from "@/lib/api-tokens";
 import { all } from "@/lib/db";
 import { dataDir, isMockAI, keyFile } from "@/lib/env";
 import { getConfig, secretHint } from "@/lib/settings";
 import { recentRuns, searchKeywords, SOURCE_LABELS } from "@/lib/sources";
-import { formatDate } from "@/lib/text";
+import { formatDate, relativeDays } from "@/lib/text";
 
 export const metadata = { title: "Settings" };
 
@@ -61,13 +63,14 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="max-w-4xl pb-16">
-      <PageHeader eyebrow="Configuration" title="Settings" description="AI models and keys, where jobs come from, and security." />
+      <PageHeader eyebrow="Configuration" title="Settings" description="AI models and keys, where jobs come from, the browser extension, and security." />
       <div className="mt-6">
         <Tabs
           active={tab}
           items={[
             { key: "ai", label: "AI models", href: "/settings?tab=ai" },
             { key: "sources", label: "Job sources", href: "/settings?tab=sources" },
+            { key: "extension", label: "Browser extension", href: "/settings?tab=extension" },
             { key: "security", label: "Security and data", href: "/settings?tab=security" },
           ]}
         />
@@ -307,6 +310,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </>
       )}
 
+      {tab === "extension" && <ExtensionTab />}
+
       {tab === "security" && (
         <>
           <Section title="How your data is protected">
@@ -343,5 +348,62 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </>
       )}
     </div>
+  );
+}
+
+function ExtensionTab() {
+  const tokens = listApiTokens();
+  return (
+    <>
+      <Section title="Save jobs from any site" description="A Chrome extension that reads the job advert you're looking at, including on sites that block the link importer (LinkedIn, Indeed and so on), and adds it to your saved jobs.">
+        <ol className="flex list-decimal flex-col gap-3 pl-5 text-[0.92rem] text-ink-2">
+          <li>
+            <a href="/api/extension/download" className="font-medium text-ink underline">
+              Download the extension
+            </a>{" "}
+            and unzip it.
+          </li>
+          <li>
+            In Chrome (or Edge, Brave or Arc), open <code className="text-[0.85em]">chrome://extensions</code>, turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and choose the <code className="text-[0.85em]">jobs-extension</code> folder.
+          </li>
+          <li>Create a connection code below and paste it into the extension. It asks for one the first time you click it.</li>
+          <li>
+            On any job advert, click the extension (or press <kbd className="rounded border border-line-strong px-1 text-[0.8em]">Alt</kbd>+<kbd className="rounded border border-line-strong px-1 text-[0.8em]">Shift</kbd>+<kbd className="rounded border border-line-strong px-1 text-[0.8em]">J</kbd>), check the title, employer and location, and press <strong>Save to Jobs</strong>. On busy pages, highlight the advert text first.
+          </li>
+        </ol>
+        <p className="mt-4 text-[0.84rem] text-muted">
+          The extension only reads a page when you click it. It uses the page&apos;s structured job data where there is any, and otherwise the advert text, read with your extraction model. Your device must be on your tailnet to reach this app.
+        </p>
+      </Section>
+
+      <Section title="Connect a browser" className="border-t border-line">
+        <ExtensionConnect />
+      </Section>
+
+      <Section title="Connected browsers" description="Each one has its own code, which can only add jobs. It can't read your profile, CV or documents." className="border-t border-line">
+        {tokens.length ? (
+          <ul className="divide-y divide-line rounded-[8px] border border-line bg-surface">
+            {tokens.map((t) => (
+              <li key={t.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="text-[0.94rem] font-medium">{t.name}</div>
+                  <div className="text-[0.8rem] text-muted">
+                    Connected {formatDate(t.createdAt)} · {t.lastUsedAt ? `last used ${relativeDays(t.lastUsedAt)}` : "not used yet"}
+                  </div>
+                </div>
+                <form action={revokeExtensionTokenAction}>
+                  <input type="hidden" name="id" value={t.id} />
+                  <SubmitButton variant="danger" size="sm" pendingText="Disconnecting…">
+                    Disconnect
+                  </SubmitButton>
+                </form>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-[0.9rem] text-muted">No browsers connected yet.</p>
+        )}
+      </Section>
+    </>
   );
 }

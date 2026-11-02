@@ -111,10 +111,18 @@ function ldLocation(jp: LD): string | null {
 
 export function parseJobPosting(html: string, pageUrl: string): NormalisedJob | null {
   const scripts = [...html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)];
-  for (const m of scripts) {
+  return jobFromJsonLd(
+    scripts.map((m) => m[1]!),
+    pageUrl,
+  );
+}
+
+/** The first schema.org JobPosting found in a list of JSON-LD blocks (raw script contents). */
+export function jobFromJsonLd(blocks: string[], pageUrl: string): NormalisedJob | null {
+  for (const block of blocks) {
     let data: unknown;
     try {
-      data = JSON.parse(m[1]!.trim());
+      data = JSON.parse(block.trim());
     } catch {
       continue;
     }
@@ -213,7 +221,7 @@ Copy wording verbatim; never invent details. Use null when something isn't state
 }
 
 /** Company ATS links can be read from the provider's public API, which is more reliable than the page. */
-async function importFromAts(url: URL): Promise<NormalisedJob | null> {
+export async function importFromAts(url: URL): Promise<NormalisedJob | null> {
   const parts = url.pathname.split("/").filter(Boolean);
   let jobs: NormalisedJob[] | null = null;
   let id: string | undefined;

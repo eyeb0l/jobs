@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+
+process.env.JOBS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-unit-"));
+process.env.JOBS_AI_PROVIDER = "";
+for (const k of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
+
+const { canonicalJobUrl } = await import("../../src/lib/job-url");
+const { dedupeKeyOf } = await import("../../src/lib/jobs");
+const { CaptureSchema, jobFromCapture, saveImportedJob } = await import("../../src/lib/capture");
+const { createApiToken, listApiTokens, revokeApiToken, tokenFromRequest } = await import("../../src/lib/api-tokens");
+const { zip } = await import("../../src/lib/zip");
+
+const ADVERT = "We are hiring a Data Analyst in Belfast. You will build Power BI dashboards, write SQL and work with stakeholders across the business. Salary £35,000.";
+
+test("canonicalJobUrl drops tracking and maps LinkedIn/Indeed search views to the advert", () => {
+  assert.equal(canonicalJobUrl("https://www.linkedin.com/jobs/search/?currentJobId=4012345678&keywords=analyst&trk=public"), "https://www.linkedin.com/jobs/view/4012345678/");
+  assert.equal(canonicalJobUrl("https://uk.linkedin.com/jobs/view/data-analyst-at-acme-4012345678?refId=abc&trackingId=x"), "https://www.linkedin.com/jobs/view/4012345678/");
+  assert.equal(canonicalJobUrl("https://uk.indeed.com/jobs?q=analyst&l=Belfast&vjk=0a1b2c3d4e5f"), "https://uk.indeed.com/viewjob?jk=0a1b2c3d4e5f");
+  assert.equal(canonicalJobUrl("https://acme.example/careers/42?utm_source=x&gh_jid=99#apply"), "https://acme.example/careers/42?gh_jid=99");
+  assert.equal(canonicalJobUrl("not a url"), "not a url");
+});
+
+test("dedupe key keeps query parameters that identify the job", () => {
+  const key = (url: string) => dedupeKeyOf({ source: "manual", externalId: null, url, title: "", company: null });
+  assert.notEqual(key("https://uk.indeed.com/viewjob?jk=aaa"), key("https://uk.indeed.com/viewjob?jk=bbb"));
+  assert.equal(key("https://Acme.example/Jobs/42/?utm_campaign=x"), key("https://acme.example/jobs/42"));
+});
+
+test("capture prefers structured data, and fields typed in the extension win", async () => {
+  const ld = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: "Senior Data Analyst",
+    description: `<p>${ADVERT} ${ADVERT}</p>`,
+    hiringOrganization: { name: "Acme Analytics" },
+    jobLocation: { address: { addressLocality: "Belfast", addressRegion: "Northern Ireland" } },
+  });
+  const c = CaptureSchema.parse({ url: "https://acme.example/jobs/1?utm_source=li", jsonLd: [ld], text: "nav junk", fields: { title: "", company: "", location: "Belfast (hybrid)" } });
+  const job = await jobFromCapture(c);
+  assert.equal(job.title, "Senior Data Analyst");
+  assert.equal(job.company, "Acme Analytics");
+  assert.equal(job.location, "Belfast (hybrid)");
+  assert.equal(job.url, "https://acme.example/jobs/1");
+  assert.match(job.description, /Power BI dashboards/);
+  assert.equal(job.source, "manual");
+});
+
+test("capture without AI or structured data keeps the text as-is and needs a title", async () => {
+  const base = { url: "https://boards.example/job/7", text: ADVERT, selection: true };
+  await assert.rejects(jobFromCapture(CaptureSchema.parse(base)), /job title/);
+  const job = await jobFromCapture(CaptureSchema.parse({ ...base, fields: { title: "Data Analyst", company: "Acme", location: "" } }));
+  assert.equal(job.title, "Data Analyst");
+  assert.equal(job.company, "Acme");
+  assert.equal(job.description, ADVERT);
+  await assert.rejects(jobFromCapture(CaptureSchema.parse({ ...base, text: "too short", fields: { title: "X" } })), /Not enough advert text/);
+  assert.equal(CaptureSchema.safeParse({ url: "javascript:alert(1)" }).success, false);
+});
+
+test("saving the same captured advert twice returns the existing job", async () => {
+  const c = CaptureSchema.parse({ url: "https://boards.example/job/8?ref=feed", text: ADVERT, fields: { title: "BI Analyst", company: "Ulster Widgets" } });
+  const first = saveImportedJob(await jobFromCapture(c));
+  const again = saveImportedJob(await jobFromCapture({ ...c, url: "https://boards.example/job/8" }));
+  assert.equal(first.duplicate, false);
+  assert.equal(again.duplicate, true);
+  assert.equal(again.id, first.id);
+});
+
+test("extension tokens are stored hashed, checked from the bearer header and revocable", () => {
+  const { id, token } = createApiToken("Test Chrome");
+  assert.match(token, /^jobs_ext_[\w-]{43}$/);
+  const req = (auth?: string) => new Request("http://x/api/extension/status", { headers: auth ? { authorization: auth } : {} });
+  assert.equal(tokenFromRequest(req(`Bearer ${token}`))?.name, "Test Chrome");
+  assert.equal(tokenFromRequest(req(`Bearer ${token}x`)), null);
+  assert.equal(tokenFromRequest(req()), null);
+  assert.ok(listApiTokens().some((t) => t.id === id && t.lastUsedAt));
+  revokeApiToken(id);
+  assert.equal(tokenFromRequest(req(`Bearer ${token}`)), null);
+});
+
+test("zip output is readable by unzip", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-zip-"));
+  const file = path.join(dir, "t.zip");
+  const big = Buffer.from("hello world\n".repeat(200));
+  fs.writeFileSync(file, zip([{ name: "ext/manifest.json", data: Buffer.from('{"a":1}') }, { name: "ext/big.txt", data: big }]));
+  const out = execFileSync("unzip", ["-t", file]).toString();
+  assert.match(out, /No errors detected/);
+  assert.equal(execFileSync("unzip", ["-p", file, "ext/big.txt"]).toString(), big.toString());
+});

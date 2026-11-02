@@ -3,6 +3,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import { revalidatePath } from "next/cache";
+import { createApiToken, listApiTokens, revokeApiToken } from "@/lib/api-tokens";
 import { requireAuth } from "@/lib/auth";
 import { TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
 import { getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
@@ -117,4 +118,21 @@ export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<
   }
   revalidatePath("/settings");
   return r(true, "Sources saved.");
+}
+
+export type TokenResult = { ok: boolean; message?: string; token?: string; name?: string; at?: number } | null;
+
+export async function createExtensionTokenAction(_: TokenResult, fd: FormData): Promise<TokenResult> {
+  await requireAuth();
+  const name = String(fd.get("name") ?? "").trim() || "Chrome";
+  if (listApiTokens().length >= 20) return { ok: false, message: "Disconnect a browser you no longer use first.", at: Date.now() };
+  const { token } = createApiToken(name);
+  revalidatePath("/settings");
+  return { ok: true, token, name, at: Date.now() };
+}
+
+export async function revokeExtensionTokenAction(fd: FormData) {
+  await requireAuth();
+  revokeApiToken(String(fd.get("id") ?? ""));
+  revalidatePath("/settings");
 }

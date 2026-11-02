@@ -1,0 +1,203 @@
+import { chromium, type BrowserContext, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, login, shot, test } from "./helpers";
+
+// Loads the real extension (unzipped from the app's own download) into headless Chromium and
+// drives it against pages served from fake job sites.
+
+const ADVERT = `About the role
+Acme Analytics is hiring a Senior Data Analyst to lead reporting for our Belfast office.
+You will build Power BI dashboards, write SQL against our warehouse and present insight to directors.
+Essential: SQL, Power BI, stakeholder communication. Desirable: dbt, Azure.
+Hybrid working, two days a week in Belfast city centre. Salary £45,000 to £52,000.`;
+
+const STRUCTURED_PAGE = `<!doctype html><html><head><title>Senior Data Analyst | Acme Careers</title>
+<script type="application/ld+json">${JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "JobPosting",
+  title: "Senior Data Analyst",
+  description: ADVERT.replace(/\n/g, "<br>"),
+  hiringOrganization: { "@type": "Organization", name: "Acme Analytics" },
+  jobLocation: { "@type": "Place", address: { addressLocality: "Belfast", addressRegion: "Northern Ireland", addressCountry: "GB" } },
+  datePosted: "2026-10-28",
+})}</script></head>
+<body><nav>Home · Careers · Contact</nav><main><h1>Senior Data Analyst</h1><p>${ADVERT.replace(/\n/g, "</p><p>")}</p></main></body></html>`;
+
+const SELECTION = `We're looking for a Reporting Analyst to own our weekly KPI pack.
+You'll automate reporting in Python and SQL, and look after our Power BI estate.
+Must have: SQL, Python. Nice to have: Power BI, Azure Data Factory.
+This is a permanent role with flexible hours.`;
+
+const BOARD_PAGE = `<!doctype html><html><head><title>Reporting Analyst - Ulster Widgets | Board</title></head>
+<body><header>Board · Sign in · Post a job</header>
+<aside><ul><li>Other job: Barista</li><li>Other job: Driver</li></ul></aside>
+<div class="job"><h1>Reporting Analyst</h1><div class="company-name">Ulster Widgets</div><div class="job-location">Belfast</div>
+<div id="jobDescriptionText"><p id="advert">${SELECTION.replace(/\n/g, " ")}</p><p>Recommended for you: 40 more jobs.</p></div></div></body></html>`;
+
+/** Chrome derives an unpacked extension's ID from the manifest "key", so the test can predict it. */
+function extensionKey() {
+  const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const der = publicKey.export({ type: "spki", format: "der" });
+  const id = [...crypto.createHash("sha256").update(der).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+  return { key: der.toString("base64"), id };
+}
+
+function watch(p: Page, errors: string[], allow: RegExp[] = []) {
+  p.on("console", (m) => {
+    if (m.type() === "error" && !allow.some((a) => a.test(m.text()))) errors.push(`console: ${m.text()}`);
+  });
+  p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+}
+
+test("browser extension: connect, capture from any site, revoke", async ({ page, baseURL }, info) => {
+  test.setTimeout(150_000);
+  const project = info.project.name;
+
+  // Unauthenticated callers get nothing; CORS is only offered to extension origins.
+  const anon = page.request;
+  expect((await anon.get("/api/extension/download")).status()).toBe(401);
+  expect((await anon.get("/api/extension/status")).status()).toBe(401);
+  expect((await anon.post("/api/extension/capture", { data: {} })).status()).toBe(401);
+  const pre = await anon.fetch("/api/extension/capture", { method: "OPTIONS", headers: { Origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" } });
+  expect(pre.status()).toBe(204);
+  expect(pre.headers()["access-control-allow-origin"]).toBe("chrome-extension://abcdefghijklmnopabcdefghijklmnop");
+  const evil = await anon.fetch("/api/extension/status", { method: "OPTIONS", headers: { Origin: "https://evil.example" } });
+  expect(evil.headers()["access-control-allow-origin"]).toBeUndefined();
+
+  // Create a connection code and download the extension from Settings.
+  await login(page);
+  await page.goto("/settings?tab=extension");
+  await expect(page.getByRole("heading", { name: "Save jobs from any site" })).toBeVisible();
+  await expect(page.getByText("No browsers connected yet.")).toBeVisible();
+  await page.getByLabel("Name this browser").fill("Test Chrome");
+  await page.getByRole("button", { name: "Create connection code" }).click();
+  const codeBox = page.getByLabel("Connection code");
+  await expect(codeBox).toHaveValue(new RegExp(`^${baseURL}#jobs_ext_[\\w-]{43}$`));
+  const code = await codeBox.inputValue();
+  await expect(page.getByText("not used yet")).toBeVisible();
+  await shot(page, "settings-extension", project);
+
+  const download = await page.request.get("/api/extension/download");
+  expect(download.status()).toBe(200);
+  expect(download.headers()["content-disposition"]).toMatch(/jobs-extension-\d+\.\d+\.\d+\.zip/);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-ext-e2e-"));
+  fs.writeFileSync(path.join(tmp, "ext.zip"), await download.body());
+  execFileSync("unzip", ["-q", path.join(tmp, "ext.zip"), "-d", tmp]);
+  const extDir = path.join(tmp, "jobs-extension");
+  // Test-only manifest changes: a fixed ID, and up-front host access standing in for the
+  // activeTab grant a real toolbar click gives (headless tests can't click the toolbar).
+  const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
+  const { key, id } = extensionKey();
+  fs.writeFileSync(path.join(extDir, "manifest.json"), JSON.stringify({ ...manifest, key, host_permissions: ["<all_urls>"] }));
+
+  let ctx: BrowserContext | undefined;
+  const errors: string[] = [];
+  try {
+    ctx = await chromium.launchPersistentContext(path.join(tmp, "profile"), {
+      channel: "chromium",
+      headless: true,
+      viewport: { width: 1280, height: 900 },
+      args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
+    });
+    await ctx.route("https://careers.acme.test/**", (r) => r.fulfill({ contentType: "text/html", body: STRUCTURED_PAGE }));
+    await ctx.route("https://jobs.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: BOARD_PAGE }));
+    const ext = `chrome-extension://${id}`;
+
+    // Before connecting, the popup asks you to connect.
+    const popup = await ctx.newPage();
+    watch(popup, errors, [/401 \(Unauthorized\)/]);
+    await popup.setViewportSize({ width: 360, height: 560 });
+    await popup.goto(`${ext}/popup.html`);
+    await expect(popup.getByRole("button", { name: "Connect to Jobs" })).toBeVisible();
+
+    // Connect with the code.
+    const options = await ctx.newPage();
+    watch(options, errors, [/401 \(Unauthorized\)/]); // the deliberate wrong-code attempt
+    await options.goto(`${ext}/options.html`);
+    await options.getByLabel("Connection code").fill("not a code");
+    await options.getByRole("button", { name: "Connect" }).click();
+    await expect(options.getByText("That doesn't look like a connection code")).toBeVisible();
+    await options.getByLabel("Connection code").fill(code.replace(/.$/, "x"));
+    await options.getByRole("button", { name: "Connect" }).click();
+    await expect(options.getByText("Jobs didn't accept that code")).toBeVisible();
+    await options.getByLabel("Connection code").fill(code);
+    await options.getByRole("button", { name: "Connect" }).click();
+    await expect(options.getByText("Connected to Jobs as “Test Chrome”")).toBeVisible();
+    await expect(options.getByText(baseURL!)).toBeVisible();
+    await shot(options, "extension-options", project);
+
+    type Chrome = { tabs: { query(q: { url: string }): Promise<{ id?: number }[]> } };
+    const tabIdFor = (urlPattern: string) => options.evaluate(async (u) => (await (globalThis as unknown as { chrome: Chrome }).chrome.tabs.query({ url: u }))[0]!.id!, urlPattern);
+
+    // 1. A careers page with structured JobPosting data.
+    const site = await ctx.newPage();
+    watch(site, errors);
+    await site.goto("https://careers.acme.test/jobs/123?utm_source=linkedin");
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/*")}`);
+    await expect(popup.getByLabel("Job title")).toHaveValue("Senior Data Analyst");
+    await expect(popup.getByLabel("Employer")).toHaveValue("Acme Analytics");
+    await expect(popup.getByLabel("Location")).toHaveValue("Belfast, Northern Ireland");
+    await expect(popup.getByText("Job data found")).toBeVisible();
+    await shot(popup, "extension-popup-form", project);
+    await popup.getByRole("button", { name: "Save to Jobs" }).click();
+    await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
+    await expect(popup.getByRole("heading", { name: "Senior Data Analyst" })).toBeVisible();
+    await expect(popup.getByText("Acme Analytics · Belfast, Northern Ireland")).toBeVisible();
+    await shot(popup, "extension-popup-saved", project);
+
+    // Opening it again on the same advert recognises it (tracking parameters ignored).
+    await site.goto("https://careers.acme.test/jobs/123?utm_source=email#top");
+    await popup.reload();
+    await expect(popup.getByText("This job is already in Jobs.")).toBeVisible();
+    await expect(popup.getByText("Saved", { exact: true })).toBeVisible();
+    await shot(popup, "extension-popup-existing", project);
+
+    // 2. A board page with no structured data: highlight the advert, fix the location, save.
+    const board = await ctx.newPage();
+    watch(board, errors);
+    await board.goto("https://jobs.board.test/jobs?vjk=abc123&q=analyst");
+    await board.evaluate(() => {
+      const r = document.createRange();
+      r.selectNodeContents(document.getElementById("advert")!);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+    });
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://jobs.board.test/*")}`);
+    await expect(popup.getByLabel("Job title")).toHaveValue("Reporting Analyst");
+    await expect(popup.getByLabel("Employer")).toHaveValue("Ulster Widgets");
+    await expect(popup.getByLabel("Location")).toHaveValue("Belfast");
+    await expect(popup.getByText("Your selection")).toBeVisible();
+    await popup.getByLabel("Location").fill("Belfast (hybrid)");
+    await popup.getByRole("button", { name: "Save to Jobs" }).click();
+    await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
+    await expect(popup.getByText("Ulster Widgets · Belfast (hybrid)")).toBeVisible();
+
+    // Both jobs are in the app; the board job has the selected advert only, not the page clutter.
+    await page.goto("/jobs?view=saved");
+    await expect(page.getByRole("link", { name: "Senior Data Analyst" }).first()).toBeVisible();
+    await page.getByRole("link", { name: "Reporting Analyst" }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Reporting Analyst" })).toBeVisible();
+    await expect(page.getByText("Belfast (hybrid)").first()).toBeVisible();
+    await expect(page.getByText("own our weekly KPI pack").first()).toBeVisible();
+    await expect(page.getByText("Recommended for you")).toHaveCount(0);
+    await expect(page.getByText("Other job: Barista")).toHaveCount(0);
+
+    // 3. Disconnecting in Settings stops the code working.
+    await page.goto("/settings?tab=extension");
+    await expect(page.getByText(/last used today/)).toBeVisible();
+    await page.getByRole("button", { name: "Disconnect" }).click();
+    await expect(page.getByText("No browsers connected yet.")).toBeVisible();
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/*")}`);
+    await expect(popup.getByText("This browser isn't connected")).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Connection settings" })).toBeVisible();
+    await shot(popup, "extension-popup-revoked", project);
+  } finally {
+    await ctx?.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  expect(errors, "extension console errors").toEqual([]);
+});

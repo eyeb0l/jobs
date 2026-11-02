@@ -5,12 +5,11 @@ import { redirect } from "next/navigation";
 import { aiAvailable } from "@/lib/ai/client";
 import { addNote, setStatus, updateApplicationDetails } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
+import { saveImportedJob } from "@/lib/capture";
 import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
-import { deleteJob, findDuplicate, getJob, insertJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
+import { deleteJob, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
-import { detectsCoverLetterRequest, prescore } from "@/lib/matching/heuristic";
-import { getCv, getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
 import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
 import { inferRemote } from "@/lib/sources/http";
@@ -68,18 +67,7 @@ export async function assessBatchAction(_: ActionResult): Promise<ActionResult> 
   return r(res.failed === 0, `${res.scored} assessed${res.failed ? `, ${res.failed} failed (${res.errors[0]})` : ""}.`);
 }
 
-function createJob(j: NormalisedJob): string {
-  const dup = findDuplicate({ ...j, source: "manual" });
-  if (dup && j.url) return dup;
-  const p = prescore(j, getProfile(), getCv().cv);
-  return insertJob(j, {
-    triage: "saved",
-    locationOk: true,
-    filterReason: null,
-    prescore: p.score,
-    coverLetterRequested: detectsCoverLetterRequest(j.description) || null,
-  });
-}
+const createJob = (j: NormalisedJob) => saveImportedJob(j).id;
 
 async function afterCreate(id: string): Promise<never> {
   revalidatePath("/", "layout");

@@ -131,6 +131,15 @@ const MIGRATIONS: string[] = [
     error TEXT
   );
   `,
+  /* 2: browser-extension tokens */ `
+  CREATE TABLE api_tokens (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    last_used_at TEXT
+  );
+  `,
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

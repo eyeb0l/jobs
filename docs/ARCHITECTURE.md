@@ -15,7 +15,10 @@ src/
     ai/           model catalogue, provider-neutral structured calls, prompts
     cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
     import.ts     add-a-job from URL (ATS APIs → JSON-LD → AI extraction), SSRF-guarded
+    capture.ts    add-a-job from a page captured by the browser extension
+    api-tokens.ts per-browser extension tokens          job-url.ts  canonical advert URLs (dedupe)
     scheduler.ts  periodic fetch (instrumentation.ts)
+extension/        Chrome MV3 extension (plain JS, no build step), served zipped at /api/extension/download
 ```
 
 ## Security model
@@ -27,6 +30,7 @@ src/
 - Contact details (name, email, phone, postcode) are never sent to AI providers. Documents get them locally. OpenAI calls use `store: false`.
 - Untrusted text (adverts, pages, CVs) is fenced and labelled as data in prompts. Models have no tools.
 - URL import blocks private, loopback and tailnet addresses (including through redirects) and caps response size.
+- **Browser extension.** Each connected browser has its own token (`jobs_ext_…`, shown once, stored as a SHA-256 hash, revocable in Settings). Tokens work only on `/api/extension/status` and `/api/extension/capture`, which `proxy.ts` exempts from the cookie check. The Tailscale identity check still applies, and the route handlers require the bearer token. A token can add a job and say whether a URL is already saved. Nothing else. CORS is offered only to `chrome-extension://` origins, and no cookie is involved, so web pages can't use these endpoints. The extension has `activeTab` + `scripting` + `storage` only. It reads a page only when you click it, and asks for host access to the app's own origin when you connect. If you decline, requests fall back to CORS. Captured page content is untrusted and goes through the same fenced extraction prompt as pasted adverts. Request bodies are capped at 2 MB.
 
 ## How "never invent" is enforced
 
