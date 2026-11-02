@@ -11,7 +11,7 @@ import { cvIsEmpty, getCv, getProfile, saveCv } from "../profile";
 import type { Cv, Profile } from "../types";
 import type { Clarification, CoverLetter, DocHeader, Statement, TailoredCv } from "./doc-types";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
-import { checkStatement, sourceMap } from "./verify";
+import { checkStatement, groundedExtraSkills, sourceMap } from "./verify";
 
 const StatementSchema = z.object({
   text: z.string(),
@@ -31,7 +31,9 @@ const TailorSchema = z.object({
   skillIds: z.array(z.string()).describe("Skill ids most relevant to the role, most relevant first (max 18)"),
   extraSkills: z
     .array(z.object({ name: z.string(), sourceId: z.string() }))
-    .describe("Skills the candidate names in <candidate_answers> that aren't in the skills list, citing the answer id. Empty if none."),
+    .describe(
+      "Skills or tools the candidate names in ADDITIONAL FACTS or <candidate_answers> that aren't in the skills list, citing that fact or answer id. Use the name exactly as the candidate wrote it. Empty if none.",
+    ),
   notes: z.array(z.string()).describe("Short notes for the candidate: what you emphasised and why"),
   gaps: z
     .array(z.string())
@@ -203,6 +205,7 @@ ${GROUNDING_RULES}
 For rule 5, list those asks in gaps rather than notes, phrased so the candidate can say whether and how they meet each one.
 
 UK CV conventions: reverse-chronological; a short personal profile at the top; achievement-focused bullets starting with a past-tense verb (present tense for a current role); no photo, date of birth, marital status or "References available on request"; aim for two pages. Include every role from the fact base (gaps in employment history raise questions), but give older or less relevant roles fewer bullets. Only include projects if relevant.
+If an additional fact names a relevant skill or tool that isn't in the skills list, add it to extraSkills, citing that fact's id.
 ${
   notInFacts(cv, answers).length
     ? `
@@ -228,12 +231,11 @@ ${UNTRUSTED_NOTE}`,
   const projectsOut = new Map(data.projects.map((p) => [p.projectId, p]));
   const skillById = new Map(cv.skills.map((s) => [s.id, s.name]));
   const chosenSkills = data.skillIds.map((id) => skillById.get(id)).filter((s): s is string => !!s);
-  // A new skill is kept only if the candidate wrote that name in the answer it cites.
-  const answerById = new Map(answers.map((a) => [a.id, a.text.toLowerCase()]));
-  const extraSkills = data.extraSkills
-    .map((s) => ({ name: s.name.trim(), answer: answerById.get(s.sourceId) }))
-    .filter((s) => s.name && s.answer?.includes(s.name.toLowerCase()) && !chosenSkills.some((c) => c.toLowerCase() === s.name.toLowerCase()))
-    .map((s) => s.name);
+  // A new skill is kept only if the candidate wrote that name in the fact or answer it cites. Saved answers live on
+  // in the CV's additional facts, so they can back a skill for other jobs; a job-local answer is matched on the
+  // candidate's own words rather than the question.
+  const candidateText = new Map<string, string>([...cv.facts.map((f) => [f.id, f.text] as const), ...answers.map((a) => [a.id, a.text] as const)]);
+  const extraSkills = groundedExtraSkills(data.extraSkills, candidateText, chosenSkills);
   const skills = chosenSkills.length ? chosenSkills : cv.skills.map((s) => s.name);
   const doc: TailoredCv = {
     kind: "cv",
@@ -333,6 +335,7 @@ ${UNTRUSTED_NOTE}`,
       paragraphs: [
         { text: `I am writing to apply for the ${job.title} role${job.company ? ` at ${job.company}` : ""}.`, sourceIds: ["job"] },
         ...cv.experience.slice(0, 2).flatMap((e) => (e.bullets[0] ? [{ text: e.bullets[0].text, sourceIds: [e.bullets[0].id] }] : [])),
+        ...answers.map((a) => ({ text: a.text, sourceIds: [a.id] })),
         { text: "I would welcome the opportunity to discuss how my experience could contribute to your team.", sourceIds: ["job"] },
       ],
       notes: ["Mock cover letter."],
@@ -351,6 +354,8 @@ ${UNTRUSTED_NOTE}`,
     // UK convention: "Yours sincerely" to a named person; "Kind regards" for a generic greeting.
     signOff: named ? "Yours sincerely" : "Kind regards",
     notes: data.notes,
+    // Kept on the letter so its citations still resolve if the CV draft they came from is deleted.
+    ...(answers.length ? { clarifications: answers } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   doc.verification = await verify(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: job.description, goals: profile.goals }), true);
