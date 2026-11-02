@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Jobs: save job adverts",
   "short_name": "Jobs",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Save the job advert you're viewing, on any site, to your private Jobs app.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage"],

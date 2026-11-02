@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { Capture } from "../../src/lib/capture";
 import { expect, login, shot, test } from "./helpers";
 
 // Loads the real extension (unzipped from the app's own download) into headless Chromium and
@@ -38,6 +39,57 @@ const BOARD_PAGE = `<!doctype html><html><head><title>Reporting Analyst - Ulster
 <div class="job"><h1>Reporting Analyst</h1><div class="company-name">Ulster Widgets</div><div class="job-location">Belfast</div>
 <div id="jobDescriptionText"><p id="advert">${SELECTION.replace(/\n/g, " ")}</p><p>Recommended for you: 40 more jobs.</p></div></div></body></html>`;
 
+const MIXED_PAGE = fs.readFileSync(new URL("./fixtures/mixed-job-page.html", import.meta.url), "utf8");
+const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
+const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
+
+async function select(page: Page, selector: string) {
+  await page.locator(selector).evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+}
+
+test("selection identity comes only from highlighted elements", async ({ page }) => {
+  await page.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
+  await page.goto("https://mixed.board.test/jobs/selected");
+
+  // Execute the shipped capture script in a real browser, without supplying corrected fields.
+  await select(page, "#selected-advert");
+  const selected = await capturePage(page);
+  expect(selected.selection).toBe(true);
+  expect(selected.source).toBe("selection");
+  expect(selected.fields).toEqual({ title: "Research Engineer", company: "Harbour Labs", location: "Derry" });
+  expect(selected.text).toContain("develop research prototypes");
+  expect(selected.text).not.toContain("Acme Analytics");
+
+  // Highlighting only the description must not pull identity from neighbouring headings,
+  // document.title or JSON-LD. The user can fill the blanks or let extraction infer them.
+  await select(page, "#selected-description");
+  const description = await capturePage(page);
+  expect(description.selection).toBe(true);
+  expect(description.fields).toEqual({ title: "", company: "", location: "" });
+
+  // A partial heading isn't a confirmed title either.
+  await page.locator("#selected-advert").evaluate((el) => {
+    const range = document.createRange();
+    range.setStart(el.querySelector("h1")!.firstChild!, 9);
+    range.setEndAfter(el.querySelector("p")!);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+  expect((await capturePage(page)).fields).toEqual({ title: "", company: "Harbour Labs", location: "Derry" });
+
+  // Without a qualifying selection, retain the page's legitimate structured-data path.
+  await page.evaluate(() => getSelection()!.removeAllRanges());
+  const structured = await capturePage(page);
+  expect(structured.selection).toBe(false);
+  expect(structured.source).toBe("structured");
+  expect(structured.fields).toEqual({ title: "Senior Data Analyst", company: "Acme Analytics", location: "Belfast, Northern Ireland" });
+});
+
 /** Chrome derives an unpacked extension's ID from the manifest "key", so the test can predict it. */
 function extensionKey() {
   const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -51,6 +103,13 @@ function watch(p: Page, errors: string[], allow: RegExp[] = []) {
     if (m.type() === "error" && !allow.some((a) => a.test(m.text()))) errors.push(`console: ${m.text()}`);
   });
   p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
+  p.on("requestfailed", (r) => {
+    const failure = r.failure()?.errorText ?? "";
+    if (!failure.includes("ERR_ABORTED")) errors.push(`requestfailed: ${r.method()} ${r.url()} ${failure}`);
+  });
+  p.on("response", (r) => {
+    if (r.status() >= 500) errors.push(`HTTP ${r.status()}: ${r.url()}`);
+  });
 }
 
 test("browser extension: connect, capture from any site, revoke", async ({ page, baseURL }, info) => {
@@ -105,6 +164,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     });
     await ctx.route("https://careers.acme.test/**", (r) => r.fulfill({ contentType: "text/html", body: STRUCTURED_PAGE }));
     await ctx.route("https://jobs.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: BOARD_PAGE }));
+    await ctx.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
     const ext = `chrome-extension://${id}`;
 
     // Before connecting, the popup asks you to connect.
@@ -156,21 +216,18 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(popup.getByText("Saved", { exact: true })).toBeVisible();
     await shot(popup, "extension-popup-existing", project);
 
-    // 2. A board page with no structured data: highlight the advert, fix the location, save.
+    // 2. A board page with no structured data: highlight only the description, enter identity, save.
     const board = await ctx.newPage();
     watch(board, errors);
     await board.goto("https://jobs.board.test/jobs?vjk=abc123&q=analyst");
-    await board.evaluate(() => {
-      const r = document.createRange();
-      r.selectNodeContents(document.getElementById("advert")!);
-      getSelection()!.removeAllRanges();
-      getSelection()!.addRange(r);
-    });
+    await select(board, "#advert");
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://jobs.board.test/*")}`);
-    await expect(popup.getByLabel("Job title")).toHaveValue("Reporting Analyst");
-    await expect(popup.getByLabel("Employer")).toHaveValue("Ulster Widgets");
-    await expect(popup.getByLabel("Location")).toHaveValue("Belfast");
+    await expect(popup.getByLabel("Job title")).toHaveValue("");
+    await expect(popup.getByLabel("Employer")).toHaveValue("");
+    await expect(popup.getByLabel("Location")).toHaveValue("");
     await expect(popup.getByText("Your selection")).toBeVisible();
+    await popup.getByLabel("Job title").fill("Reporting Analyst");
+    await popup.getByLabel("Employer").fill("Ulster Widgets");
     await popup.getByLabel("Location").fill("Belfast (hybrid)");
     await popup.getByRole("button", { name: "Save to Jobs" }).click();
     await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
@@ -186,7 +243,31 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(page.getByText("Recommended for you")).toHaveCount(0);
     await expect(page.getByText("Other job: Barista")).toHaveCount(0);
 
-    // 3. Disconnecting in Settings stops the code working.
+    // 3. The page's first JSON-LD and visible heading describe a different vacancy.
+    // Save the highlighted advert through the real extension without correcting any field.
+    const mixed = await ctx.newPage();
+    watch(mixed, errors);
+    await mixed.goto("https://mixed.board.test/jobs/selected");
+    await select(mixed, "#selected-advert");
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://mixed.board.test/*")}`);
+    await expect(popup.getByText("Your selection")).toBeVisible();
+    await expect(popup.getByLabel("Job title")).toHaveValue("Research Engineer");
+    await expect(popup.getByLabel("Employer")).toHaveValue("Harbour Labs");
+    await expect(popup.getByLabel("Location")).toHaveValue("Derry");
+    await shot(popup, "extension-popup-selection", project);
+    await popup.getByRole("button", { name: "Save to Jobs" }).click();
+    await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
+    await expect(popup.getByRole("heading", { name: "Research Engineer" })).toBeVisible();
+    await expect(popup.getByText("Harbour Labs · Derry")).toBeVisible();
+    await page.goto("/jobs?view=saved");
+    await page.getByRole("link", { name: "Research Engineer" }).first().click();
+    await expect(page.getByRole("heading", { level: 1, name: "Research Engineer" })).toBeVisible();
+    await expect(page.getByText("Harbour Labs").first()).toBeVisible();
+    await expect(page.getByText("Derry").first()).toBeVisible();
+    await expect(page.getByText("develop research prototypes").first()).toBeVisible();
+    await expect(page.getByText("Acme Analytics")).toHaveCount(0);
+
+    // 4. Disconnecting in Settings stops the code working.
     await page.goto("/settings?tab=extension");
     await expect(page.getByText(/last used today/)).toBeVisible();
     await page.getByRole("button", { name: "Disconnect" }).click();
@@ -196,6 +277,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(popup.getByRole("button", { name: "Connection settings" })).toBeVisible();
     await shot(popup, "extension-popup-revoked", project);
   } finally {
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
     await ctx?.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }

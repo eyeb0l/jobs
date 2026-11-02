@@ -24,9 +24,18 @@ E2E_ARTIFACT_DIR=artifacts/e2e pnpm test:e2e
 - Playwright starts its own `next dev` on `127.0.0.1:3247` (override with `E2E_PORT`) with a fresh `.data/e2e-<port>` directory, `JOBS_AI_PROVIDER=mock` (no API spend), `JOBS_SCHEDULER=off`, and all real keys cleared. It never touches production data.
 - Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → add job → assess → tailor CV → PDF/DOCX export → answer a gap and write draft 2 → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, including the tailored CV page, which also asserts no horizontal overflow).
 - `3-extension.spec.ts` (desktop) downloads the extension zip from `/api/extension/download`, unzips it, and loads it into a separate headless persistent context with `channel: "chromium"` (the full Chromium build; the headless shell can't load extensions). Before loading, it patches the manifest with a generated `key` (for a predictable extension ID) and `host_permissions: ["<all_urls>"]`, standing in for the `activeTab` grant a real toolbar click gives. It opens `popup.html?tab=<id>` against fake job sites served with `context.route`, and covers connect, structured data, selection capture, duplicate detection and revocation. Popup and options screenshots are saved as `desktop-chromium-extension-*.png`.
+- Selection regressions use `tests/e2e/fixtures/mixed-job-page.html`: the first JSON-LD, document title and visible heading describe Acme's vacancy, while the highlighted advert belongs to Harbour Labs. Tests run the shipped capture script in Chromium (full advert, description only and partial heading), then save through the loaded extension without correcting any fields. Extraction uses the deterministic mock, so this verifies capture and persistence rather than real model quality. `extension-browser-health.json` records console, page and network errors in the extension context.
 - The desktop project matches only `N-name.spec.ts` file names. The regex is anchored to the file name, because worktree paths such as `t3-…` used to make it pick up `live.spec.ts`.
 - One worker. Each test fails on browser console errors, page errors, failed requests or 5xx responses (`browser-health.json` is written per test). The one ignored message is Playwright's own injected script being blocked inside the sandboxed, script-free document preview iframe.
 - Screenshots go to `$E2E_ARTIFACT_DIR/screens/`, with traces retained on failure: `pnpm exec playwright show-trace <dir>/trace.zip`. Inspect the PNGs before making visual claims.
+
+To run just the capture regression and the real extension flow on an isolated port (including the first-run setup it needs):
+
+```sh
+E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|selection identity|browser extension:'
+```
+
+Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
 
 ### Live sources (opt-in, real network)
 
