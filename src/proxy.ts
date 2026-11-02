@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 const PUBLIC = ["/login", "/setup", "/api/health"];
+// Browser-extension endpoints authenticate with a bearer token in the route handler, not the session cookie.
+const TOKEN_AUTH = ["/api/extension/status", "/api/extension/capture"];
 
 /**
  * First line of defence. Full session validation happens in pages/actions (requireAuth).
@@ -16,6 +18,7 @@ export function proxy(req: NextRequest) {
     if (!login || !owners.includes(login)) return new NextResponse("Forbidden", { status: 403 });
   }
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))) return NextResponse.next();
+  if (TOKEN_AUTH.includes(pathname)) return NextResponse.next();
   if (!req.cookies.get("jobs_session")) {
     if (pathname.startsWith("/api/")) return new NextResponse("Unauthorised", { status: 401 });
     const url = req.nextUrl.clone();

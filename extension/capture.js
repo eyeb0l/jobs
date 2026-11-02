@@ -1,0 +1,141 @@
+// Injected into the page you're viewing when you click the extension (activeTab), never otherwise.
+// Reads the advert: structured JobPosting data, your text selection, or the advert's container,
+// plus a best guess at title / employer / location for you to check. The script's last value is its result.
+(() => {
+  const MAX_TEXT = 150_000;
+  const clean = (s) =>
+    (s || "")
+      .replace(/ /g, " ")
+      .replace(/[ \t\f\v]+/g, " ")
+      .replace(/ *\n */g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  const decode = (s) => clean(new DOMParser().parseFromString(String(s ?? ""), "text/html").documentElement.textContent);
+  const visible = (el) => !!el && el.getClientRects().length > 0 && clean(el.innerText).length > 0;
+  const first = (selectors) => {
+    for (const s of selectors) {
+      try {
+        for (const el of document.querySelectorAll(s)) if (visible(el)) return el;
+      } catch {
+        // invalid selector in this browser: skip
+      }
+    }
+    return null;
+  };
+  const line = (selectors) => clean(first(selectors)?.innerText).split("\n")[0].slice(0, 300);
+
+  // Site-specific selectors first (they change, so everything falls back to generic ones).
+  const SELECTORS = {
+    title: [
+      ".job-details-jobs-unified-top-card__job-title",
+      ".jobs-unified-top-card__job-title",
+      ".top-card-layout__title",
+      '[data-testid="jobsearch-JobInfoHeader-title"]',
+      ".jobsearch-JobInfoHeader-title",
+      '[data-automation="job-detail-title"]',
+      '[data-testid="job-title"]',
+      "main h1",
+      "h1",
+    ],
+    company: [
+      ".job-details-jobs-unified-top-card__company-name",
+      ".jobs-unified-top-card__company-name",
+      ".topcard__org-name-link",
+      '[data-testid="inlineHeader-companyName"]',
+      '[data-company-name="true"]',
+      '[data-automation="advertiser-name"]',
+      '[data-testid="company-name"]',
+      '[itemprop="hiringOrganization"]',
+      '[class*="company-name" i]',
+      '[class*="companyName"]',
+    ],
+    location: [
+      ".job-details-jobs-unified-top-card__primary-description-container .tvm__text",
+      ".job-details-jobs-unified-top-card__bullet",
+      ".topcard__flavor--bullet",
+      '[data-testid="inlineHeader-companyLocation"]',
+      '[data-testid="job-location"]',
+      '[data-automation="job-detail-location"]',
+      '[itemprop="jobLocation"]',
+      '[class*="job-location" i]',
+      '[class*="jobLocation"]',
+    ],
+    body: [
+      ".jobs-search__job-details--container",
+      ".jobs-details",
+      ".job-view-layout",
+      ".description__text",
+      "#jobDescriptionText",
+      ".jobsearch-JobComponent",
+      '[data-automation="jobAdDetails"]',
+      '[data-testid="job-description"]',
+      '[class*="job-description" i]',
+      '[id*="job-description" i]',
+      '[class*="jobDescription"]',
+      '[id*="jobDescription"]',
+      '[itemprop="description"]',
+      "main article",
+      "article",
+      '[role="main"]',
+      "main",
+    ],
+  };
+
+  // 1. Structured data (schema.org JobPosting), sent raw so the app parses it.
+  const jsonLd = [...document.querySelectorAll('script[type="application/ld+json"]')]
+    .map((s) => s.textContent || "")
+    .filter((t) => /JobPosting/i.test(t))
+    .slice(0, 10)
+    .map((t) => t.slice(0, 500_000));
+  let posting = null;
+  const find = (node) => {
+    if (!node || typeof node !== "object") return null;
+    if (Array.isArray(node)) {
+      for (const n of node) {
+        const f = find(n);
+        if (f) return f;
+      }
+      return null;
+    }
+    const type = node["@type"];
+    if (type === "JobPosting" || (Array.isArray(type) && type.includes("JobPosting"))) return node;
+    return node["@graph"] ? find(node["@graph"]) : null;
+  };
+  for (const block of jsonLd) {
+    try {
+      posting = find(JSON.parse(block));
+    } catch {
+      posting = null;
+    }
+    if (posting) break;
+  }
+  const org = posting?.hiringOrganization;
+  const place = [].concat(posting?.jobLocation ?? [])[0]?.address;
+  const ldLocation =
+    typeof place === "string" ? place : place ? [place.addressLocality, place.addressRegion].filter((x) => typeof x === "string" && x.trim()).join(", ") : "";
+
+  // 2. The advert text: what you selected, or the advert's container.
+  const selected = clean(String(window.getSelection?.() ?? ""));
+  const useSelection = selected.length >= 80;
+  let bodyText = clean(first(SELECTORS.body)?.innerText);
+  if (bodyText.length < 300) bodyText = clean(document.body?.innerText);
+  const text = (useSelection ? selected : bodyText).slice(0, MAX_TEXT);
+
+  const fields = {
+    title: decode(posting?.title) || line(SELECTORS.title) || clean(document.title).split(/\s+[|–—-]\s+/)[0] || "",
+    company: decode(typeof org === "string" ? org : org?.name) || line(SELECTORS.company),
+    location: decode(ldLocation) || line(SELECTORS.location),
+  };
+  for (const k of Object.keys(fields)) fields[k] = fields[k].slice(0, 300);
+
+  return {
+    url: location.href,
+    pageTitle: clean(document.title).slice(0, 1000),
+    jsonLd,
+    text,
+    selection: useSelection,
+    fields,
+    source: useSelection ? "selection" : posting ? "structured" : "page",
+    words: text ? text.split(/\s+/).length : 0,
+  };
+})();

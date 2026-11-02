@@ -8,6 +8,7 @@ for (const [name, path, heading] of [
   ["applications", "/applications", "Applications"],
   ["profile", "/profile?tab=preferences", "Profile"],
   ["settings", "/settings", "Settings"],
+  ["settings-extension", "/settings?tab=extension", "Settings"],
 ] as const) {
   test(`screen: ${name}`, async ({ page }, info) => {
     await login(page);

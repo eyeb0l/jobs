@@ -1,0 +1,22 @@
+import { aiAvailable } from "@/lib/ai/client";
+import { json, preflight, requireToken } from "@/lib/extension-api";
+import { canonicalJobUrl } from "@/lib/job-url";
+import { findByUrl } from "@/lib/jobs";
+import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+export const OPTIONS = preflight;
+
+/** Checks the connection and whether the page being viewed is already saved. */
+export async function GET(req: Request) {
+  const token = requireToken(req);
+  if (token instanceof Response) return token;
+  const url = new URL(req.url).searchParams.get("url");
+  let existing = null;
+  if (url && url.length < 4000) {
+    const job = findByUrl(canonicalJobUrl(url));
+    if (job) existing = { id: job.id, title: job.title, company: job.company, status: job.applicationStatus ? (APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus] ?? job.applicationStatus) : job.triage === "saved" ? "Saved" : null, path: `/jobs/${job.id}` };
+  }
+  return json(req, { ok: true, app: "jobs", connection: token.name, aiExtraction: aiAvailable("job_extract"), existing });
+}

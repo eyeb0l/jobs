@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Save to Jobs</title>
+    <link rel="stylesheet" href="ui.css" />
+    <style>
+      body { width: 360px; }
+      header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+      main { padding: 16px; }
+      .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+      .job-line { font-size: 13px; color: var(--ink-2); }
+      .loading { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 18px 0; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand"><img src="icons/32.png" alt="" /><h1>Save to Jobs</h1></div>
+      <button class="link small" id="settings" type="button">Settings</button>
+    </header>
+    <main>
+      <div id="view-loading" class="loading"><span class="spinner"></span><span id="loading-text">Reading this page…</span></div>
+
+      <div id="view-connect" class="stack" hidden>
+        <p>Connect this browser to your Jobs app to start saving adverts.</p>
+        <p class="muted small">In Jobs, go to Settings → Browser extension and create a connection code.</p>
+        <button class="primary wide" id="open-settings" type="button">Connect to Jobs</button>
+      </div>
+
+      <div id="view-error" class="stack" hidden>
+        <div class="notice bad" id="error-text" role="alert"></div>
+        <div class="row">
+          <button id="retry" type="button">Try again</button>
+          <button id="error-settings" type="button" hidden>Connection settings</button>
+        </div>
+      </div>
+
+      <div id="view-existing" class="stack" hidden>
+        <div class="notice good">This job is already in Jobs.</div>
+        <div>
+          <h2 id="existing-title"></h2>
+          <p class="job-line" id="existing-company"></p>
+        </div>
+        <div class="meta" id="existing-meta"></div>
+        <button class="primary wide" id="existing-open" type="button">Open in Jobs</button>
+      </div>
+
+      <form id="view-form" class="stack" hidden>
+        <label class="field">Job title<input id="f-title" name="title" maxlength="300" placeholder="Worked out when you save" /></label>
+        <label class="field">Employer<input id="f-company" name="company" maxlength="300" placeholder="Worked out when you save" /></label>
+        <label class="field">Location<input id="f-location" name="location" maxlength="300" placeholder="Worked out when you save" /></label>
+        <div class="meta small"><span class="badge" id="source-badge"></span><span class="muted" id="source-text"></span></div>
+        <p class="notice warn" id="no-ai" hidden>AI extraction is off (no API key), so the text is saved as-is. Check the title before saving.</p>
+        <button class="primary wide" id="save" type="submit">Save to Jobs</button>
+        <p class="muted small" id="tip">Tip: on cluttered pages, highlight the advert text first, then click the extension.</p>
+      </form>
+
+      <div id="view-saved" class="stack" hidden>
+        <div class="notice good" id="saved-text">Saved to Jobs.</div>
+        <div>
+          <h2 id="saved-title"></h2>
+          <p class="job-line" id="saved-company"></p>
+        </div>
+        <button class="primary wide" id="saved-open" type="button">Open in Jobs</button>
+      </div>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
