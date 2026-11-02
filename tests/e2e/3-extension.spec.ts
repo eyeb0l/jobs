@@ -52,6 +52,18 @@ async function select(page: Page, selector: string) {
   });
 }
 
+async function selectAdvertText(page: Page) {
+  await page.locator("#selected-advert").evaluate((el) => {
+    const title = el.querySelector("h1")!.firstChild!;
+    const location = el.querySelector(".job-location")!.firstChild!;
+    const range = document.createRange();
+    range.setStart(title, 0);
+    range.setEnd(location, location.textContent!.length);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+  });
+}
+
 test("selection identity comes only from highlighted elements", async ({ page }) => {
   await page.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
   await page.goto("https://mixed.board.test/jobs/selected");
@@ -65,6 +77,18 @@ test("selection identity comes only from highlighted elements", async ({ page })
   expect(selected.text).toContain("develop research prototypes");
   expect(selected.text).not.toContain("Acme Analytics");
 
+  // Mouse selections can begin/end inside text nodes, with all heading/label text
+  // highlighted but the enclosing element boundaries outside the range.
+  await selectAdvertText(page);
+  expect((await capturePage(page)).fields).toEqual({ title: "Research Engineer", company: "Harbour Labs", location: "Derry" });
+
+  // Omitting even the last character of the location must leave that field blank.
+  await page.evaluate(() => {
+    const range = getSelection()!.getRangeAt(0);
+    range.setEnd(range.endContainer, range.endOffset - 1);
+  });
+  expect((await capturePage(page)).fields).toEqual({ title: "Research Engineer", company: "Harbour Labs", location: "" });
+
   // Highlighting only the description must not pull identity from neighbouring headings,
   // document.title or JSON-LD. The user can fill the blanks or let extraction infer them.
   await select(page, "#selected-description");
@@ -76,7 +100,7 @@ test("selection identity comes only from highlighted elements", async ({ page })
   await page.locator("#selected-advert").evaluate((el) => {
     const range = document.createRange();
     range.setStart(el.querySelector("h1")!.firstChild!, 9);
-    range.setEndAfter(el.querySelector("p")!);
+    range.setEndAfter(el.lastElementChild!);
     getSelection()!.removeAllRanges();
     getSelection()!.addRange(range);
   });
@@ -248,7 +272,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     const mixed = await ctx.newPage();
     watch(mixed, errors);
     await mixed.goto("https://mixed.board.test/jobs/selected");
-    await select(mixed, "#selected-advert");
+    await selectAdvertText(mixed);
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://mixed.board.test/*")}`);
     await expect(popup.getByText("Your selection")).toBeVisible();
     await expect(popup.getByLabel("Job title")).toHaveValue("Research Engineer");

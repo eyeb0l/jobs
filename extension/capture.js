@@ -15,8 +15,20 @@
   const selected = clean(String(selection ?? ""));
   const useSelection = selected.length >= 80;
   const fullySelected = (el) => {
+    // A mouse selection may include every character without including the element's
+    // opening/closing boundary. Compare its non-whitespace text bounds instead.
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let firstText = null;
+    let lastText = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue;
+      firstText ??= node;
+      lastText = node;
+    }
+    if (!firstText) return false;
     const contents = document.createRange();
-    contents.selectNodeContents(el);
+    contents.setStart(firstText, firstText.textContent.search(/\S/));
+    contents.setEnd(lastText, lastText.textContent.trimEnd().length);
     for (let i = 0; i < selection.rangeCount; i++) {
       const range = selection.getRangeAt(i);
       if (range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0) return true;
