@@ -3,7 +3,7 @@ import { z } from "zod";
 import { aiAvailable } from "./ai/client";
 import { extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
 import { canonicalJobUrl } from "./job-url";
-import { findDuplicate, insertJob } from "./jobs";
+import { findByUrl, findDuplicate, insertJob } from "./jobs";
 import { detectsCoverLetterRequest, prescore } from "./matching/heuristic";
 import { getCv, getProfile } from "./profile";
 import { inferRemote } from "./sources/http";
@@ -46,14 +46,11 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
   const url = canonicalJobUrl(c.url);
   const { title, company, location } = c.fields;
   const text = c.text.trim();
-  const ld = jobFromJsonLd(c.jsonLd, url);
+  // A selection is an explicit "this is the advert", so the page's own data (which may describe
+  // another listing) isn't used at all.
+  const ld = c.selection ? null : jobFromJsonLd(c.jsonLd, url);
   let job: NormalisedJob | null = null;
-
-  // A selection is an explicit "this is the advert", so it beats the page's own data.
-  if (!c.selection) {
-    if (ld && ld.description.length > 200) job = ld;
-    else job = await importFromAts(new URL(url)).catch(() => null);
-  }
+  if (!c.selection) job = ld && ld.description.length > 200 ? ld : await importFromAts(new URL(url)).catch(() => null);
   if (!job && text.length >= MIN_TEXT && aiAvailable("job_extract")) {
     // The fields shown in the extension come from the page's own heading/top card, so they're given as context.
     const header = [title, [company, location].filter(Boolean).join(", ")].filter(Boolean).join("\n");
@@ -93,6 +90,8 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
 
 /** Stores an imported job (saved for later), or returns the existing one if it's already here. */
 export function saveImportedJob(j: NormalisedJob): { id: string; duplicate: boolean } {
+  const sameUrl = j.url ? findByUrl(j.url) : null;
+  if (sameUrl) return { id: sameUrl.id, duplicate: true };
   const dup = findDuplicate({ ...j, source: "manual" });
   if (dup && j.url) return { id: dup, duplicate: true };
   const p = prescore(j, getProfile(), getCv().cv);

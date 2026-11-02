@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { dataDir } from "./env";
+import { urlDedupeKey } from "./job-url";
 
-const MIGRATIONS: string[] = [
+const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   /* 1: initial schema */ `
   CREATE TABLE auth (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -140,6 +141,16 @@ const MIGRATIONS: string[] = [
     last_used_at TEXT
   );
   `,
+  /* 3: URL dedupe keys keep identifying query parameters (see job-url.ts) */ (db) => {
+    const rows = db.prepare("SELECT id, url, dedupe_key FROM jobs WHERE dedupe_key LIKE 'url:%' AND url IS NOT NULL").all() as { id: string; url: string; dedupe_key: string }[];
+    const taken = db.prepare("SELECT 1 FROM jobs WHERE dedupe_key = ?");
+    const update = db.prepare("UPDATE jobs SET dedupe_key = ? WHERE id = ?");
+    for (const r of rows) {
+      const key = urlDedupeKey(r.url);
+      // On a clash (two old rows that now canonicalise alike), the row keeps its old key.
+      if (key !== r.dedupe_key && !taken.get(key)) update.run(key, r.id);
+    }
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };
@@ -160,7 +171,9 @@ function openDb(): DatabaseSync {
   while (version < MIGRATIONS.length) {
     db.exec("BEGIN");
     try {
-      db.exec(MIGRATIONS[version]!);
+      const m = MIGRATIONS[version]!;
+      if (typeof m === "string") db.exec(m);
+      else m(db);
       version += 1;
       db.prepare("UPDATE schema_version SET version = ?").run(version);
       db.exec("COMMIT");

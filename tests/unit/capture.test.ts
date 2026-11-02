@@ -14,6 +14,8 @@ const { dedupeKeyOf } = await import("../../src/lib/jobs");
 const { CaptureSchema, jobFromCapture, saveImportedJob } = await import("../../src/lib/capture");
 const { createApiToken, listApiTokens, revokeApiToken, tokenFromRequest } = await import("../../src/lib/api-tokens");
 const { zip } = await import("../../src/lib/zip");
+const { db, run } = await import("../../src/lib/db");
+const { findByUrl, insertJob } = await import("../../src/lib/jobs");
 
 const ADVERT = "We are hiring a Data Analyst in Belfast. You will build Power BI dashboards, write SQL and work with stakeholders across the business. Salary £35,000.";
 
@@ -90,4 +92,37 @@ test("zip output is readable by unzip", () => {
   const out = execFileSync("unzip", ["-t", file]).toString();
   assert.match(out, /No errors detected/);
   assert.equal(execFileSync("unzip", ["-p", file, "ext/big.txt"]).toString(), big.toString());
+});
+
+test("a selection ignores the page's structured data, which may describe another listing", async () => {
+  const ld = JSON.stringify({ "@type": "JobPosting", title: "Other Job", description: ADVERT.repeat(3), hiringOrganization: { name: "Other Co" }, baseSalary: { currency: "GBP", value: 99999 } });
+  const job = await jobFromCapture(CaptureSchema.parse({ url: "https://boards.example/job/9", jsonLd: [ld], text: ADVERT, selection: true, fields: { title: "Data Analyst" } }));
+  assert.equal(job.title, "Data Analyst");
+  assert.equal(job.company, null);
+  assert.equal(job.salaryMin ?? null, null);
+});
+
+test("jobs fetched from a source are found by their advert URL", () => {
+  const meta = { locationOk: true, filterReason: null, prescore: null, coverLetterRequested: null };
+  const id = insertJob({ source: "greenhouse", externalId: "monzo:123", url: "https://boards.greenhouse.io/monzo/jobs/123", title: "Analyst", company: "Monzo", location: null, remote: "unknown", description: "x" }, meta);
+  assert.equal(findByUrl("https://boards.greenhouse.io/monzo/jobs/123?gh_src=abc")?.id, id);
+});
+
+test("migration 3 rewrites old URL dedupe keys, keeping the old key on a clash", () => {
+  const meta = { locationOk: true, filterReason: null, prescore: null, coverLetterRequested: null };
+  const base = { source: "manual", externalId: null, title: "T", company: null, location: null, remote: "unknown" as const, description: "x" };
+  const a = insertJob({ ...base, url: "https://uk.indeed.com/viewjob?jk=old1" }, meta);
+  const b = insertJob({ ...base, url: "https://www.linkedin.com/jobs/view/555/" }, meta);
+  const c = insertJob({ ...base, url: "https://placeholder.example/c" }, meta);
+  // Simulate a database written before this change (c now canonicalises to the same advert as b).
+  run("UPDATE jobs SET dedupe_key = 'url:https://uk.indeed.com/viewjob' WHERE id = ?", a);
+  run("UPDATE jobs SET url = 'https://www.linkedin.com/jobs/search/?currentJobId=555', dedupe_key = 'url:https://www.linkedin.com/jobs/search' WHERE id = ?", c);
+  run("UPDATE schema_version SET version = 2");
+  db().close();
+  (globalThis as { __jobsDb?: unknown }).__jobsDb = undefined;
+  const key = (id: string) => db().prepare("SELECT dedupe_key FROM jobs WHERE id = ?").get(id) as { dedupe_key: string };
+  assert.equal(key(a).dedupe_key, "url:https://uk.indeed.com/viewjob?jk=old1");
+  assert.equal(key(b).dedupe_key, "url:https://www.linkedin.com/jobs/view/555");
+  assert.equal(key(c).dedupe_key, "url:https://www.linkedin.com/jobs/search");
+  assert.equal(findByUrl("https://uk.indeed.com/viewjob?jk=old1")?.id, a);
 });

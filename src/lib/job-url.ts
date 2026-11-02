@@ -26,3 +26,11 @@ export function canonicalJobUrl(input: string): string {
   u.searchParams.sort();
   return u.toString();
 }
+
+/** Dedupe key for a job identified by its advert URL (jobs without a source ID). */
+export function urlDedupeKey(url: string): string {
+  const u = canonicalJobUrl(url);
+  const q = u.indexOf("?");
+  const base = (q < 0 ? u : u.slice(0, q)).replace(/\/$/, "").toLowerCase();
+  return `url:${base}${q < 0 ? "" : u.slice(q)}`;
+}

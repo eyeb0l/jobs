@@ -1,7 +1,7 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run } from "./db";
-import { canonicalJobUrl } from "./job-url";
+import { canonicalJobUrl, urlDedupeKey } from "./job-url";
 import type { MatchResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
 
@@ -126,18 +126,14 @@ export function fingerprintOf(j: Pick<NormalisedJob, "company" | "title">): stri
 
 export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "url" | "title" | "company">): string {
   if (j.externalId) return `${j.source}:${j.externalId}`;
-  if (j.url) {
-    const u = canonicalJobUrl(j.url);
-    const q = u.indexOf("?");
-    const base = (q < 0 ? u : u.slice(0, q)).replace(/\/$/, "").toLowerCase();
-    return `url:${base}${q < 0 ? "" : u.slice(q)}`;
-  }
+  if (j.url) return urlDedupeKey(j.url);
   return `manual:${newId()}`;
 }
 
-/** The stored job for an advert URL, if any. */
+/** The stored job for an advert URL, if any, including jobs fetched from a source (keyed by their source ID). */
 export function findByUrl(url: string): Job | null {
-  const row = get<JobRow>(`${SELECT} WHERE j.dedupe_key = ?`, dedupeKeyOf({ source: "manual", externalId: null, url, title: "", company: null }));
+  const canonical = canonicalJobUrl(url);
+  const row = get<JobRow>(`${SELECT} WHERE j.dedupe_key = ? OR j.url IN (?, ?) LIMIT 1`, urlDedupeKey(url), url, canonical);
   return row ? toJob(row) : null;
 }
 
