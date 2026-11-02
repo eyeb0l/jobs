@@ -11,18 +11,44 @@
       .replace(/\n{3,}/g, "\n\n")
       .trim();
   const decode = (s) => clean(new DOMParser().parseFromString(String(s ?? ""), "text/html").documentElement.textContent);
+  const selection = window.getSelection?.();
+  const selected = clean(String(selection ?? ""));
+  const useSelection = selected.length >= 80;
+  const fullySelected = (el) => {
+    // A mouse selection may include every character without including the element's
+    // opening/closing boundary. Compare its non-whitespace text bounds instead.
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let firstText = null;
+    let lastText = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent.trim()) continue;
+      firstText ??= node;
+      lastText = node;
+    }
+    if (!firstText) return false;
+    const contents = document.createRange();
+    contents.setStart(firstText, firstText.textContent.search(/\S/));
+    contents.setEnd(lastText, lastText.textContent.trimEnd().length);
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      if (range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0) return true;
+    }
+    return false;
+  };
   const visible = (el) => !!el && el.getClientRects().length > 0 && clean(el.innerText).length > 0;
-  const first = (selectors) => {
+  const first = (selectors, selectedOnly = false) => {
     for (const s of selectors) {
       try {
-        for (const el of document.querySelectorAll(s)) if (visible(el)) return el;
+        for (const el of document.querySelectorAll(s)) {
+          if (visible(el) && (!selectedOnly || fullySelected(el))) return el;
+        }
       } catch {
         // invalid selector in this browser: skip
       }
     }
     return null;
   };
-  const line = (selectors) => clean(first(selectors)?.innerText).split("\n")[0].slice(0, 300);
+  const line = (selectors) => clean(first(selectors, useSelection)?.innerText).split("\n")[0].slice(0, 300);
 
   // Site-specific selectors first (they change, so everything falls back to generic ones).
   const SELECTORS = {
@@ -101,7 +127,9 @@
     if (type === "JobPosting" || (Array.isArray(type) && type.includes("JobPosting"))) return node;
     return node["@graph"] ? find(node["@graph"]) : null;
   };
-  for (const block of jsonLd) {
+  // A selection may describe a different vacancy. Only use its own fully selected
+  // headings/labels for identity; never the page's JSON-LD or document title.
+  for (const block of useSelection ? [] : jsonLd) {
     try {
       posting = find(JSON.parse(block));
     } catch {
@@ -115,14 +143,12 @@
     typeof place === "string" ? place : place ? [place.addressLocality, place.addressRegion].filter((x) => typeof x === "string" && x.trim()).join(", ") : "";
 
   // 2. The advert text: what you selected, or the advert's container.
-  const selected = clean(String(window.getSelection?.() ?? ""));
-  const useSelection = selected.length >= 80;
   let bodyText = clean(first(SELECTORS.body)?.innerText);
   if (bodyText.length < 300) bodyText = clean(document.body?.innerText);
   const text = (useSelection ? selected : bodyText).slice(0, MAX_TEXT);
 
   const fields = {
-    title: decode(posting?.title) || line(SELECTORS.title) || clean(document.title).split(/\s+[|–—-]\s+/)[0] || "",
+    title: decode(posting?.title) || line(SELECTORS.title) || (useSelection ? "" : clean(document.title).split(/\s+[|–—-]\s+/)[0]) || "",
     company: decode(typeof org === "string" ? org : org?.name) || line(SELECTORS.company),
     location: decode(ldLocation) || line(SELECTORS.location),
   };

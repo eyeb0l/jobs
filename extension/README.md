@@ -12,6 +12,8 @@ Saves the job advert you're viewing, on any site, to your Jobs app.
 
 On a job advert, click the extension or press **Alt+Shift+J**. Check the title, employer and location, then press **Save to Jobs**. On cluttered pages, highlight the advert text first. The selection is then used as the advert.
 
+When you highlight an advert, identity fields are filled only from headings and labels fully inside your selection. Include those details in the highlight, or enter any missing fields yourself. Unrelated page metadata is ignored.
+
 ## Privacy
 
 The extension has the `activeTab`, `scripting` and `storage` permissions. It reads a page only when you click it, and sends what it reads only to your own Jobs app. When you connect, it also asks for access to the app's address. To disconnect, use the extension's settings, and remove the browser in Jobs → Settings → Browser extension to cancel its code everywhere.
