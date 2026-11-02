@@ -19,3 +19,16 @@ for (const [name, path, heading] of [
     await shot(page, `screen-${name}`, info.project.name);
   });
 }
+
+// The tailored CV from the flow test, including the "tell the writer" form.
+test("screen: tailored-cv", async ({ page }, info) => {
+  await login(page);
+  await page.goto("/jobs?view=all");
+  await page.getByRole("link", { name: "Data Analyst" }).first().click();
+  await page.getByRole("link", { name: /Tailored CV · draft 2/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Tailored CV · draft 2" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Write draft 3" })).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  await shot(page, "screen-tailored-cv", info.project.name);
+});

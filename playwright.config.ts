@@ -22,7 +22,7 @@ export default defineConfig({
   projects: process.env.E2E_LIVE
     ? [{ name: "live", testMatch: /live\.spec\.ts$/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } }]
     : [
-    { name: "desktop-chromium", testMatch: /\d-.*\.spec\.ts/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } },
+    { name: "desktop-chromium", testMatch: /(^|[\\/])\d-[^\\/]*\.spec\.ts$/, use: { ...devices["Desktop Chrome"], viewport: { width: 1440, height: 1000 } } },
     {
       name: "mobile-chromium",
       testMatch: /screens\.spec\.ts/,

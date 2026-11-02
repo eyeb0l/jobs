@@ -37,6 +37,9 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
   for (const l of cv.languages) sources[l.id] = `${l.name} ${l.level}`.trim();
   if (cv.interests) sources.interests = cv.interests;
   if (profile.goals) sources.goals = profile.goals;
+  if (doc.content.kind === "cv")
+    for (const c of doc.content.clarifications ?? []) sources[c.id] = `You told the writer${c.about ? ` (about “${c.about}”)` : ""}: ${c.text}`;
+  const draft = doc.content.kind === "cv" ? (doc.content.draft ?? 1) : 1;
 
   const quotable = [
     ...(cv.summary ? ["summary"] : []),
@@ -59,7 +62,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
             "Document"
           )
         }
-        title={doc.kind === "cv" ? "Tailored CV" : "Cover letter"}
+        title={doc.kind === "cv" ? `Tailored CV${draft > 1 ? ` · draft ${draft}` : ""}` : "Cover letter"}
         description={`Written by ${doc.model ?? "AI"} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}. Click any text to edit it.`}
         actions={
           <>
@@ -79,7 +82,9 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
         }
       />
       <div className="mt-2">
-        <DocumentEditor key={doc.updatedAt} id={doc.id} initial={doc.content} status={doc.status} sources={sources} quotable={quotable} />
+        {/* Remount only when the server changed something the editor doesn't track (refreshed contact details).
+            Keying on updatedAt would also remount after the editor's own saves, wiping half-typed answers. */}
+        <DocumentEditor key={`${doc.id}:${JSON.stringify(doc.content.header)}`} id={doc.id} initial={doc.content} status={doc.status} sources={sources} quotable={quotable} />
       </div>
     </div>
   );

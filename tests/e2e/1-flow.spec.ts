@@ -108,6 +108,33 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await expect(page.getByText("Final", { exact: true }).first()).toBeVisible();
   await shot(page, "document-cv", info.project.name);
 
+  // Tell the writer about a gap the CV doesn't show; draft 2 cites the answer.
+  const draft1 = page.url();
+  const answer = "Used Tableau for client dashboards on a university placement.";
+  await page.getByLabel("Data Analyst bullet 3", { exact: true }).fill("Automated the monthly KPI pack with Python.");
+  await expect(page.getByRole("button", { name: "Write draft 2" })).toBeDisabled(); // unsaved edits first
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Unsaved changes")).toHaveCount(0);
+  await page.getByLabel("Tableau (desirable)").fill(answer);
+  await page.getByRole("checkbox", { name: "Also add to my CV's additional facts" }).first().check();
+  await page.getByRole("button", { name: "Write draft 2" }).click();
+  await expect(page).not.toHaveURL(draft1);
+  await expect(page.getByRole("heading", { name: "Tailored CV · draft 2" })).toBeVisible();
+  await expect(page.getByLabel("Data Analyst bullet 1", { exact: true })).toHaveValue(answer);
+  await expect(page.getByText(/All \d+ statements checked/)).toBeVisible();
+  const newBullet = page.locator("div.group", { has: page.getByLabel("Data Analyst bullet 1", { exact: true }) });
+  await newBullet.getByRole("button", { name: "Based on 1 fact" }).click();
+  await expect(page.getByText(`You told the writer (about “Tableau (desirable)”): ${answer}`)).toBeVisible();
+  await expect(page.getByText("Already used in this draft")).toBeVisible();
+  await expect(page.getByText("· in your profile")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Write draft 3" })).toBeVisible();
+  await shot(page, "document-cv-draft2", info.project.name);
+  await page.goto(jobUrl);
+  await expect(page.getByRole("link", { name: /Tailored CV · draft 2/ })).toBeVisible();
+  // The ticked answer is now a reusable fact on the profile.
+  await page.goto("/profile");
+  await expect(page.getByLabel("Fact 1", { exact: true })).toHaveValue(`Tableau (desirable): ${answer}`);
+
   await page.goto(jobUrl);
   await page.getByRole("button", { name: "Write cover letter" }).click();
   await expect(page.getByRole("heading", { name: "Cover letter" })).toBeVisible();

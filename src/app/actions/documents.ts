@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import type { ActionResult } from "@/components/forms";
 import type { DocContent } from "@/lib/cv/doc-types";
-import { headerFrom } from "@/lib/cv/generate";
+import { headerFrom, reviseCv } from "@/lib/cv/generate";
 import { deleteDocument, getDocument, updateDocument } from "@/lib/documents";
 import { getProfile } from "@/lib/profile";
 
@@ -24,6 +25,9 @@ const verification = z.object({ deterministic: z.boolean(), aiModel: z.string().
 const DocSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cv"),
+    draft: z.number().int().positive().optional(),
+    gaps: z.array(z.string()).optional(),
+    clarifications: z.array(z.object({ id: z.string(), about: z.string().nullable(), text: z.string(), savedToProfile: z.boolean().optional() })).optional(),
     header,
     headline: statement,
     summary: statement,
@@ -80,4 +84,30 @@ export async function deleteDocumentAction(fd: FormData) {
   deleteDocument(id);
   revalidatePath(`/jobs/${doc.jobId}`);
   redirect(`/jobs/${doc.jobId}`);
+}
+
+const MAX_ANSWER = 2000;
+
+/** "You do meet this": collect the candidate's answers to the writer's gaps and write the next draft. */
+export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  const id = String(fd.get("id"));
+  const doc = getDocument(id);
+  if (!doc || doc.content.kind !== "cv") return { ok: false, message: "Document not found.", at: Date.now() };
+  const answer = (k: string) => String(fd.get(k) ?? "").trim().slice(0, MAX_ANSWER);
+  const save = (k: string) => fd.get(k) === "on";
+  const answers = [
+    ...(doc.content.gaps ?? []).map((about, i) => ({ about, text: answer(`gap-${i}`), saveToProfile: save(`save-gap-${i}`) })),
+    { about: null, text: answer("extra"), saveToProfile: save("save-extra") },
+  ].filter((a) => a.text);
+  if (!answers.length) return { ok: false, message: "Answer at least one gap, or add something under “Anything else”.", at: Date.now() };
+  let next: string;
+  try {
+    next = await reviseCv(id, answers);
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : "Couldn't write the new draft.", at: Date.now() };
+  }
+  revalidatePath(`/jobs/${doc.jobId}`);
+  if (answers.some((a) => a.saveToProfile)) revalidatePath("/profile");
+  redirect(`/documents/${next}`);
 }

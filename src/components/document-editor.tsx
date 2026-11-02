@@ -1,12 +1,12 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Check, ChevronDown, Download, Quote, RotateCcw, Trash2 } from "lucide-react";
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Download, MessageSquarePlus, Quote, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { saveDocumentAction } from "@/app/actions/documents";
-import { statementsOf, unresolvedFlags, type DocContent, type Statement } from "@/lib/cv/doc-types";
+import { reviseCvAction, saveDocumentAction } from "@/app/actions/documents";
+import { statementsOf, unresolvedFlags, type DocContent, type Statement, type TailoredCv } from "@/lib/cv/doc-types";
 import { renderHtml } from "@/lib/cv/render";
-import { Spinner } from "./forms";
-import { Badge, Button, Notice, buttonClass, cx } from "./ui";
+import { ActionForm, Spinner, SubmitButton } from "./forms";
+import { Badge, Button, Field, Notice, Textarea, buttonClass, cx } from "./ui";
 
 type Sources = Record<string, string>;
 
@@ -96,6 +96,72 @@ function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet
         </div>
       )}
     </div>
+  );
+}
+
+function SaveToProfile({ name }: { name: string }) {
+  return (
+    <label className="flex items-start gap-2 text-[0.82rem] text-muted">
+      <input type="checkbox" name={name} className="mt-0.5 h-4 w-4 shrink-0" />
+      Also add to my CV&apos;s additional facts, so other jobs can use it
+    </label>
+  );
+}
+
+/** Lets the candidate tell the writer about requirements they meet that the fact base doesn't show, then write the next draft. */
+function MissedSomething({ id, doc, dirty }: { id: string; doc: TailoredCv; dirty: boolean }) {
+  const gaps = doc.gaps ?? [];
+  const told = doc.clarifications ?? [];
+  const next = (doc.draft ?? 1) + 1;
+  return (
+    <section className="mt-6 rounded-[8px] border border-line bg-surface p-5" aria-labelledby="missed-heading">
+      <h3 id="missed-heading" className="flex items-center gap-2 font-semibold">
+        <MessageSquarePlus size={16} aria-hidden /> Do you meet something the CV doesn&apos;t show?
+      </h3>
+      <p className="mt-1 text-[0.88rem] text-muted">
+        The writer only knows what&apos;s in your CV. If you meet a requirement it couldn&apos;t see, say where and how, and it&apos;ll write draft {next} with it included. Only say
+        what&apos;s true: your words are cited and fact-checked like the rest. This draft stays as it is.
+      </p>
+      <ActionForm action={reviseCvAction} className="mt-4 flex flex-col gap-4">
+        <input type="hidden" name="id" value={id} />
+        {gaps.map((gap, i) => (
+          <Field key={i} label={gap} htmlFor={`gap-${i}`}>
+            <Textarea
+              id={`gap-${i}`}
+              name={`gap-${i}`}
+              rows={2}
+              maxLength={2000}
+              placeholder="If you have this, say where and how, naming any tools or skills. Leave blank if not."
+            />
+            <SaveToProfile name={`save-gap-${i}`} />
+          </Field>
+        ))}
+        <Field label={gaps.length ? "Anything else the writer should know?" : "What should the writer know?"} htmlFor="extra">
+          <Textarea id="extra" name="extra" rows={2} maxLength={2000} placeholder="E.g. a course, volunteering, or a responsibility your CV doesn't mention." />
+          <SaveToProfile name="save-extra" />
+        </Field>
+        {told.length > 0 && (
+          <div className="rounded-[6px] bg-sunken px-3 py-2 text-[0.84rem] text-ink-2">
+            <p className="font-medium">Already used in this draft (kept in the next one)</p>
+            <ul className="mt-1 list-disc pl-5">
+              {told.map((c) => (
+                <li key={c.id} className="mt-0.5">
+                  {c.about && <span className="text-muted">{c.about}: </span>}
+                  {c.text}
+                  {c.savedToProfile && <span className="text-muted"> · in your profile</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <SubmitButton variant="primary" pendingText="Writing… (up to a minute)" disabled={dirty}>
+            Write draft {next}
+          </SubmitButton>
+          {dirty && <span className="text-[0.82rem] text-muted">Save your edits first so the new draft keeps them.</span>}
+        </div>
+      </ActionForm>
+    </section>
   );
 }
 
@@ -274,6 +340,7 @@ export function DocumentEditor({ id, initial, status, sources, quotable: quotabl
               </ul>
             </section>
           )}
+          {doc.kind === "cv" && <MissedSomething id={id} doc={doc} dirty={dirty} />}
         </div>
 
         <div className={cx("min-w-0", view !== "preview" && "hidden lg:block")}>
