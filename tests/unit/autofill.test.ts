@@ -93,6 +93,8 @@ test("eligibility questions use the profile's right to work, licence and relocat
   assert.equal(value({ label: "Do you have the right to work in Northern Ireland?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Do you hold a full UK driving licence?", kind: "select", options: yesNo }), "1");
   assert.equal(value({ label: "Are you willing to relocate?", kind: "text" }), "No");
+  for (const label of ["Do you have a clean driving licence?", "Do you have any points on your driving licence?", "How long have you held a full UK driving licence?", "Do you hold a category C1 driving licence?"])
+    assert.match(value({ label, kind: "radio", options: yesNo })!, /^skip: Your profile only records whether you hold a full licence/, label);
   const unknown = matchField(field({ label: "Do you have the right to work in the UK?", kind: "radio", options: yesNo }), { ...profile, rightToWork: "unspecified" }, cv);
   assert.ok(unknown && "skip" in unknown);
 });

@@ -233,6 +233,9 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
   }
   if (is(/driv(ing|er'?s?) licen[cs]e|full (uk )?licen[cs]e/)) {
+    // Your profile says whether you hold a full licence, nothing about points, endorsements, categories or how long.
+    if (/clean|points?\b|endorse|penalt|\bban|disqualif|categor|class|hgv|lgv|pcv|\bc1\b|\bd1\b|minibus|motor ?(cycle|bike)|how long|years?|since when|vehicle|access to/.test(label))
+      return { skip: "Your profile only records whether you hold a full licence, so this one is left for you." };
     const yes = profile.drivingLicence === "full" ? true : profile.drivingLicence === "unspecified" ? null : false;
     return yesNo(field, yes, "From your profile: driving licence") ?? (yes === null ? { skip: "Set your driving licence on your profile to answer this." } : null);
   }
