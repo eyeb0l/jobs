@@ -40,6 +40,9 @@ const BOARD_PAGE = `<!doctype html><html><head><title>Reporting Analyst - Ulster
 <div id="jobDescriptionText"><p id="advert">${SELECTION.replace(/\n/g, " ")}</p><p>Recommended for you: 40 more jobs.</p></div></div></body></html>`;
 
 const MIXED_PAGE = fs.readFileSync(new URL("./fixtures/mixed-job-page.html", import.meta.url), "utf8");
+const EMBED_PAGE = `<!doctype html><html><head><title>Apply | Acme Careers</title></head><body><h1>Apply for Senior Data Analyst</h1>
+<iframe src="https://forms.ats.test/acme/123" width="600" height="400" title="Application form"></iframe></body></html>`;
+const APPLY_PAGE = fs.readFileSync(new URL("./fixtures/application-form.html", import.meta.url), "utf8");
 const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
 const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
 
@@ -145,6 +148,8 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
   expect((await anon.get("/api/extension/download")).status()).toBe(401);
   expect((await anon.get("/api/extension/status")).status()).toBe(401);
   expect((await anon.post("/api/extension/capture", { data: {} })).status()).toBe(401);
+  expect((await anon.get("/api/extension/autofill")).status()).toBe(401);
+  expect((await anon.post("/api/extension/autofill", { data: {} })).status()).toBe(401);
   const pre = await anon.fetch("/api/extension/capture", { method: "OPTIONS", headers: { Origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" } });
   expect(pre.status()).toBe(204);
   expect(pre.headers()["access-control-allow-origin"]).toBe("chrome-extension://abcdefghijklmnopabcdefghijklmnop");
@@ -157,11 +162,13 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
   await expect(page.getByRole("heading", { name: "Save jobs from any site" })).toBeVisible();
   await expect(page.getByText("No browsers connected yet.")).toBeVisible();
   await page.getByLabel("Name this browser").fill("Test Chrome");
+  await expect(page.getByLabel("Also let it fill in application forms")).toBeChecked();
   await page.getByRole("button", { name: "Create connection code" }).click();
   const codeBox = page.getByLabel("Connection code");
   await expect(codeBox).toHaveValue(new RegExp(`^${baseURL}#jobs_ext_[\\w-]{43}$`));
   const code = await codeBox.inputValue();
   await expect(page.getByText("not used yet")).toBeVisible();
+  await expect(page.getByText("Saves jobs · fills forms")).toBeVisible();
   await shot(page, "settings-extension", project);
 
   const download = await page.request.get("/api/extension/download");
@@ -186,7 +193,11 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
       viewport: { width: 1280, height: 900 },
       args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
     });
-    await ctx.route("https://careers.acme.test/**", (r) => r.fulfill({ contentType: "text/html", body: STRUCTURED_PAGE }));
+    await ctx.route("https://careers.acme.test/**", (r) =>
+      r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.endsWith("/apply") ? APPLY_PAGE : new URL(r.request().url()).pathname.endsWith("/embedded") ? EMBED_PAGE : STRUCTURED_PAGE }),
+    );
+    // Stands in for an embedded ATS form; it has no fields, as an unreadable cross-origin frame would.
+    await ctx.route("https://forms.ats.test/**", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><p>Loading application…</p>" }));
     await ctx.route("https://jobs.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: BOARD_PAGE }));
     await ctx.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
     const ext = `chrome-extension://${id}`;
@@ -291,7 +302,106 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(page.getByText("develop research prototypes").first()).toBeVisible();
     await expect(page.getByText("Acme Analytics")).toHaveCount(0);
 
-    // 4. Disconnecting in Settings stops the code working.
+    // 4. Fill the advert's application form. The saved job is found from the /apply URL; contact
+    // fields come from the profile, the open question from the CV, and sensitive fields are left alone.
+    const apply = await ctx.newPage();
+    watch(apply, errors);
+    await apply.goto("https://careers.acme.test/jobs/123/apply");
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/apply")}`);
+    await expect(popup.getByText("Application form on this page").filter({ visible: true })).toBeVisible();
+    await popup.getByRole("button", { name: "Fill this application" }).click();
+    await expect(popup.getByRole("heading", { name: "Fill this application" })).toBeVisible();
+    await expect(popup.locator("#fill-job option:checked")).toHaveText("Senior Data Analyst — Acme Analytics (this page)");
+    await expect(popup.getByText("13 fields found on this page.")).toBeVisible();
+    await shot(popup, "extension-popup-fill", project);
+    await popup.getByRole("button", { name: "Prepare answers" }).click();
+    await expect(popup.getByRole("heading", { name: "Check before filling" })).toBeVisible();
+    // Ready answers are listed before "Left for you", so the first match is the applicant's own field.
+    const item = (label: string) => popup.locator(".item", { has: popup.locator(".q", { hasText: label }) }).first();
+    const answer = (label: string) => item(label).locator("input:not([type=checkbox]), textarea, select");
+    await expect(answer("First name")).toHaveValue("Alex");
+    await expect(answer("Last name")).toHaveValue("Example");
+    await expect(answer("Email")).toHaveValue("alex@example.com");
+    await expect(answer("Country")).toHaveValue("GB");
+    await expect(answer("Do you have the right to work in the UK?")).toHaveValue("yes");
+    await expect(item("Tell us about a time")).toContainText("Written from your CV");
+    const written = await answer("Tell us about a time").inputValue();
+    expect(written.length).toBeGreaterThan(20);
+    await expect(item("Tell us about a time").locator("input[type=checkbox]")).toBeChecked();
+    await expect(popup.locator("#left-summary")).toHaveText("Left for you (6)");
+    await popup.locator("#left-summary").click();
+    await expect(item("Gender")).toContainText("Equal-opportunities and personal questions are left for you");
+    await expect(item("I agree to the privacy policy")).toContainText("Consent and declaration boxes are left for you");
+    await expect(item("Cover letter")).toContainText("Write a cover letter for this job in Jobs first");
+    // Untick the phone number: unticked answers aren't filled.
+    await item("Phone").locator("input[type=checkbox]").uncheck();
+    await expect(popup.getByRole("button", { name: "Fill 6 fields" })).toBeVisible();
+    await expect(popup.locator("#view-review")).not.toContainText("null");
+    await shot(popup, "extension-popup-review", project);
+    await popup.getByRole("button", { name: "Fill 6 fields" }).click();
+    await expect(popup.getByText("Filled 6 fields. Check the form, attach your CV, then submit it yourself.")).toBeVisible();
+
+    await expect(apply.locator("#first")).toHaveValue("Alex");
+    await expect(apply.locator("#last")).toHaveValue("Example");
+    await expect(apply.locator("input[name=email]")).toHaveValue("alex@example.com");
+    await expect(apply.locator("#phone")).toHaveValue("");
+    await expect(apply.locator("#country")).toHaveValue("GB");
+    await expect(apply.locator("input[name=rtw][value=yes]")).toBeChecked();
+    await expect(apply.locator("textarea[name=q1]")).toHaveValue(written);
+    await expect(apply.locator("#gender")).toHaveValue("");
+    await expect(apply.locator("#hear")).toHaveValue("");
+    await expect(apply.locator("#ec-name")).toHaveValue("");
+    await expect(apply.locator("#ec-email")).toHaveValue("");
+    await expect(apply.locator("input[name=consent]")).not.toBeChecked();
+    // The page's own script saw every value through input/change events, and nothing was submitted.
+    const pageState = JSON.parse((await apply.locator("#state").textContent())!);
+    expect(pageState.submitted).toBe(false);
+    expect(pageState.state).toMatchObject({ "job_application[first_name]": "Alex", "job_application[last_name]": "Example", email: "alex@example.com", country: "GB", rtw: "yes", q1: written });
+    expect(pageState.state.phone).toBeUndefined();
+    expect(pageState.state.gender).toBeUndefined();
+    await shot(apply, "extension-application-filled", project);
+
+    // Reopening the extension on the same form offers the answers already prepared (no second AI call).
+    await popup.reload();
+    await popup.getByRole("button", { name: "Check and fill answers" }).click();
+    await expect(answer("Tell us about a time")).toHaveValue(written);
+    // Connecting again (perhaps to another Jobs app) drops answers prepared under the old connection.
+    await options.getByLabel("Connection code").fill(code);
+    await options.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(options.getByText("Checking…")).toHaveCount(0);
+    await expect(options.getByText("Connected to Jobs as “Test Chrome”")).toBeVisible();
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Fill this application" })).toBeVisible();
+    await popup.getByRole("button", { name: "Fill this application" }).click();
+    await popup.getByRole("button", { name: "Prepare answers" }).click();
+    await expect(popup.getByRole("heading", { name: "Check before filling" })).toBeVisible();
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Check and fill answers" })).toBeVisible();
+    // If the fields change (say, the next step of a form at the same URL), those answers aren't reused.
+    await apply.locator("label[for=first]").evaluate((l) => (l.textContent = "Referee's first name"));
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Fill this application" })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Check and fill answers" })).toHaveCount(0);
+
+    // A form embedded from another site that can't be read offers to open it on its own page.
+    const embed = await ctx.newPage();
+    watch(embed, errors);
+    await embed.goto("https://careers.acme.test/jobs/123/embedded");
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/embedded")}`);
+    await expect(popup.getByText("The form on this page comes from forms.ats.test").filter({ visible: true })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Open the form on its own page" }).filter({ visible: true })).toBeVisible();
+    await embed.close();
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/apply")}`);
+
+    // With form filling turned off for this browser, the extension can't fill forms.
+    await page.goto("/settings?tab=extension");
+    await page.getByRole("button", { name: "Turn off form filling" }).click();
+    await expect(page.getByText("Saves jobs only")).toBeVisible();
+    await popup.reload();
+    await expect(popup.getByText("To fill it from your profile, turn on form filling").filter({ visible: true })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Fill this application" })).toHaveCount(0);
+
+    // 5. Disconnecting in Settings stops the code working.
     await page.goto("/settings?tab=extension");
     await expect(page.getByText(/last used today/)).toBeVisible();
     await page.getByRole("button", { name: "Disconnect" }).click();

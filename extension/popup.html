@@ -12,6 +12,28 @@
       .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
       .job-line { font-size: 13px; color: var(--ink-2); }
       .loading { display: flex; align-items: center; gap: 10px; color: var(--muted); padding: 18px 0; }
+      .fill-card { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+      .fill-card strong { font-weight: 600; }
+      select { width: 100%; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 6px; padding: 7px 8px; }
+      .back { align-self: flex-start; }
+      .review-list { display: flex; flex-direction: column; gap: 10px; }
+      .item { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+      .item.off { background: transparent; }
+      .item-head { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; font-weight: 500; color: var(--ink-2); cursor: pointer; }
+      .item-head input { width: auto; margin: 2px 0 0; flex: none; }
+      .item-head .q { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .item textarea { min-height: 96px; resize: vertical; font-size: 13px; }
+      .item .note { font-size: 12px; color: var(--muted); }
+      .item .flag { font-size: 12px; border-radius: 5px; padding: 5px 8px; }
+      .item .flag.error { background: var(--bad-soft); color: var(--bad); }
+      .item .flag.warning { background: var(--warn-soft); color: var(--warn); }
+      .item details { font-size: 12px; color: var(--muted); }
+      .item details ul { margin: 4px 0 0; padding-left: 16px; }
+      .count { font-size: 11.5px; color: var(--faint); text-align: right; }
+      .count.over { color: var(--bad); font-weight: 600; }
+      .left-for-you > summary { cursor: pointer; font-size: 13px; color: var(--ink-2); font-weight: 500; padding: 4px 0; }
+      .left-for-you .review-list { margin-top: 8px; }
+      .actions { position: sticky; bottom: 0; background: var(--paper); padding: 10px 0 2px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
     </style>
   </head>
   <body>
@@ -44,6 +66,7 @@
         </div>
         <div class="meta" id="existing-meta"></div>
         <button class="primary wide" id="existing-open" type="button">Open in Jobs</button>
+        <div class="fill-slot"></div>
       </div>
 
       <form id="view-form" class="stack" hidden>
@@ -54,7 +77,47 @@
         <p class="notice warn" id="no-ai" hidden>AI extraction is off (no API key), so the text is saved as-is. Check the title before saving.</p>
         <button class="primary wide" id="save" type="submit">Save to Jobs</button>
         <p class="muted small" id="tip">Tip: on cluttered pages, highlight the advert text first, then click the extension.</p>
+        <div class="fill-slot"></div>
       </form>
+
+      <template id="fill-card">
+        <div class="fill-card">
+          <div class="small"><strong>Application form on this page</strong><br /><span class="muted fill-count"></span></div>
+          <button class="primary wide fill-open" type="button">Fill this application</button>
+        </div>
+      </template>
+      <template id="fill-off">
+        <p class="small muted">This page has a form. To fill it from your profile, turn on form filling for this browser in Jobs → Settings → Browser extension.</p>
+      </template>
+
+      <div id="view-fill" class="stack" hidden>
+        <button class="link small back" id="fill-back" type="button">← Back</button>
+        <h2>Fill this application</h2>
+        <label class="field">Job you're applying for<select id="fill-job"></select></label>
+        <p class="small muted" id="fill-summary"></p>
+        <div id="fill-warnings" class="stack"></div>
+        <button class="primary wide" id="fill-prepare" type="button">Prepare answers</button>
+        <p class="small muted">Contact details and eligibility questions come from your profile, with no AI. Open questions are answered from your CV facts and checked. You review everything before it goes into the form, and you submit it yourself.</p>
+      </div>
+
+      <div id="view-review" class="stack" hidden>
+        <div class="row" style="justify-content: space-between">
+          <button class="link small" id="review-restart" type="button">Start again</button>
+          <span class="small muted" id="review-job"></span>
+        </div>
+        <h2>Check before filling</h2>
+        <p class="small muted" id="review-summary"></p>
+        <div id="review-notice" class="notice" role="status" hidden></div>
+        <div id="review-list" class="review-list"></div>
+        <details class="left-for-you" id="left-wrap" hidden>
+          <summary id="left-summary"></summary>
+          <div id="left-list" class="review-list"></div>
+        </details>
+        <div class="actions">
+          <button class="primary wide" id="fill-go" type="button">Fill fields</button>
+          <p class="small muted">Then attach your CV, check the form and submit it yourself.</p>
+        </div>
+      </div>
 
       <div id="view-saved" class="stack" hidden>
         <div class="notice good" id="saved-text">Saved to Jobs.</div>

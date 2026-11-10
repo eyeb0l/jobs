@@ -1,5 +1,5 @@
 import { changePassphraseAction } from "@/app/actions/auth";
-import { revokeExtensionTokenAction, saveAiAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
+import { revokeExtensionTokenAction, saveAiAction, setExtensionAutofillAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
 import { ExtensionConnect } from "@/components/extension-connect";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Tabs } from "@/components/tabs";
@@ -370,6 +370,9 @@ function ExtensionTab() {
           <li>
             On any job advert, click the extension (or press <kbd className="rounded border border-line-strong px-1 text-[0.8em]">Alt</kbd>+<kbd className="rounded border border-line-strong px-1 text-[0.8em]">Shift</kbd>+<kbd className="rounded border border-line-strong px-1 text-[0.8em]">J</kbd>), check the title, employer and location, and press <strong>Save to Jobs</strong>. On busy pages, highlight the advert text first.
           </li>
+          <li>
+            On an application form, click the extension and choose <strong>Fill this application</strong>. Contact details and eligibility questions come straight from your profile. Open questions are answered from your CV facts by your form-answer model and checked like your documents. You review every answer before it goes into the form, and you submit it yourself.
+          </li>
         </ol>
         <p className="mt-4 text-[0.84rem] text-muted">
           The extension only reads a page when you click it. It uses the page&apos;s structured job data where there is any, and otherwise the advert text, read with your extraction model. Your device must be on your tailnet to reach this app.
@@ -380,7 +383,7 @@ function ExtensionTab() {
         <ExtensionConnect />
       </Section>
 
-      <Section title="Connected browsers" description="Each one has its own code, which can only add jobs. It can't read your profile, CV or documents." className="border-t border-line">
+      <Section title="Connected browsers" description="Each one has its own code. Every code can add jobs. Only codes with form filling on can also read your contact details and have answers written from your CV. None can read your documents, notes or settings." className="border-t border-line">
         {tokens.length ? (
           <ul className="divide-y divide-line rounded-[8px] border border-line bg-surface">
             {tokens.map((t) => (
@@ -390,13 +393,23 @@ function ExtensionTab() {
                   <div className="text-[0.8rem] text-muted">
                     Connected {formatDate(t.createdAt)} · {t.lastUsedAt ? `last used ${relativeDays(t.lastUsedAt)}` : "not used yet"}
                   </div>
+                  <div className="mt-1">{t.autofill ? <Badge tone="accent">Saves jobs · fills forms</Badge> : <Badge tone="outline">Saves jobs only</Badge>}</div>
                 </div>
+                <div className="flex flex-wrap items-center gap-2">
+                <form action={setExtensionAutofillAction}>
+                  <input type="hidden" name="id" value={t.id} />
+                  <input type="hidden" name="on" value={t.autofill ? "0" : "1"} />
+                  <SubmitButton variant="ghost" size="sm" pendingText="Saving…">
+                    {t.autofill ? "Turn off form filling" : "Allow form filling"}
+                  </SubmitButton>
+                </form>
                 <form action={revokeExtensionTokenAction}>
                   <input type="hidden" name="id" value={t.id} />
                   <SubmitButton variant="danger" size="sm" pendingText="Disconnecting…">
                     Disconnect
                   </SubmitButton>
                 </form>
+                </div>
               </li>
             ))}
           </ul>

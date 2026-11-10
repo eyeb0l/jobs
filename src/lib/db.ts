@@ -151,6 +151,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       if (key !== r.dedupe_key && !taken.get(key)) update.run(key, r.id);
     }
   },
+  /* 4: per-browser permission to fill application forms (off for existing connections) */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(api_tokens)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "autofill")) db.exec("ALTER TABLE api_tokens ADD COLUMN autofill INTEGER NOT NULL DEFAULT 0");
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };
