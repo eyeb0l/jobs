@@ -3,7 +3,7 @@ import { z } from "zod";
 import { aiAvailable, generateStructured } from "./ai/client";
 import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, jobBlock, preferencesBlock } from "./ai/prompts";
 import { newId } from "./crypto";
-import type { CoverLetter, Flag, Statement } from "./cv/doc-types";
+import { unresolvedFlags, type CoverLetter, type Flag, type Statement } from "./cv/doc-types";
 import { verifyStatements } from "./cv/generate";
 import { sourceMap } from "./cv/verify";
 import { listDocuments } from "./documents";
@@ -95,6 +95,9 @@ const SENSITIVE: [RegExp, string][] = [
   [/nationality|citizenship|(country|place|town|city) of birth|birth ?place/i, "Nationality and place of birth aren't in your profile, so they're left for you."],
   [/referee|reference/i, "Referee details aren't in your profile."],
 ];
+const UK = /\b(uk|u\.k\.|united kingdom|britain|great britain|northern ireland|england|scotland|wales)\b/i;
+const OTHER_COUNTRY = /\b(united states|u\.s\.a?\.?|usa|us|america|canada|australia|new zealand|ireland|roi|european union|eu|eea|germany|france|netherlands|spain|italy|poland|india|singapore|switzerland|the country)\b/i;
+
 /** Someone else's details (an emergency contact, referee, manager or employer), never yours. */
 const THIRD_PARTY = /emergency|next of kin|referee|supervisor|line manager|manager'?s|parent|guardian|spouse|partner'?s|recruiter|agency|(employer|company|organi[sz]ation)('?s)? (e-?mail|phone|telephone|tel|mobile|contact|address|post.?code)/i;
 const CONSENT = /consent|\bagree|privacy|terms|gdpr|data protection|\baccept|confirm|declar|certify|acknowledg|i understand|keep me|contact me|marketing|newsletter|talent (pool|community)|future (roles|opportunities|vacancies)|subscribe|opt.?in/i;
@@ -157,7 +160,9 @@ const CAN_WORK = new Set(["british_irish", "settled", "pre_settled", "visa"]);
 export function matchField(field: FormField, profile: Profile, cv: Cv): Match | null {
   const label = lc(field.label);
   const all = lc([field.label, field.hints, field.placeholder].join(" "));
-  const ac = lc(field.autocomplete).replace(/^section-\S+\s+/, "").replace(/^(shipping|billing)\s+/, "").replace(/^(home|work|mobile)\s+/, "");
+  const hint = lc(field.autocomplete).replace(/^section-\S+\s+/, "").replace(/^(shipping|billing)\s+/, "").replace(/^(home|work|mobile)\s+/, "");
+  // "on" and "off" say nothing about what the field is, so the label decides.
+  const ac = hint === "on" || hint === "off" ? "" : hint;
   const is = (re: RegExp) => re.test(label) || (!label && re.test(all)) || re.test(lc(field.hints));
   // Contact fields have short labels ("Surname", "Town / city"). A long label is a question that
   // merely mentions one ("Please state why…"), so it's left to the question path.
@@ -210,7 +215,9 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   if (contact(/^\s*(current )?location\s*\*?$|where are you (based|located)|current location|your location/))
     return text([profile.town, profile.region].filter(Boolean).join(", "), "From your profile: town and region");
 
-  // Eligibility questions, answered from your profile settings.
+  // Eligibility questions, answered from your profile settings. Right to work is stored for the UK only.
+  const eligibility = /sponsor|right to work|eligib\w* to work|entitled to work|authori[sz]ed to work|permitted to work|permission to work|legally (able|allowed) to work|work permit/;
+  if (is(eligibility) && OTHER_COUNTRY.test(label) && !UK.test(label)) return { skip: "Your profile records your right to work in the UK only, so questions about other countries are left for you." };
   if (is(/sponsor/) && !/without[^?]{0,40}sponsor/.test(label)) {
     const yes = profile.rightToWork === "sponsorship" ? true : CAN_WORK.has(profile.rightToWork) ? false : null;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
@@ -250,13 +257,13 @@ export function isQuestion(field: FormField): boolean {
 
 // ---------- Cover letter ----------
 
-function coverLetterFor(jobId: string): { text: string; final: boolean } | null {
+function coverLetterFor(jobId: string): { text: string; final: boolean; errors: number } | null {
   const letters = listDocuments(jobId).filter((d) => d.content.kind === "cover_letter");
   const doc = letters.find((d) => d.status === "final") ?? letters[0];
   if (!doc) return null;
   const c = doc.content as CoverLetter;
   const text = [`${c.salutation},`, ...c.paragraphs.map((p) => p.text.trim()).filter(Boolean), `${c.signOff},\n${c.header.name}`].join("\n\n");
-  return { text, final: doc.status === "final" };
+  return { text, final: doc.status === "final", errors: unresolvedFlags(c) };
 }
 
 // ---------- Model answers ----------
@@ -346,7 +353,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
       out.set(
         f.key,
         letter
-          ? { key: f.key, value: letter.text, source: "cover_letter", note: letter.final ? "Your final cover letter for this job." : "Your cover letter for this job (still a draft).", flags: [], basis: [] }
+          ? { key: f.key, value: letter.text, source: "cover_letter", note: letter.final ? "Your final cover letter for this job." : "Your cover letter for this job (still a draft).", flags: letter.errors ? [{ severity: "error", message: `${letter.errors} ${letter.errors === 1 ? "paragraph has" : "paragraphs have"} unresolved check errors. Fix ${letter.errors === 1 ? "it" : "them"} in Jobs first.` }] : [], basis: [] }
           : none(f.key, job ? "Write a cover letter for this job in Jobs first, then fill again." : "Pick the job this application is for to use its cover letter."),
       );
     } else if (isQuestion(f)) questions.push(f);
@@ -356,7 +363,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
   let model: string | null = null;
   let aiError: string | null = null;
   const asked = questions.slice(0, MAX_AI_QUESTIONS);
-  for (const q of questions.slice(MAX_AI_QUESTIONS)) out.set(q.key, none(q.key, "Too many questions for one go. Fill the others, then run it again for the rest."));
+  for (const q of questions.slice(MAX_AI_QUESTIONS)) out.set(q.key, none(q.key, "Too many questions on this form for one go, so this one is left for you."));
 
   if (asked.length) {
     const blocked = cvIsEmpty(cv)

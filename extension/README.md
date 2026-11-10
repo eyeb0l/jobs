@@ -23,7 +23,7 @@ On the application form, click the extension and choose **Fill this application*
 3. Check each answer. You can edit it, untick it, or type answers for the fields left for you. Answers with errors (for example an uncited claim, or one longer than the box allows) start unticked. Closing the popup keeps the answers for that tab.
 4. Press **Fill**. The extension fills the ticked fields and never submits the form. Attach your CV and submit it yourself.
 
-Equal-opportunities and monitoring questions, date of birth, convictions, salary expectations, identity numbers and consent or declaration boxes are always left for you. File uploads and custom drop-downs that aren't real form controls are not filled. A form embedded from another site (in an iframe) may not be readable. The popup then offers to open it on its own page.
+Equal-opportunities and monitoring questions, date and place of birth, convictions, salary expectations, identity numbers, other people's details (emergency contacts, referees, managers), right to work in countries other than the UK, and consent or declaration boxes are always left for you. File uploads and custom drop-downs that aren't real form controls are not filled. A form embedded from another site (in an iframe) may not be readable. The popup then offers to open it on its own page.
 
 ## Privacy
 

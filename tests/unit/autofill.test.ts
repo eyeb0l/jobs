@@ -14,7 +14,7 @@ const { requireAutofillToken } = await import("../../src/lib/extension-api");
 const { findForApplicationPage, insertJob, getJob } = await import("../../src/lib/jobs");
 const { saveCv, saveProfile } = await import("../../src/lib/profile");
 const { emptyProfile, CvSchema } = await import("../../src/lib/types");
-const { createDocument } = await import("../../src/lib/documents");
+const { createDocument, deleteDocument } = await import("../../src/lib/documents");
 
 const profile = {
   ...emptyProfile(),
@@ -64,6 +64,7 @@ test("contact fields are filled from the profile by autocomplete, label or attri
   const dublin = matchField(field({ label: "Country" }), { ...profile, town: "Dublin", region: "Leinster", locations: ["Northern Ireland"] }, cv);
   assert.ok(dublin && "value" in dublin && dublin.value === "Ireland");
   assert.equal(value({ label: "Current job title" }), "Data Analyst");
+  assert.equal(value({ label: "First name", autocomplete: "off" }), "Aoife");
   assert.equal(value({ label: "Current employer" }), "Ulster Widgets");
   assert.equal(value({ label: "Notice period" }), "One month");
   // Not personal names, and not someone else's contact details.
@@ -79,6 +80,10 @@ test("eligibility questions use the profile's right to work, licence and relocat
   assert.equal(value({ label: "Will you require visa sponsorship?", kind: "select", options: yesNo }), "0");
   assert.equal(value({ label: "Are you eligible to work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Can you work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
+  // Right to work is stored for the UK only.
+  assert.match(value({ label: "Are you authorized to work in the United States?", kind: "radio", options: yesNo })!, /^skip: Your profile records your right to work in the UK only/);
+  assert.match(value({ label: "Will you require sponsorship to work in Canada?", kind: "radio", options: yesNo })!, /^skip:/);
+  assert.equal(value({ label: "Do you have the right to work in Northern Ireland?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Do you hold a full UK driving licence?", kind: "select", options: yesNo }), "1");
   assert.equal(value({ label: "Are you willing to relocate?", kind: "text" }), "No");
   const unknown = matchField(field({ label: "Do you have the right to work in the UK?", kind: "radio", options: yesNo }), { ...profile, rightToWork: "unspecified" }, cv);
@@ -143,26 +148,31 @@ test("answerForm fills profile fields by code and grounded answers from the CV, 
   assert.ok(by.g!.flags.some((x) => x.severity === "error" && /allows 10/.test(x.message)));
 
   // With a cover letter for the job, the cover-letter box gets it.
-  createDocument(
-    jobId,
-    {
-      kind: "cover_letter",
+  const letterDoc = (flags: { kind: "no_source"; severity: "error"; message: string }[]) => ({
+      kind: "cover_letter" as const,
       header: { name: profile.fullName, email: profile.email, phone: profile.phone, location: "Belfast", links: [] },
       date: "1 November 2026",
       recipient: "Hiring Manager",
       company: "Acme",
       salutation: "Dear Hiring Manager",
-      paragraphs: [{ id: "p1", text: "I am applying for the BI Analyst role.", sourceIds: ["job"], origin: "ai", flags: [] }],
+      paragraphs: [{ id: "p1", text: "I am applying for the BI Analyst role.", sourceIds: ["job"], origin: "ai" as const, flags }],
       signOff: "Kind regards",
       notes: [],
       verification: { deterministic: true, aiModel: null, aiError: null, checkedAt: "" },
-    },
-    "mock",
-  );
+  });
+  const firstLetter = createDocument(jobId, letterDoc([]), "mock");
   const after = await answerForm(req, job);
   const letter = after.fields.find((f) => f.key === "d")!;
   assert.equal(letter.source, "cover_letter");
   assert.match(letter.value, /^Dear Hiring Manager,\n\nI am applying for the BI Analyst role\.\n\nKind regards,\nAoife Mary McCann$/);
+  assert.deepEqual(letter.flags, []);
+
+  // A draft whose checks still show errors is flagged, so it starts unticked in the extension.
+  deleteDocument(firstLetter);
+  createDocument(jobId, letterDoc([{ kind: "no_source", severity: "error", message: "No supporting fact cited." }]), "mock");
+  const flagged = (await answerForm(req, job)).fields.find((f) => f.key === "d")!;
+  assert.equal(flagged.source, "cover_letter");
+  assert.match(flagged.flags[0]!.message, /1 paragraph has unresolved check errors/);
 });
 
 test("an application page finds its saved job from the advert or apply URL", () => {

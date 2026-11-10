@@ -75,11 +75,14 @@ async function scanPage(t) {
 }
 
 const storeKey = () => `fill:${tab.id}`;
+/** What a field is, so prepared answers are reused only for the same fields (keys are per page load). */
+const fingerprint = (f) => JSON.stringify([f.kind, f.label, f.hints, f.options.map((o) => o.value)]);
 async function loadPrepared() {
   try {
     const { [storeKey()]: saved } = await chrome.storage.session.get(storeKey());
     // Only reuse answers for this page whose fields are still there.
-    if (saved && saved.url === capture.url && saved.fields.every((f) => scan.fields.some((s) => s.key === f.key))) return saved;
+    const same = (p) => scan.fields.some((f) => f.key === p.key && fingerprint(f) === p.fingerprint);
+    if (saved && saved.url === capture.url && saved.fields.every(same)) return saved;
   } catch {
     // session storage unavailable: just prepare again
   }
@@ -91,7 +94,17 @@ const clearPrepared = () => chrome.storage.session.remove(storeKey()).catch(() =
 function fillSlot(status) {
   for (const slot of document.querySelectorAll(".fill-slot")) {
     slot.replaceChildren();
-    if (!scan.fields.length) continue;
+    if (!scan.fields.length) {
+      // The whole form is embedded from another site, which the extension can't read from here.
+      if (status.autofill && scan.frames.length)
+        slot.append(
+          el("div", { className: "notice" }, [
+            `The form on this page comes from ${new URL(scan.frames[0]).hostname}. Open it on its own page, then use the extension there to fill it.`,
+            el("div", {}, [el("button", { className: "link small", type: "button", textContent: "Open the form on its own page", onclick: () => chrome.tabs.create({ url: scan.frames[0] }) })]),
+          ]),
+        );
+      continue;
+    }
     if (!status.autofill) {
       slot.append($("fill-off").content.cloneNode(true));
       continue;
@@ -232,7 +245,7 @@ $("fill-prepare").onclick = async () => {
     fields: scan.fields.map((f) => {
       const a = answers.get(f.key) ?? { value: "", source: "none", note: "", flags: [], basis: [] };
       const errors = a.flags.some((x) => x.severity === "error");
-      return { key: f.key, ...a, use: !!a.value && !errors && !f.current };
+      return { key: f.key, fingerprint: fingerprint(f), ...a, use: !!a.value && !errors && !f.current };
     }),
   };
   await savePrepared();

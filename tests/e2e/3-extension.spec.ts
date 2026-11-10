@@ -40,6 +40,8 @@ const BOARD_PAGE = `<!doctype html><html><head><title>Reporting Analyst - Ulster
 <div id="jobDescriptionText"><p id="advert">${SELECTION.replace(/\n/g, " ")}</p><p>Recommended for you: 40 more jobs.</p></div></div></body></html>`;
 
 const MIXED_PAGE = fs.readFileSync(new URL("./fixtures/mixed-job-page.html", import.meta.url), "utf8");
+const EMBED_PAGE = `<!doctype html><html><head><title>Apply | Acme Careers</title></head><body><h1>Apply for Senior Data Analyst</h1>
+<iframe src="https://forms.ats.test/acme/123" width="600" height="400" title="Application form"></iframe></body></html>`;
 const APPLY_PAGE = fs.readFileSync(new URL("./fixtures/application-form.html", import.meta.url), "utf8");
 const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
 const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
@@ -192,8 +194,10 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
       args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
     });
     await ctx.route("https://careers.acme.test/**", (r) =>
-      r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.endsWith("/apply") ? APPLY_PAGE : STRUCTURED_PAGE }),
+      r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.endsWith("/apply") ? APPLY_PAGE : new URL(r.request().url()).pathname.endsWith("/embedded") ? EMBED_PAGE : STRUCTURED_PAGE }),
     );
+    // Stands in for an embedded ATS form; it has no fields, as an unreadable cross-origin frame would.
+    await ctx.route("https://forms.ats.test/**", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><p>Loading application…</p>" }));
     await ctx.route("https://jobs.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: BOARD_PAGE }));
     await ctx.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
     const ext = `chrome-extension://${id}`;
@@ -358,6 +362,21 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await popup.reload();
     await popup.getByRole("button", { name: "Check and fill answers" }).click();
     await expect(answer("Tell us about a time")).toHaveValue(written);
+    // If the fields change (say, the next step of a form at the same URL), those answers aren't reused.
+    await apply.locator("label[for=first]").evaluate((l) => (l.textContent = "Referee's first name"));
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Fill this application" })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Check and fill answers" })).toHaveCount(0);
+
+    // A form embedded from another site that can't be read offers to open it on its own page.
+    const embed = await ctx.newPage();
+    watch(embed, errors);
+    await embed.goto("https://careers.acme.test/jobs/123/embedded");
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/embedded")}`);
+    await expect(popup.getByText("The form on this page comes from forms.ats.test").filter({ visible: true })).toBeVisible();
+    await expect(popup.getByRole("button", { name: "Open the form on its own page" }).filter({ visible: true })).toBeVisible();
+    await embed.close();
+    await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/apply")}`);
 
     // With form filling turned off for this browser, the extension can't fill forms.
     await page.goto("/settings?tab=extension");
