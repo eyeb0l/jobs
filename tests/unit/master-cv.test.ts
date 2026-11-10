@@ -78,3 +78,12 @@ test("blocks until there are facts and a name", () => {
   assert.match(masterCvBlocker(cv, ProfileSchema.parse({})) ?? "", /name/);
   assert.equal(masterCvBlocker(cv, profile), null);
 });
+
+test("sections other than summary, roles, education and skills are enough to export", () => {
+  const projectsOnly = CvSchema.parse({ projects: [{ id: "p1", name: "Bus tracker", bullets: [{ id: "pb1", text: "Mapped routes." }] }] });
+  const certsOnly = CvSchema.parse({ certifications: [{ id: "c1", name: "PL-300" }] });
+  const factsOnly = CvSchema.parse({ facts: [{ id: "f1", text: "Some exposure to Tableau" }], skills: [{ id: "s1", name: "  " }] });
+  assert.equal(masterCvBlocker(projectsOnly, profile), null);
+  assert.equal(masterCvBlocker(certsOnly, profile), null);
+  assert.match(masterCvBlocker(factsOnly, profile) ?? "", /CV facts/); // additional facts aren't exported
+});

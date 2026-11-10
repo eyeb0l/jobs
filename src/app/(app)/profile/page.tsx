@@ -6,7 +6,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Tabs } from "@/components/tabs";
 import { Card, Field, Input, LinkButton, Notice, PageHeader, Select, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
-import { masterCv, masterCvBlocker } from "@/lib/cv/master";
+import { hasExportableFacts, masterCv, masterCvBlocker } from "@/lib/cv/master";
 import { renderHtml } from "@/lib/cv/render";
 import { getCv, getProfile } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
@@ -202,7 +202,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
                 </ActionForm>
               )}
             </Card>
-            {!cvIsEmpty(cvRec.cv) && (
+            {hasExportableFacts(cvRec.cv) && (
               <LinkButton href="/profile?tab=export" variant="secondary" size="sm" className="self-start">
                 <Download size={14} aria-hidden /> Export as a CV
               </LinkButton>
@@ -237,7 +237,7 @@ function ExportCv() {
     return (
       <Notice tone="neutral" className="mt-8 max-w-3xl">
         {blocker}{" "}
-        <Link href={cvIsEmpty(cv) ? "/profile?tab=cv" : "/profile?tab=details"} className="font-medium underline underline-offset-2">
+        <Link href={hasExportableFacts(cv) ? "/profile?tab=details" : "/profile?tab=cv"} className="font-medium underline underline-offset-2">
           Go there
         </Link>
       </Notice>
