@@ -160,6 +160,10 @@ test("answerForm fills profile fields by code and grounded answers from the CV, 
   assert.equal(by.f!.source, "none");
   assert.match(by.f!.note, /^Needs you/);
   assert.ok(by.g!.flags.some((x) => x.severity === "error" && /allows 10/.test(x.message)));
+  // Profile values are held to the box's limit too.
+  const shortBox = (await answerForm({ fields: [FormFieldSchema.parse({ key: "n", kind: "text", label: "Full name", maxLength: 10 })] }, job)).fields[0]!;
+  assert.equal(shortBox.value, "Aoife Mary McCann");
+  assert.match(shortBox.flags[0]!.message, /17 characters, but the form allows 10/);
 
   // With a cover letter for the job, the cover-letter box gets it.
   const letterDoc = (flags: { kind: "no_source"; severity: "error"; message: string }[]) => ({

@@ -363,7 +363,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
     if (out.has(f.key)) continue;
     const m = matchField(f, profile, cv);
     if (m && "skip" in m) out.set(f.key, none(f.key, m.skip));
-    else if (m) out.set(f.key, { key: f.key, value: m.value, source: m.source, note: m.note, flags: [], basis: [] });
+    else if (m) out.set(f.key, { key: f.key, value: m.value, source: m.source, note: m.note, flags: tooLong(f, m.value), basis: [] });
     else if (/cover(ing)? letter|letter of application|supporting (statement|letter)/i.test(f.label) && f.kind === "textarea") {
       out.set(
         f.key,
