@@ -95,6 +95,8 @@ const SENSITIVE: [RegExp, string][] = [
   [/nationality|citizenship|country of birth|place of birth/i, "Nationality isn't in your profile, so it's left for you."],
   [/referee|reference/i, "Referee details aren't in your profile."],
 ];
+/** Someone else's details (an emergency contact, referee, manager or employer), never yours. */
+const THIRD_PARTY = /emergency|next of kin|referee|supervisor|line manager|manager'?s|parent|guardian|spouse|partner'?s|recruiter|agency|(employer|company|organi[sz]ation)('?s)? (e-?mail|phone|telephone|tel|mobile|contact|address|post.?code)/i;
 const CONSENT = /consent|\bagree|privacy|terms|gdpr|data protection|\baccept|confirm|declar|certify|acknowledg|i understand|keep me|contact me|marketing|newsletter|talent (pool|community)|future (roles|opportunities|vacancies)|subscribe|opt.?in/i;
 
 const lc = (s: string) => s.toLowerCase();
@@ -173,6 +175,7 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   };
 
   for (const [re, why] of SENSITIVE) if (re.test(label) || re.test(lc(field.hints))) return { skip: why };
+  if (THIRD_PARTY.test(label) || (!label && THIRD_PARTY.test(all))) return { skip: "This asks for someone else's details, so it's left for you." };
   if (field.kind === "checkbox" && CONSENT.test(all)) return { skip: "Consent and declaration boxes are left for you to tick." };
   if (/how did you (hear|find)|where did you (hear|see|find)|referr(al|ed)|source of application/.test(all)) return { skip: "Only you know how you found this job." };
 
@@ -211,7 +214,7 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
     const yes = profile.rightToWork === "sponsorship" ? true : CAN_WORK.has(profile.rightToWork) ? false : null;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
   }
-  if (is(/right to work|eligib\w* to work|entitled to work|authori[sz]ed to work|permitted to work|permission to work|legally (able|allowed) to work|work permit/)) {
+  if (is(/right to work|eligib\w* to work|entitled to work|authori[sz]ed to work|permitted to work|permission to work|legally (able|allowed) to work|work permit|without[^?]{0,40}sponsor/)) {
     const yes = CAN_WORK.has(profile.rightToWork) ? true : profile.rightToWork === "sponsorship" ? false : null;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
   }

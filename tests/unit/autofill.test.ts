@@ -63,8 +63,11 @@ test("contact fields are filled from the profile by autocomplete, label or attri
   assert.equal(value({ label: "Current job title" }), "Data Analyst");
   assert.equal(value({ label: "Current employer" }), "Ulster Widgets");
   assert.equal(value({ label: "Notice period" }), "One month");
-  // Not personal names.
+  // Not personal names, and not someone else's contact details.
   assert.equal(value({ label: "Company name" }), null);
+  assert.match(value({ label: "Emergency contact email", kind: "email", autocomplete: "email" })!, /^skip: This asks for someone else's details/);
+  assert.match(value({ label: "Previous employer telephone", kind: "tel" })!, /^skip: This asks for someone else's details/);
+  assert.match(value({ label: "Line manager name" })!, /^skip: This asks for someone else's details/);
   assert.match(value({ label: "Website" })!, /^skip: Website isn't in your profile/);
 });
 
@@ -72,6 +75,7 @@ test("eligibility questions use the profile's right to work, licence and relocat
   assert.equal(value({ label: "Do you have the right to work in the UK?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Will you require visa sponsorship?", kind: "select", options: yesNo }), "0");
   assert.equal(value({ label: "Are you eligible to work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
+  assert.equal(value({ label: "Can you work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Do you hold a full UK driving licence?", kind: "select", options: yesNo }), "1");
   assert.equal(value({ label: "Are you willing to relocate?", kind: "text" }), "No");
   const unknown = matchField(field({ label: "Do you have the right to work in the UK?", kind: "radio", options: yesNo }), { ...profile, rightToWork: "unspecified" }, cv);
