@@ -21,10 +21,10 @@ import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { getJob } from "@/lib/jobs";
 import { VERDICT_LABELS } from "@/lib/matching/schema";
-import { cvIsEmpty, getCv } from "@/lib/profile";
+import { getCv } from "@/lib/profile";
 import { SOURCE_LABELS } from "@/lib/sources";
 import { formatDate, relativeDays } from "@/lib/text";
-import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
+import { APPLICATION_STATUSES, cvIsEmpty, type ApplicationStatus } from "@/lib/types";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
   const job = getJob((await params).id);

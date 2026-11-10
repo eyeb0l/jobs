@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { PASSPHRASE, expect, login, shot, test } from "./helpers";
 
 const CV_TEXT = `Alex Example
@@ -22,6 +23,7 @@ test("unauthenticated access is blocked", async ({ page, request }) => {
   await expect(page).toHaveURL(/\/(setup|login)$/);
   expect((await request.get("/api/export")).status()).toBe(401);
   expect((await request.get("/api/documents/x/export")).status()).toBe(401);
+  expect((await request.get("/api/profile/cv?format=pdf")).status()).toBe(401);
 });
 
 test("first-run setup, CV, details and preferences", async ({ page }, info) => {
@@ -51,6 +53,11 @@ test("first-run setup, CV, details and preferences", async ({ page }, info) => {
   await expect(page.getByText("Fact base saved.")).toBeVisible();
   await shot(page, "profile-cv", info.project.name);
 
+  // Facts alone aren't enough to export: the CV needs a name.
+  await page.getByRole("link", { name: "Export as a CV" }).click();
+  await expect(page.getByText("Add your name on the “Personal details” tab first.")).toBeVisible();
+  expect((await page.request.get("/api/profile/cv?format=pdf")).status()).toBe(409);
+
   await page.getByRole("link", { name: "Personal details" }).click();
   await page.getByLabel("Full name").fill("Alex Example");
   await page.getByLabel("Email").fill("alex@example.com");
@@ -67,6 +74,33 @@ test("first-run setup, CV, details and preferences", async ({ page }, info) => {
   await expect(page.getByText("Saved.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Roles you're targeting")).toHaveValue("Data Analyst\nBI Analyst");
+});
+
+test("export a general CV from the profile", async ({ page }, info) => {
+  await login(page);
+  await page.goto("/profile?tab=export");
+  const preview = page.frameLocator('iframe[title="CV preview"]');
+  await expect(preview.getByRole("heading", { level: 1, name: "Alex Example" })).toBeVisible();
+  await expect(preview.getByText("Ulster Widgets")).toBeVisible(); // the saved edit, not the parsed original
+  await expect(preview.getByText(/Stakeholder communication/)).toBeVisible();
+  await shot(page, "profile-export", info.project.name);
+
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "PDF", exact: true }).click()]);
+  expect(download.suggestedFilename()).toBe("Alex-Example-CV.pdf");
+  const pdf = fs.readFileSync((await download.path())!);
+  expect(pdf.subarray(0, 4).toString()).toBe("%PDF");
+
+  const docx = await page.request.get("/api/profile/cv?format=docx");
+  expect(docx.status()).toBe(200);
+  expect(docx.headers()["content-disposition"]).toContain("Alex-Example-CV.docx");
+  expect((await docx.body()).subarray(0, 2).toString()).toBe("PK");
+  const txt = await page.request.get("/api/profile/cv?format=txt");
+  expect(txt.status()).toBe(200);
+  const text = await txt.text();
+  expect(text.startsWith("Alex Example\n")).toBe(true);
+  expect(text).toContain("Ulster Widgets");
+  expect(text).toContain("Belfast");
+  expect((await page.request.get("/api/profile/cv?format=exe")).status()).toBe(400);
 });
 
 test("add a job, assess it, tailor CV and write a cover letter", async ({ page }, info) => {

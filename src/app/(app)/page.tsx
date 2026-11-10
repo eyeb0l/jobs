@@ -7,11 +7,11 @@ import { Badge, LinkButton, PageHeader, ScoreChip, Section, Stat, cx } from "@/c
 import { aiStatus } from "@/lib/ai/client";
 import { applicationStats, recentEvents, upcomingActions } from "@/lib/applications";
 import { jobCounts, listJobs } from "@/lib/jobs";
-import { cvIsEmpty, getCv, getProfile } from "@/lib/profile";
+import { getCv, getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
 import { lastRun } from "@/lib/sources";
 import { formatDate, relativeDays } from "@/lib/text";
-import { ACTIVE_STATUSES, APPLICATION_STATUSES } from "@/lib/types";
+import { ACTIVE_STATUSES, APPLICATION_STATUSES, cvIsEmpty } from "@/lib/types";
 
 export const metadata = { title: "Overview" };
 

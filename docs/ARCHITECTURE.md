@@ -39,7 +39,8 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 3. **Deterministic checks** (`cv/verify.ts`): uncited or unknown citations and numbers not in the cited facts are errors. Distinctive terms missing from the fact base, especially ones lifted from the advert, are warnings. So are stronger verbs than the source (led/managed/owned…).
 4. **AI fact-check** (separate task/model): it labels each statement supported, overstated or unsupported.
 5. **Gaps and answers.** The tailoring model lists advert asks the fact base doesn't evidence (`gaps`). On the document page you can answer them ("Do you meet something the CV doesn't show?"). Answers are stored on the next draft as `clarifications` with their own ids. They are added to the fact base for that job only, so the writer cites them and the checks above verify them like any other fact. Each draft keeps the earlier answers, and cover letters for the same job use them too. Ticking "Also add to my CV's additional facts" copies an answer into the profile's fact base under the same id, so other jobs can use it and it isn't repeated in prompts. This only happens after the draft is written. A new skill is only added if you named it in the answer it cites.
-6. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
+6. **General CV export** (`cv/master.ts`, Profile → Export CV, `/api/profile/cv`): no model involved. Every line is a fact quoted under its own id, so it can't say anything the fact base doesn't. Additional facts and the postcode are left out. Nothing is stored; it is rebuilt from the saved profile on each request.
+7. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
 
 ## Matching
 
