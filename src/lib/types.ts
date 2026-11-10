@@ -93,6 +93,9 @@ export const CvSchema = z.object({
 export type Cv = z.infer<typeof CvSchema>;
 
 export const emptyCv = (): Cv => CvSchema.parse({});
+export function cvIsEmpty(cv: Cv): boolean {
+  return !cv.experience.length && !cv.education.length && !cv.skills.length && !cv.summary.trim();
+}
 export const emptyProfile = (): Profile => ProfileSchema.parse({});
 
 // ---- Jobs ----

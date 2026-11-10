@@ -1,13 +1,16 @@
-import { FileText, Lock } from "lucide-react";
+import { Download, FileText, Lock } from "lucide-react";
+import Link from "next/link";
 import { reparseCvAction, saveProfileAction, uploadCvAction } from "@/app/actions/profile";
 import { CvEditor } from "@/components/cv-editor";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { Tabs } from "@/components/tabs";
-import { Card, Field, Input, Notice, PageHeader, Select, Textarea } from "@/components/ui";
+import { Card, Field, Input, LinkButton, Notice, PageHeader, Select, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
-import { cvIsEmpty, getCv, getProfile } from "@/lib/profile";
+import { hasExportableFacts, masterCv, masterCvBlocker } from "@/lib/cv/master";
+import { renderHtml } from "@/lib/cv/render";
+import { getCv, getProfile } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
-import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES } from "@/lib/types";
+import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES, cvIsEmpty } from "@/lib/types";
 
 export const metadata = { title: "Profile" };
 
@@ -36,6 +39,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
             { key: "cv", label: "CV and facts", href: "/profile?tab=cv" },
             { key: "details", label: "Personal details", href: "/profile?tab=details" },
             { key: "preferences", label: "What you're looking for", href: "/profile?tab=preferences" },
+            { key: "export", label: "Export CV", href: "/profile?tab=export" },
           ]}
         />
       </div>
@@ -162,6 +166,8 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
         </ActionForm>
       )}
 
+      {tab === "export" && <ExportCv />}
+
       {tab === "cv" && (
         <div className="mt-8 grid gap-10 lg:grid-cols-[320px_1fr]">
           <aside className="flex flex-col gap-4">
@@ -196,6 +202,11 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
                 </ActionForm>
               )}
             </Card>
+            {hasExportableFacts(cvRec.cv) && (
+              <LinkButton href="/profile?tab=export" variant="secondary" size="sm" className="self-start">
+                <Download size={14} aria-hidden /> Export as a CV
+              </LinkButton>
+            )}
             {cvRec.parseReport && (
               <p className="px-1 text-[0.8rem] text-muted">
                 Last read by {cvRec.parseReport.model} on {formatDate(cvRec.parseReport.parsedAt)}.
@@ -207,6 +218,63 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const EXPORTS = [
+  { format: "pdf", label: "PDF", variant: "primary" },
+  { format: "docx", label: "Word", variant: "secondary" },
+  { format: "txt", label: "Plain text", variant: "secondary" },
+] as const;
+
+/** A general CV built from the saved fact base, for when there's no particular job to tailor it to. */
+function ExportCv() {
+  const { cv } = getCv();
+  const profile = getProfile();
+  const blocker = masterCvBlocker(cv, profile);
+  if (blocker) {
+    return (
+      <Notice tone="neutral" className="mt-8 max-w-3xl">
+        {blocker}{" "}
+        <Link href={hasExportableFacts(cv) ? "/profile?tab=details" : "/profile?tab=cv"} className="font-medium underline underline-offset-2">
+          Go there
+        </Link>
+      </Notice>
+    );
+  }
+  const html = renderHtml(masterCv(cv, profile), { screen: true });
+  return (
+    <div className="mt-8 grid gap-10 lg:grid-cols-[320px_1fr]">
+      <aside className="flex flex-col gap-4">
+        <Card className="p-5">
+          <h2 className="font-semibold">Your CV, as it stands</h2>
+          <p className="mt-1 text-[0.86rem] text-muted">
+            Built word for word from your saved CV facts and personal details. No AI is involved, and nothing is sent anywhere.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {EXPORTS.map((e) => (
+              <a key={e.format} href={`/api/profile/cv?format=${e.format}`} download className={buttonClass(e.variant, "sm")}>
+                <Download size={14} aria-hidden /> {e.label}
+              </a>
+            ))}
+          </div>
+        </Card>
+        <div className="flex flex-col gap-2 px-1 text-[0.8rem] text-muted">
+          <p>
+            To change what it says, edit your <Link href="/profile?tab=cv" className="underline underline-offset-2">CV and facts</Link> or{" "}
+            <Link href="/profile?tab=details" className="underline underline-offset-2">personal details</Link> and save.
+          </p>
+          <p>Your additional facts, postcode and job preferences are left out.</p>
+          <p>Applying for a particular job? A CV tailored to it from the job's page usually does better.</p>
+        </div>
+      </aside>
+      <div className="min-w-0">
+        <div className="overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_20px_50px_-30px_rgba(0,0,0,0.35)]">
+          <iframe title="CV preview" srcDoc={html} sandbox="" className="h-[78vh] w-full bg-white" />
+        </div>
+        <p className="mt-2 text-center text-[0.78rem] text-faint">Preview · A4</p>
+      </div>
     </div>
   );
 }

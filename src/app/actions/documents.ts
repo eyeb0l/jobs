@@ -6,7 +6,8 @@ import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import type { ActionResult } from "@/components/forms";
 import type { DocContent } from "@/lib/cv/doc-types";
-import { headerFrom, reviseCv } from "@/lib/cv/generate";
+import { reviseCv } from "@/lib/cv/generate";
+import { headerFrom } from "@/lib/cv/master";
 import { deleteDocument, getDocument, updateDocument } from "@/lib/documents";
 import { getProfile } from "@/lib/profile";
 

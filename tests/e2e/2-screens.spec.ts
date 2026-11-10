@@ -7,6 +7,7 @@ for (const [name, path, heading] of [
   ["add-job", "/jobs/new", "Add a job"],
   ["applications", "/applications", "Applications"],
   ["profile", "/profile?tab=preferences", "Profile"],
+  ["profile-export", "/profile?tab=export", "Profile"],
   ["settings", "/settings", "Settings"],
   ["settings-extension", "/settings?tab=extension", "Settings"],
 ] as const) {

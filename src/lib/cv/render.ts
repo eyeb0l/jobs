@@ -78,11 +78,12 @@ export function renderPlainText(doc: DocContent): string {
   if (doc.kind === "cover_letter") {
     return [doc.header.name, [doc.header.location, doc.header.phone, doc.header.email].filter(Boolean).join(" | "), "", doc.date, "", `${doc.salutation},`, "", ...doc.paragraphs.map((p) => p.text + "\n"), `${doc.signOff},`, doc.header.name].join("\n");
   }
-  const out = [doc.header.name, doc.headline.text, [doc.header.location, doc.header.phone, doc.header.email, ...doc.header.links].filter(Boolean).join(" | "), ""];
+  const contact = [doc.header.location, doc.header.phone, doc.header.email, ...doc.header.links].filter(Boolean).join(" | ");
+  const out = [...[doc.header.name, doc.headline.text, contact].filter((l) => l.trim()), ""];
   if (doc.summary.text) out.push("PROFILE", doc.summary.text, "");
-  out.push("EXPERIENCE");
+  if (doc.experience.length) out.push("EXPERIENCE");
   for (const e of doc.experience) {
-    out.push(`${e.title} — ${e.employer}${e.location ? `, ${e.location}` : ""} (${dates(e.start, e.end)})`);
+    out.push(`${[e.title, e.employer].filter(Boolean).join(" — ")}${e.location ? `, ${e.location}` : ""}${dates(e.start, e.end) ? ` (${dates(e.start, e.end)})` : ""}`);
     for (const b of e.bullets) if (b.text.trim()) out.push(`• ${b.text}`);
     out.push("");
   }
@@ -90,7 +91,7 @@ export function renderPlainText(doc: DocContent): string {
     out.push("PROJECTS");
     for (const p of doc.projects) {
       out.push(p.name);
-      for (const b of p.bullets) out.push(`• ${b.text}`);
+      for (const b of p.bullets) if (b.text.trim()) out.push(`• ${b.text}`);
     }
     out.push("");
   }
@@ -99,7 +100,10 @@ export function renderPlainText(doc: DocContent): string {
     for (const e of doc.education) out.push([e.qualification, e.institution, e.grade, dates(e.start, e.end)].filter(Boolean).join(" — "));
     out.push("");
   }
+  if (doc.certifications.length) out.push("CERTIFICATIONS", ...doc.certifications.map((c) => [c.name, c.issuer, c.date].filter(Boolean).join(" — ")), "");
   if (doc.skills.length) out.push("SKILLS", doc.skills.join(", "), "");
+  if (doc.languages.length) out.push("LANGUAGES", doc.languages.map((l) => [l.name, l.level].filter(Boolean).join(" — ")).join(", "), "");
+  if (doc.interests.trim()) out.push("INTERESTS", doc.interests, "");
   return out.join("\n").trim();
 }
 

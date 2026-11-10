@@ -109,7 +109,3 @@ export function getCvFile(): { name: string; mime: string; data: Buffer } | null
   if (!row?.file_data || !row.file_name) return null;
   return { name: row.file_name, mime: row.file_mime ?? "application/octet-stream", data: openBuffer(row.file_data, "cv.file") };
 }
-
-export function cvIsEmpty(cv: Cv): boolean {
-  return !cv.experience.length && !cv.education.length && !cv.skills.length && !cv.summary.trim();
-}

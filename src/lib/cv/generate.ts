@@ -7,9 +7,10 @@ import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
 import { getJob } from "../jobs";
 import { getConfig } from "../settings";
-import { cvIsEmpty, getCv, getProfile, saveCv } from "../profile";
-import type { Cv, Profile } from "../types";
-import type { Clarification, CoverLetter, DocHeader, Statement, TailoredCv } from "./doc-types";
+import { getCv, getProfile, saveCv } from "../profile";
+import { cvIsEmpty, type Cv } from "../types";
+import type { Clarification, CoverLetter, Statement, TailoredCv } from "./doc-types";
+import { headerFrom } from "./master";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
 import { checkStatement, groundedExtraSkills, sourceMap } from "./verify";
 
@@ -57,16 +58,6 @@ const VerifySchema = z.object({
     }),
   ),
 });
-
-export function headerFrom(p: Profile): DocHeader {
-  return {
-    name: p.fullName,
-    email: p.email,
-    phone: p.phone,
-    location: [p.town, p.region].filter(Boolean).join(", "),
-    links: [p.linkedin, p.github, p.website].filter(Boolean),
-  };
-}
 
 const ukDateNow = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
 

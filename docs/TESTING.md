@@ -10,7 +10,7 @@ pnpm exec playwright install chromium   # no-op on squiggle (browser already pre
 ## Unit tests, typecheck, build
 
 ```sh
-pnpm test        # node:test: verification rules, location rules, prescoring, parsing, crypto
+pnpm test        # node:test: verification rules, general CV export grounding, location rules, prescoring, parsing, crypto
 pnpm typecheck
 pnpm build       # writes .next/ — does not touch the production .next-prod/
 ```
@@ -22,7 +22,7 @@ E2E_ARTIFACT_DIR=artifacts/e2e pnpm test:e2e
 ```
 
 - Playwright starts its own `next dev` on `127.0.0.1:3247` (override with `E2E_PORT`) with a fresh `.data/e2e-<port>` directory, `JOBS_AI_PROVIDER=mock` (no API spend), `JOBS_SCHEDULER=off`, and all real keys cleared. It never touches production data.
-- Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → add job → assess → tailor CV → PDF/DOCX export → answer a gap and write draft 2 → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, including the tailored CV page, which also asserts no horizontal overflow).
+- Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → general CV export from the profile (preview, PDF/DOCX/TXT) → add job → assess → tailor CV → PDF/DOCX export → answer a gap and write draft 2 → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, including the tailored CV page, which also asserts no horizontal overflow).
 - `3-extension.spec.ts` (desktop) downloads the extension zip from `/api/extension/download`, unzips it, and loads it into a separate headless persistent context with `channel: "chromium"` (the full Chromium build; the headless shell can't load extensions). Before loading, it patches the manifest with a generated `key` (for a predictable extension ID) and `host_permissions: ["<all_urls>"]`, standing in for the `activeTab` grant a real toolbar click gives. It opens `popup.html?tab=<id>` against fake job sites served with `context.route`, and covers connect, structured data, selection capture, duplicate detection and revocation. Popup and options screenshots are saved as `desktop-chromium-extension-*.png`.
 - Selection regressions use `tests/e2e/fixtures/mixed-job-page.html`: the first JSON-LD, document title and visible heading describe Acme's vacancy, while the highlighted advert belongs to Harbour Labs. Tests run the shipped capture script in Chromium (full advert, text-node endpoints, description only, partial heading and partial location), then save a selection with text-node endpoints through the loaded extension without correcting any fields. Extraction uses the deterministic mock, so this verifies capture and persistence rather than real model quality. `extension-browser-health.json` records console, page and network errors in the extension context.
 - The desktop project matches only `N-name.spec.ts` file names. The regex is anchored to the file name, because worktree paths such as `t3-…` used to make it pick up `live.spec.ts`.

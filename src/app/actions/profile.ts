@@ -4,8 +4,8 @@ import { revalidatePath } from "next/cache";
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { MAX_UPLOAD_BYTES, extractText, parseCvText } from "@/lib/cv/parse";
-import { cvIsEmpty, getCv, getProfile, saveCv, saveCvUpload, saveParseReport, saveProfile } from "@/lib/profile";
-import { CvSchema, type Profile } from "@/lib/types";
+import { getCv, getProfile, saveCv, saveCvUpload, saveParseReport, saveProfile } from "@/lib/profile";
+import { CvSchema, cvIsEmpty, type Profile } from "@/lib/types";
 import type { ActionResult } from "@/components/forms";
 
 const lines = (v: FormDataEntryValue | null) =>
