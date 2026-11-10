@@ -365,6 +365,18 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await popup.reload();
     await popup.getByRole("button", { name: "Check and fill answers" }).click();
     await expect(answer("Tell us about a time")).toHaveValue(written);
+    // Connecting again (perhaps to another Jobs app) drops answers prepared under the old connection.
+    await options.getByLabel("Connection code").fill(code);
+    await options.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(options.getByText("Checking…")).toHaveCount(0);
+    await expect(options.getByText("Connected to Jobs as “Test Chrome”")).toBeVisible();
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Fill this application" })).toBeVisible();
+    await popup.getByRole("button", { name: "Fill this application" }).click();
+    await popup.getByRole("button", { name: "Prepare answers" }).click();
+    await expect(popup.getByRole("heading", { name: "Check before filling" })).toBeVisible();
+    await popup.reload();
+    await expect(popup.getByRole("button", { name: "Check and fill answers" })).toBeVisible();
     // If the fields change (say, the next step of a form at the same URL), those answers aren't reused.
     await apply.locator("label[for=first]").evaluate((l) => (l.textContent = "Referee's first name"));
     await popup.reload();

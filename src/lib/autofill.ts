@@ -197,6 +197,9 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   if (ac === "additional-name" || contact(/middle.?name/)) return { skip: "Middle names aren't stored separately in your profile." };
   if (ac === "name" || (!ac && contact(/full.?name|^\s*name\s*\*?$|your name|\bname\b/) && !notPersonal.test(label || field.placeholder))) return text(profile.fullName, "From your profile: name");
   if (ac === "email" || field.kind === "email" || (!ac && contact(/e-?mail/))) return text(profile.email, "From your profile: email");
+  // Your phone number is stored whole, so split parts (country code, area code, extension) are left for you.
+  if ((ac.startsWith("tel-") && ac !== "tel-national") || contact(/country code|dial(l)?ing code|area code|extension|\bext\b/))
+    return { skip: "Your phone number is stored as one number, so its separate parts are left for you." };
   if (ac.startsWith("tel") || field.kind === "tel" || (!ac && contact(/phone|mobile|telephone|contact number|\btel\b/))) return text(profile.phone, "From your profile: phone");
   if (ac === "postal-code" || (!ac && contact(/post.?code|postal|\bzip\b/))) return text(profile.postcode, "From your profile: postcode");
   if (ac === "address-level2" || (!ac && contact(/\b(city|town)\b/))) return text(profile.town, "From your profile: town");
@@ -239,6 +242,7 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
     const yes = profile.drivingLicence === "full" ? true : profile.drivingLicence === "unspecified" ? null : false;
     return yesNo(field, yes, "From your profile: driving licence") ?? (yes === null ? { skip: "Set your driving licence on your profile to answer this." } : null);
   }
+  if (is(/relocat/) && /assist|support|package|allowance|cost|expens|help|fund|pay/.test(label)) return { skip: "Your profile says whether you'd relocate, not whether you'd need help to, so this is left for you." };
   if (is(/relocat/)) return yesNo(field, profile.willingToRelocate, "From your profile: willing to relocate");
   if (contact(/notice period|period of notice|how much notice/) || /^what is your notice period\??$/.test(label.trim())) return text(profile.noticePeriod, "From your profile: notice period");
 

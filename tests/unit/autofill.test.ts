@@ -67,6 +67,10 @@ test("contact fields are filled from the profile by autocomplete, label or attri
   assert.equal(value({ label: "First name", autocomplete: "off" }), "Aoife");
   assert.equal(value({ label: "Current employer" }), "Ulster Widgets");
   assert.equal(value({ label: "Notice period" }), "One month");
+  // The phone number is stored whole, so its parts aren't filled with it.
+  assert.equal(value({ label: "", kind: "tel", autocomplete: "tel-national" }), "07700 900123");
+  for (const f of [{ label: "", kind: "tel", autocomplete: "tel-country-code" }, { label: "Extension", kind: "tel" }, { label: "Country code", kind: "select", options: [{ value: "44", label: "+44" }] }])
+    assert.match(value(f)!, /^skip: Your phone number is stored as one number/);
   // Not personal names, and not someone else's contact details.
   assert.equal(value({ label: "Company name" }), null);
   assert.match(value({ label: "Emergency contact email", kind: "email", autocomplete: "email" })!, /^skip: This asks for someone else's details/);
@@ -93,6 +97,7 @@ test("eligibility questions use the profile's right to work, licence and relocat
   assert.equal(value({ label: "Do you have the right to work in Northern Ireland?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Do you hold a full UK driving licence?", kind: "select", options: yesNo }), "1");
   assert.equal(value({ label: "Are you willing to relocate?", kind: "text" }), "No");
+  assert.match(value({ label: "Do you require relocation assistance?", kind: "radio", options: yesNo })!, /^skip: Your profile says whether you'd relocate/);
   for (const label of ["Do you have a clean driving licence?", "Do you have any points on your driving licence?", "How long have you held a full UK driving licence?", "Do you hold a category C1 driving licence?"])
     assert.match(value({ label, kind: "radio", options: yesNo })!, /^skip: Your profile only records whether you hold a full licence/, label);
   const unknown = matchField(field({ label: "Do you have the right to work in the UK?", kind: "radio", options: yesNo }), { ...profile, rightToWork: "unspecified" }, cv);

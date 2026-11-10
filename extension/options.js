@@ -30,6 +30,8 @@ $("connect").addEventListener("submit", async (e) => {
     await granted;
     const status = await call(parsed, "/api/extension/status");
     await saveConnection({ ...parsed, name: status.connection });
+    // Answers prepared under another connection hold that app's profile details.
+    await chrome.storage.session.clear().catch(() => {});
     $("code").value = "";
     message(`Connected to Jobs as “${status.connection}”. Open a job advert and click the extension to save it.`, "good");
     await render();
@@ -55,6 +57,7 @@ $("test").onclick = async () => {
 $("disconnect").onclick = async () => {
   const c = await loadConnection();
   await clearConnection();
+  await chrome.storage.session.clear().catch(() => {});
   if (c) await chrome.permissions.remove({ origins: [`${c.baseUrl}/*`] }).catch(() => {});
   message("Disconnected. To stop the code working everywhere, also remove it in Jobs → Settings → Browser extension.");
   await render();
