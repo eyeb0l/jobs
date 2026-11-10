@@ -312,11 +312,12 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await popup.getByRole("button", { name: "Fill this application" }).click();
     await expect(popup.getByRole("heading", { name: "Fill this application" })).toBeVisible();
     await expect(popup.locator("#fill-job option:checked")).toHaveText("Senior Data Analyst — Acme Analytics (this page)");
-    await expect(popup.getByText("11 fields found on this page.")).toBeVisible();
+    await expect(popup.getByText("13 fields found on this page.")).toBeVisible();
     await shot(popup, "extension-popup-fill", project);
     await popup.getByRole("button", { name: "Prepare answers" }).click();
     await expect(popup.getByRole("heading", { name: "Check before filling" })).toBeVisible();
-    const item = (label: string) => popup.locator(".item", { has: popup.locator(".q", { hasText: label }) });
+    // Ready answers are listed before "Left for you", so the first match is the applicant's own field.
+    const item = (label: string) => popup.locator(".item", { has: popup.locator(".q", { hasText: label }) }).first();
     const answer = (label: string) => item(label).locator("input:not([type=checkbox]), textarea, select");
     await expect(answer("First name")).toHaveValue("Alex");
     await expect(answer("Last name")).toHaveValue("Example");
@@ -327,7 +328,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     const written = await answer("Tell us about a time").inputValue();
     expect(written.length).toBeGreaterThan(20);
     await expect(item("Tell us about a time").locator("input[type=checkbox]")).toBeChecked();
-    await expect(popup.locator("#left-summary")).toHaveText("Left for you (4)");
+    await expect(popup.locator("#left-summary")).toHaveText("Left for you (6)");
     await popup.locator("#left-summary").click();
     await expect(item("Gender")).toContainText("Equal-opportunities and personal questions are left for you");
     await expect(item("I agree to the privacy policy")).toContainText("Consent and declaration boxes are left for you");
@@ -349,6 +350,8 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(apply.locator("textarea[name=q1]")).toHaveValue(written);
     await expect(apply.locator("#gender")).toHaveValue("");
     await expect(apply.locator("#hear")).toHaveValue("");
+    await expect(apply.locator("#ec-name")).toHaveValue("");
+    await expect(apply.locator("#ec-email")).toHaveValue("");
     await expect(apply.locator("input[name=consent]")).not.toBeChecked();
     // The page's own script saw every value through input/change events, and nothing was submitted.
     const pageState = JSON.parse((await apply.locator("#state").textContent())!);

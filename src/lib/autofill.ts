@@ -34,6 +34,8 @@ export const FormFieldSchema = z.object({
   label: short(1000),
   /** name / id attributes, which often say what a field is when the label doesn't. */
   hints: short(400),
+  /** Heading of the fieldset the field sits in, e.g. "Emergency contact". */
+  section: short(300),
   autocomplete: short(100),
   placeholder: short(300),
   required: z.boolean().optional().default(false),
@@ -180,8 +182,9 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
     return { value: value.trim(), source, note };
   };
 
-  for (const [re, why] of SENSITIVE) if (re.test(label) || re.test(lc(field.hints))) return { skip: why };
-  if (THIRD_PARTY.test(label) || (!label && THIRD_PARTY.test(all))) return { skip: "This asks for someone else's details, so it's left for you." };
+  const section = lc(field.section);
+  for (const [re, why] of SENSITIVE) if (re.test(label) || re.test(lc(field.hints)) || re.test(section)) return { skip: why };
+  if (THIRD_PARTY.test(label) || THIRD_PARTY.test(section) || (!label && THIRD_PARTY.test(all))) return { skip: "This asks for someone else's details, so it's left for you." };
   if (field.kind === "checkbox" && CONSENT.test(all)) return { skip: "Consent and declaration boxes are left for you to tick." };
   if (/how did you (hear|find)|where did you (hear|see|find)|referr(al|ed)|source of application/.test(all)) return { skip: "Only you know how you found this job." };
 
@@ -218,6 +221,9 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   // Eligibility questions, answered from your profile settings. Right to work is stored for the UK only.
   const eligibility = /sponsor|right to work|eligib\w* to work|entitled to work|authori[sz]ed to work|permitted to work|permission to work|legally (able|allowed) to work|work permit/;
   if (is(eligibility) && OTHER_COUNTRY.test(label) && !UK.test(label)) return { skip: "Your profile records your right to work in the UK only, so questions about other countries are left for you." };
+  // Only plain "do you have / need" questions are answered by code. Anything asking about restrictions or
+  // conditions (or phrased in the negative) could flip the meaning of yes/no, so it goes to the question path.
+  if (is(eligibility) && /restrict|limit|condition|\bnot\b|n't\b|\bno longer\b|expir|time.?limited/.test(label)) return null;
   if (is(/sponsor/) && !/without[^?]{0,40}sponsor/.test(label)) {
     const yes = profile.rightToWork === "sponsorship" ? true : CAN_WORK.has(profile.rightToWork) ? false : null;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
@@ -343,6 +349,8 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
   const questions: FormField[] = [];
   const none = (key: string, note: string): FieldAnswer => ({ key, value: "", source: "none", note, flags: [], basis: [] });
   const letter = job ? coverLetterFor(job.id) : null;
+  const tooLong = (f: FormField, value: string): FieldAnswer["flags"] =>
+    f.maxLength && value.length > f.maxLength ? [{ severity: "error", message: `${value.length} characters, but the form allows ${f.maxLength}. Shorten it before filling.` }] : [];
 
   for (const f of req.fields) {
     if (out.has(f.key)) continue;
@@ -353,7 +361,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
       out.set(
         f.key,
         letter
-          ? { key: f.key, value: letter.text, source: "cover_letter", note: letter.final ? "Your final cover letter for this job." : "Your cover letter for this job (still a draft).", flags: letter.errors ? [{ severity: "error", message: `${letter.errors} ${letter.errors === 1 ? "paragraph has" : "paragraphs have"} unresolved check errors. Fix ${letter.errors === 1 ? "it" : "them"} in Jobs first.` }] : [], basis: [] }
+          ? { key: f.key, value: letter.text, source: "cover_letter", note: letter.final ? "Your final cover letter for this job." : "Your cover letter for this job (still a draft).", flags: [...(letter.errors ? [{ severity: "error" as const, message: `${letter.errors} ${letter.errors === 1 ? "paragraph has" : "paragraphs have"} unresolved check errors. Fix ${letter.errors === 1 ? "it" : "them"} in Jobs first.` }] : []), ...tooLong(f, letter.text)], basis: [] }
           : none(f.key, job ? "Write a cover letter for this job in Jobs first, then fill again." : "Pick the job this application is for to use its cover letter."),
       );
     } else if (isQuestion(f)) questions.push(f);
@@ -415,15 +423,14 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
           }
           statements.push({ field: q, answer: a, value, statement: { id: newId(), text, sourceIds: [...new Set(a.sourceIds)], origin: "ai", flags: [] } });
         }
-        await verifyStatements(
+        const checked = await verifyStatements(
           statements.map((s) => s.statement),
           sources,
           true,
         );
         for (const { field, statement, value } of statements) {
-          const flags: FieldAnswer["flags"] = statement.flags.map(({ severity, message }) => ({ severity, message }));
-          if (field.maxLength && value.length > field.maxLength)
-            flags.push({ severity: "error", message: `${value.length} characters, but the form allows ${field.maxLength}. Shorten it before filling.` });
+          const flags: FieldAnswer["flags"] = [...statement.flags.map(({ severity, message }) => ({ severity, message })), ...tooLong(field, value)];
+          if (checked.aiError) flags.push({ severity: "warning", message: `The AI fact-check couldn't run (${checked.aiError}), so only the automatic checks were applied.` });
           out.set(field.key, { key: field.key, value, source: "ai", note: "Written from your CV. Check it before you submit.", flags, basis: basisOf(statement.sourceIds, sources) });
         }
       } catch (err) {

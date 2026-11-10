@@ -72,6 +72,10 @@ test("contact fields are filled from the profile by autocomplete, label or attri
   assert.match(value({ label: "Emergency contact email", kind: "email", autocomplete: "email" })!, /^skip: This asks for someone else's details/);
   assert.match(value({ label: "Previous employer telephone", kind: "tel" })!, /^skip: This asks for someone else's details/);
   assert.match(value({ label: "Line manager name" })!, /^skip: This asks for someone else's details/);
+  // A plain "Email" inside an "Emergency contact" fieldset is someone else's too.
+  assert.match(value({ label: "Email", kind: "email", section: "Emergency contact" })!, /^skip: This asks for someone else's details/);
+  assert.match(value({ label: "Name", section: "Emergency contact" })!, /^skip: This asks for someone else's details/);
+  assert.equal(value({ label: "Email", kind: "email", section: "Your details" }), "aoife@example.com");
   assert.match(value({ label: "Website" })!, /^skip: Website isn't in your profile/);
 });
 
@@ -80,6 +84,9 @@ test("eligibility questions use the profile's right to work, licence and relocat
   assert.equal(value({ label: "Will you require visa sponsorship?", kind: "select", options: yesNo }), "0");
   assert.equal(value({ label: "Are you eligible to work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
   assert.equal(value({ label: "Can you work in the UK without sponsorship?", kind: "radio", options: yesNo }), "1");
+  // Questions about restrictions (or in the negative) could flip yes/no, so they aren't answered by code.
+  assert.equal(value({ label: "Do you have any restrictions on your right to work in the UK?", kind: "radio", options: yesNo }), null);
+  assert.equal(value({ label: "Do you not have the right to work in the UK?", kind: "radio", options: yesNo }), null);
   // Right to work is stored for the UK only.
   assert.match(value({ label: "Are you authorized to work in the United States?", kind: "radio", options: yesNo })!, /^skip: Your profile records your right to work in the UK only/);
   assert.match(value({ label: "Will you require sponsorship to work in Canada?", kind: "radio", options: yesNo })!, /^skip:/);
@@ -166,6 +173,10 @@ test("answerForm fills profile fields by code and grounded answers from the CV, 
   assert.equal(letter.source, "cover_letter");
   assert.match(letter.value, /^Dear Hiring Manager,\n\nI am applying for the BI Analyst role\.\n\nKind regards,\nAoife Mary McCann$/);
   assert.deepEqual(letter.flags, []);
+  // The same letter in a box too small for it must be shortened first.
+  const small = (await answerForm({ fields: [FormFieldSchema.parse({ key: "d", kind: "textarea", label: "Cover letter", maxLength: 50 })] }, job)).fields[0]!;
+  assert.equal(small.source, "cover_letter");
+  assert.match(small.flags[0]!.message, /allows 50/);
 
   // A draft whose checks still show errors is flagged, so it starts unticked in the extension.
   deleteDocument(firstLetter);

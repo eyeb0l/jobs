@@ -230,7 +230,7 @@ $("fill-prepare").onclick = async () => {
   show("loading");
   $("loading-text").textContent = "Preparing answers… Keep this open: written answers can take a minute.";
   const jobId = $("fill-job").value || null;
-  const fields = scan.fields.map(({ key, kind, label, hints, autocomplete, placeholder, required, maxLength, options }) => ({ key, kind, label, hints, autocomplete, placeholder, required, maxLength, options }));
+  const fields = scan.fields.map(({ key, kind, label, hints, section, autocomplete, placeholder, required, maxLength, options }) => ({ key, kind, label, hints, section, autocomplete, placeholder, required, maxLength, options }));
   let res;
   try {
     res = await call(connection, "/api/extension/autofill", { method: "POST", body: JSON.stringify({ url: capture.url, jobId, fields }) });

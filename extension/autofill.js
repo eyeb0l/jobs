@@ -67,6 +67,11 @@ export function scanForm() {
     if (group?.getAttribute("aria-label")) return clean(group.getAttribute("aria-label"));
     return textBefore(box);
   };
+  /** The heading of the enclosing fieldset, e.g. "Emergency contact", which a plain "Email" label leaves out. */
+  const sectionOf = (el) => {
+    const legend = el.closest("fieldset")?.querySelector("legend");
+    return legend ? textOf(legend).slice(0, 300) : "";
+  };
   const skipType = /^(hidden|submit|button|reset|image|file|password|search|range|color)$/;
   const kindOf = (el) => {
     if (el instanceof HTMLTextAreaElement) return "textarea";
@@ -113,6 +118,7 @@ export function scanForm() {
         kind,
         label: tidy(label),
         hints: clean(`${el.name} ${el.id}`).slice(0, 400),
+        section: sectionOf(el),
         autocomplete: "",
         placeholder: "",
         required: members.some((m) => m.required || m.getAttribute("aria-required") === "true"),
@@ -144,6 +150,7 @@ export function scanForm() {
       kind,
       label: tidy(label || el.placeholder),
       hints: clean(`${el.name} ${el.id}`).slice(0, 400),
+      section: sectionOf(el),
       autocomplete: clean(el.getAttribute("autocomplete")).slice(0, 100),
       placeholder: clean(el.placeholder).slice(0, 300),
       required: el.required || el.getAttribute("aria-required") === "true" || /\*\s*$/.test(label),
