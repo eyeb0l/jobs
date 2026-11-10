@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Apply: Senior Data Analyst | Acme Careers</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; }
+      .field { margin: 12px 0; display: flex; flex-direction: column; gap: 4px; }
+      input:not([type="radio"]):not([type="checkbox"]), select, textarea { padding: 6px; font: inherit; }
+      textarea { min-height: 90px; }
+    </style>
+  </head>
+  <body>
+    <nav><form role="search"><input type="search" name="q" aria-label="Search jobs" /></form></nav>
+    <main>
+      <h1>Apply for Senior Data Analyst</h1>
+      <form id="apply" action="/submitted" method="post">
+        <div class="field"><label for="first">First name *</label><input id="first" name="job_application[first_name]" required /></div>
+        <div class="field"><label for="last">Last name *</label><input id="last" name="job_application[last_name]" required /></div>
+        <div class="field"><label>Email <input type="email" name="email" autocomplete="email" /></label></div>
+        <div class="field"><label for="phone">Phone</label><input id="phone" type="tel" name="phone" /></div>
+        <div class="field">
+          <label for="country">Country</label>
+          <select id="country" name="country"><option value="">Please select</option><option value="IE">Ireland</option><option value="GB">United Kingdom</option></select>
+        </div>
+        <fieldset>
+          <legend>Do you have the right to work in the UK?</legend>
+          <label><input type="radio" name="rtw" value="yes" /> Yes</label>
+          <label><input type="radio" name="rtw" value="no" /> No</label>
+        </fieldset>
+        <div class="field">
+          <div class="question">Tell us about a time your reporting changed a decision.</div>
+          <textarea name="q1" maxlength="1500"></textarea>
+        </div>
+        <div class="field"><label for="cl">Cover letter</label><textarea id="cl" name="cover_letter"></textarea></div>
+        <div class="field"><label for="hear">How did you hear about this job?</label><input id="hear" name="source" /></div>
+        <div class="field">
+          <label for="gender">Gender</label>
+          <select id="gender" name="gender"><option value="">Select…</option><option>Female</option><option>Male</option><option>Prefer not to say</option></select>
+        </div>
+        <div class="field"><label for="cv">CV</label><input id="cv" type="file" name="cv" /></div>
+        <input type="hidden" name="token" value="abc" />
+        <label><input type="checkbox" name="consent" /> I agree to the privacy policy</label>
+        <p><button type="submit">Submit application</button></p>
+      </form>
+      <pre id="state"></pre>
+    </main>
+    <script>
+      // Stands in for a framework-controlled form: it only knows the values it hears about through events.
+      const state = {};
+      let submitted = false;
+      const form = document.getElementById("apply");
+      const record = (e) => {
+        state[e.target.name] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+        render();
+      };
+      form.addEventListener("input", record);
+      form.addEventListener("change", record);
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        submitted = true;
+        render();
+      });
+      function render() {
+        document.getElementById("state").textContent = JSON.stringify({ state, submitted });
+      }
+      render();
+    </script>
+  </body>
+</html>

@@ -137,6 +137,28 @@ export function findByUrl(url: string): Job | null {
   return row ? toJob(row) : null;
 }
 
+/**
+ * The stored job an application-form page belongs to: the advert itself (many ATS forms sit on the
+ * advert's page), the advert URL without a trailing /apply, or a job whose apply link is this page.
+ */
+export function findForApplicationPage(url: string): Job | null {
+  const direct = findByUrl(url);
+  if (direct) return direct;
+  const canonical = canonicalJobUrl(url);
+  const advert = canonical.replace(/\/(apply|application|applications\/new)\/?(?=$|\?)/i, "");
+  if (advert !== canonical) {
+    const job = findByUrl(advert);
+    if (job) return job;
+  }
+  const row = get<JobRow>(`${SELECT} WHERE j.apply_url IN (?, ?) LIMIT 1`, url, canonical);
+  return row ? toJob(row) : null;
+}
+
+/** Saved jobs (including ones you're applying for), most recently touched first. */
+export function recentSavedJobs(limit = 25): Job[] {
+  return all<JobRow>(`${SELECT} WHERE j.triage = 'saved' ORDER BY j.updated_at DESC LIMIT ?`, limit).map(toJob);
+}
+
 /** Returns the existing job id if this listing (or an obvious cross-source duplicate) is already stored. */
 export function findDuplicate(j: NormalisedJob): string | null {
   const byKey = get<{ id: string }>("SELECT id FROM jobs WHERE dedupe_key = ?", dedupeKeyOf(j));

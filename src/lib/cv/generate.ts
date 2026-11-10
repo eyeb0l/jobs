@@ -76,7 +76,7 @@ function preconditions(jobId: string) {
 }
 
 /** Run deterministic checks, then (optionally) the AI fact-check, attaching flags to each statement. */
-async function verify(statements: Statement[], sources: Map<string, string>, allowJobTerms: boolean) {
+export async function verifyStatements(statements: Statement[], sources: Map<string, string>, allowJobTerms: boolean) {
   for (const s of statements) {
     if (s.origin !== "ai") continue;
     s.flags = checkStatement(s, sources, { allowJobTerms });
@@ -258,7 +258,7 @@ ${UNTRUSTED_NOTE}`,
     clarifications: answers,
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
-  doc.verification = await verify(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
+  doc.verification = await verifyStatements(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, revising ? `Tailored CV draft ${doc.draft} created` : "Tailored CV created");
   return id;
@@ -349,7 +349,7 @@ ${UNTRUSTED_NOTE}`,
     ...(answers.length ? { clarifications: answers } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
-  doc.verification = await verify(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: job.description, goals: profile.goals }), true);
+  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: job.description, goals: profile.goals }), true);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, "Cover letter created");
   return id;

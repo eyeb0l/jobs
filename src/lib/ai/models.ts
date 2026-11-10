@@ -77,6 +77,7 @@ export const TASKS = {
   cv_tailor: { label: "Tailor CV", defaultEffort: "medium" },
   cover_letter: { label: "Write cover letter", defaultEffort: "medium" },
   verify: { label: "Fact-check generated documents", defaultEffort: "medium" },
+  form_answer: { label: "Answer application form questions", defaultEffort: "medium" },
 } as const satisfies Record<string, { label: string; defaultEffort: Effort }>;
 
 export type Task = keyof typeof TASKS;

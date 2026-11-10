@@ -18,5 +18,5 @@ export async function GET(req: Request) {
     const job = findByUrl(canonicalJobUrl(url));
     if (job) existing = { id: job.id, title: job.title, company: job.company, status: job.applicationStatus ? (APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus] ?? job.applicationStatus) : job.triage === "saved" ? "Saved" : null, path: `/jobs/${job.id}` };
   }
-  return json(req, { ok: true, app: "jobs", connection: token.name, aiExtraction: aiAvailable("job_extract"), existing });
+  return json(req, { ok: true, app: "jobs", connection: token.name, autofill: token.autofill, aiExtraction: aiAvailable("job_extract"), existing });
 }
