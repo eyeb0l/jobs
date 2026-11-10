@@ -60,6 +60,9 @@ test("contact fields are filled from the profile by autocomplete, label or attri
   assert.equal(value({ label: "Town / city" }), "Belfast");
   assert.equal(value({ label: "LinkedIn profile", kind: "url" }), "https://linkedin.com/in/aoife");
   assert.equal(value({ label: "Country", kind: "select", options: [{ value: "IE", label: "Ireland" }, { value: "GB", label: "United Kingdom" }] }), "GB");
+  // Country comes from where you live, not the places you'd accept a job.
+  const dublin = matchField(field({ label: "Country" }), { ...profile, town: "Dublin", region: "Leinster", locations: ["Northern Ireland"] }, cv);
+  assert.ok(dublin && "value" in dublin && dublin.value === "Ireland");
   assert.equal(value({ label: "Current job title" }), "Data Analyst");
   assert.equal(value({ label: "Current employer" }), "Ulster Widgets");
   assert.equal(value({ label: "Notice period" }), "One month");
@@ -88,6 +91,8 @@ test("sensitive questions, salary and consent boxes are always left for you", ()
   }
   assert.match(value({ label: "I agree to the privacy policy", kind: "checkbox", options: [{ value: "on", label: "I agree to the privacy policy" }] })!, /^skip: Consent/);
   assert.match(value({ label: "Address line 1" })!, /^skip: Your street address/);
+  assert.match(value({ label: "Town of birth" })!, /^skip: Nationality/);
+  assert.match(value({ label: "City of birth" })!, /^skip: Nationality/);
 });
 
 test("open questions go to the model; short unknown fields don't", () => {

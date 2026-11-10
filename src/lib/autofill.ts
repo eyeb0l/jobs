@@ -92,7 +92,7 @@ const SENSITIVE: [RegExp, string][] = [
   [/criminal|conviction|offen[cs]e|caution|disclosure|dbs|access ?ni|vetting|security clearance/i, "Questions about convictions and vetting are left for you."],
   [/salary|pay expectation|compensation|remuneration|rate of pay|day rate|hourly rate|desired pay/i, "Salary expectations are your call, so they're left blank."],
   [/national insurance|\bni (number|no)\b|passport|social security|bank|sort code|password|signature|captcha|\bpin\b/i, "Identity numbers, passwords and signatures are never filled."],
-  [/nationality|citizenship|country of birth|place of birth/i, "Nationality isn't in your profile, so it's left for you."],
+  [/nationality|citizenship|(country|place|town|city) of birth|birth ?place/i, "Nationality and place of birth aren't in your profile, so they're left for you."],
   [/referee|reference/i, "Referee details aren't in your profile."],
 ];
 /** Someone else's details (an emergency contact, referee, manager or employer), never yours. */
@@ -135,7 +135,8 @@ function pickOption(field: FormField, wanted: string[]): string | null {
 }
 
 function country(p: Profile): { name: string; alts: string[] } | null {
-  const where = lc([p.region, p.town, ...p.locations].join(" "));
+  // Where you live, not the places you'd accept a job (profile.locations).
+  const where = lc([p.region, p.town].join(" "));
   if (/northern ireland|england|scotland|wales|united kingdom|\buk\b|britain/.test(where))
     return { name: "United Kingdom", alts: ["United Kingdom", "UK", "United Kingdom of Great Britain and Northern Ireland", "Great Britain", "GB", "GBR"] };
   if (/ireland|\broi\b|dublin/.test(where)) return { name: "Ireland", alts: ["Ireland", "Republic of Ireland", "IE", "IRL"] };
