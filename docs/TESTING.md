@@ -75,6 +75,15 @@ pnpm eval:screening --from ~/.local/share/jobs --key ~/.config/jobs/master.key -
 - For a no-spend check of the script itself, point `--from` at a dev or e2e data directory with `JOBS_AI_PROVIDER=mock`.
 - The dry-run estimate leaves out the questions and runs about a quarter low: the first real run on production estimated 189k tokens and used 242k (≈ $0.024 for 189 jobs).
 
+## CI (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. It has two jobs:
+
+- **Typecheck, unit tests, build**: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- **Browser tests (headless Chromium)**: `pnpm exec playwright install --with-deps chromium`, then `pnpm test:e2e`. This uses the same mock-AI, no-key setup as locally. Artifacts are uploaded only when it fails (`e2e-artifacts`, kept 7 days).
+
+Both are required status checks on `main`, enforced for admins too, so merge through a pull request once they pass. Neither job uses secrets or spends API credits. Third-party actions are pinned to commit SHAs; bump the SHA and its version comment together.
+
 ## Production smoke check
 
 ```sh
