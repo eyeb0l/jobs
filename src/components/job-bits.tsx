@@ -29,10 +29,10 @@ export function statusTone(s: string | null) {
 
 export function JobRow({ job }: { job: Job }) {
   const salary = salaryLabel(job);
-  const score = job.matchScore ?? job.prescore;
+  const score = job.matchScore ?? job.screenScore ?? job.prescore;
   return (
     <li className="group relative flex gap-4 border-b border-line py-5 last:border-b-0">
-      <ScoreChip score={score} estimated={job.matchScore === null && job.prescore !== null} />
+      <ScoreChip score={score} estimated={job.matchScore === null && score !== null} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <Link href={`/jobs/${job.id}`} className="text-[1.02rem] font-semibold leading-snug tracking-[-0.005em] after:absolute after:inset-0 hover:underline">

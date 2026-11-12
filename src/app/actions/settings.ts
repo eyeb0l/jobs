@@ -55,6 +55,8 @@ export async function saveAiAction(_: ActionResult, fd: FormData): Promise<Actio
       c.ai.autoVerify = fd.get("autoVerify") === "on";
       c.ai.maxAutoScorePerRun = Math.round(Math.max(0, Math.min(200, num(fd, "maxAutoScorePerRun", c.ai.maxAutoScorePerRun))));
       c.ai.minPrescoreForAI = Math.max(0, Math.min(100, num(fd, "minPrescoreForAI", c.ai.minPrescoreForAI)));
+      c.ai.screen.enabled = fd.get("screenEnabled") === "on";
+      c.ai.screen.minScore = Math.max(0, Math.min(100, num(fd, "screenMinScore", c.ai.screen.minScore)));
       c.ai.monthlyBudgetUsd = Math.max(0, num(fd, "monthlyBudgetUsd", c.ai.monthlyBudgetUsd));
     });
   } catch {

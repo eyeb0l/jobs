@@ -10,7 +10,7 @@ src/
     db.ts         SQLite + migrations           crypto.ts   AES-256-GCM, scrypt
     auth.ts       passphrase + sessions         settings.ts typed config + encrypted secrets
     profile.ts    profile + CV fact base        jobs.ts / applications.ts / documents.ts
-    location.ts   NI/ROI/UK/remote rules        matching/   heuristic prescore + AI assessment
+    location.ts   NI/ROI/UK/remote rules        matching/   heuristic prescore, optional Decisions screen, AI assessment
     sources/      Adzuna, Reed, Greenhouse, Lever, Ashby, Remotive, Himalayas, fetch orchestrator
     ai/           model catalogue, provider-neutral structured calls, prompts
     cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
@@ -28,7 +28,7 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 - `proxy.ts` requires the `Tailscale-User-Login` header to match `JOBS_TAILSCALE_USERS`, so tagged devices and other tailnet users are rejected. The header can only be forged by processes on squiggle itself.
 - App passphrase (scrypt) → 30-day HttpOnly, Secure, SameSite=Lax session cookie stored as a SHA-256 hash. Login is throttled. Every page, action and route re-validates the session.
 - Field-level AES-256-GCM, with the field/record name bound as associated data. This covers the profile, CV (text, file and structure), notes, documents, fit assessments and API keys. The key lives in `~/.config/jobs/master.key`, outside the data directory. Job listings themselves are public data and stored in plain text.
-- Contact details (name, email, phone, postcode) are never sent to AI providers. Documents get them locally. OpenAI calls use `store: false`.
+- Contact details (name, email, phone, postcode) are never sent to AI providers. Documents get them locally. OpenAI Responses calls use `store: false`. The Decisions endpoint (`/v1/decisions`, used for the optional quick screen) has no `store` option, but OpenAI's data controls list it as keeping no application state, with the same 30-day abuse-monitoring logs and no training use.
 - Untrusted text (adverts, pages, CVs) is fenced and labelled as data in prompts. Models have no tools.
 - URL import blocks private, loopback and tailnet addresses (including through redirects) and caps response size.
 - **Browser extension.** Each connected browser has its own token (`jobs_ext_…`, shown once, stored as a SHA-256 hash, revocable in Settings). Tokens work only on `/api/extension/status`, `/api/extension/capture` and `/api/extension/autofill`, which `proxy.ts` exempts from the cookie check. The Tailscale identity check still applies, and the route handlers require the bearer token. Every token can add a job and say whether a URL is already saved. Only a token with **form filling** on (`api_tokens.autofill`, ticked by default when creating a code, off for codes made before it existed, switchable per browser in Settings) can call `/api/extension/autofill`. That returns your contact details and answers written from your CV for the form fields the extension sends. It also lists your saved jobs' titles so you can pick one. No token can read documents, notes or settings. CORS is offered only to `chrome-extension://` origins, and no cookie is involved, so web pages can't use these endpoints. The extension has `activeTab` + `scripting` + `storage` only. It reads a page only when you click it, and asks for host access to the app's own origin when you connect. If you decline, requests fall back to CORS. Captured page content is untrusted and goes through the same fenced extraction prompt as pasted adverts. Request bodies are capped at 2 MB (512 KB for form descriptions).
@@ -49,9 +49,11 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 
 `prescore` (keywords) only rewards positive overlap (title similarity and your skills mentioned) and never penalises long requirement lists. It ranks jobs and gates which ones get an AI assessment (budget-capped per fetch). The AI rubric treats requirements as a wishlist and reserves `hardBlockers` for legal or licensing prerequisites.
 
+**Quick screen (optional, off by default; `matching/screen.ts`).** With Settings → "Screen every new job first with OpenAI Decisions" on and an OpenAI key saved, each fetch screens up to `ai.screen.maxPerRun` new jobs with `decide()` (`ai/client.ts`). That calls `/v1/decisions` with `gpt-6-luna` (about $0.10 per million input tokens; output isn't charged). It asks two typed questions against the same preferences and fact base the assessment sees: a `score` over the five fit bands, which are described with the same wishlist rubric, and a hard-blocker `predicate`. The screen score is the probability-weighted midpoint of the bands, so it sits on the same 0–100 scale as the fit score. Auto-assessment then takes screened jobs at or above `ai.screen.minScore` whose hard-blocker probability is below 0.8, best first. Jobs whose screen failed fall back to the prescore threshold. The endpoint returns probabilities only, with no reasons and no citations, so it is never used for anything written or anything that must be grounded. The full assessment still explains every fit. Screen results are sealed like assessments (`job.screen:<id>`). `pnpm eval:screening` checks how well the screen separates saved or applied jobs from dismissed ones (see TESTING.md).
+
 ## Data model (SQLite)
 
-`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + match), `applications` + `application_events`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
 
 ## Roadmap hooks (auto-apply)
 

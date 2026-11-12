@@ -2,7 +2,7 @@ import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run } from "./db";
 import { canonicalJobUrl, urlDedupeKey } from "./job-url";
-import type { MatchResult } from "./matching/schema";
+import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
 
 export interface Job {
@@ -34,6 +34,11 @@ export interface Job {
   matchModel: string | null;
   matchedAt: string | null;
   matchError: string | null;
+  screenScore: number | null;
+  screenBlocker: number | null;
+  screenModel: string | null;
+  screenedAt: string | null;
+  screenError: string | null;
   coverLetterRequested: boolean | null;
   createdAt: string;
   updatedAt: string;
@@ -70,6 +75,12 @@ interface JobRow {
   match_model: string | null;
   matched_at: string | null;
   match_error: string | null;
+  screen_score: number | null;
+  screen_blocker: number | null;
+  screen_json: string | null;
+  screen_model: string | null;
+  screened_at: string | null;
+  screen_error: string | null;
   cover_letter_requested: number | null;
   created_at: string;
   updated_at: string;
@@ -106,6 +117,11 @@ function toJob(r: JobRow): Job {
     matchModel: r.match_model,
     matchedAt: r.matched_at,
     matchError: r.match_error,
+    screenScore: r.screen_score ?? null,
+    screenBlocker: r.screen_blocker ?? null,
+    screenModel: r.screen_model ?? null,
+    screenedAt: r.screened_at ?? null,
+    screenError: r.screen_error ?? null,
     coverLetterRequested: r.cover_letter_requested === null ? null : !!r.cover_letter_requested,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -238,10 +254,14 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
 
 const SELECT = `SELECT j.*, a.status AS application_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id`;
 
-export function getJob(id: string): (Job & { match: MatchResult | null }) | null {
+export function getJob(id: string): (Job & { match: MatchResult | null; screen: ScreenResult | null }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
   if (!row) return null;
-  return { ...toJob(row), match: openJSON<MatchResult>(row.match_json, `job.match:${id}`) };
+  return {
+    ...toJob(row),
+    match: openJSON<MatchResult>(row.match_json, `job.match:${id}`),
+    screen: openJSON<ScreenResult>(row.screen_json ?? null, `job.screen:${id}`),
+  };
 }
 
 export interface JobFilter {
@@ -271,13 +291,13 @@ export function listJobs(f: JobFilter = {}): Job[] {
     params.push(f.source);
   }
   if (f.minScore) {
-    where.push("COALESCE(j.match_score, j.prescore, 0) >= ?");
+    where.push("COALESCE(j.match_score, j.screen_score, j.prescore, 0) >= ?");
     params.push(f.minScore);
   }
   const order =
     f.sort === "recent"
       ? "COALESCE(j.posted_at, j.created_at) DESC"
-      : "COALESCE(j.match_score, j.prescore * 0.8, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
+      : "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
   return all<JobRow>(`${SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, f.limit ?? 200).map(toJob);
 }
 
@@ -321,11 +341,54 @@ export function saveMatchError(id: string, error: string) {
   run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
 }
 
-export function unscoredCandidates(minPrescore: number, limit: number): Job[] {
+/** Above this probability of a hard blocker, a screened job isn't auto-assessed. */
+export const SCREEN_BLOCKER_CUTOFF = 0.8;
+
+/**
+ * Jobs waiting for a full assessment, best first. With `minScreen`, a job that has been screened is
+ * judged on its screen score (and hard-blocker probability) instead of the keyword prescore; jobs
+ * whose screen failed or never ran still fall back to the prescore threshold.
+ */
+export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null): Job[] {
+  const base = `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL`;
+  if (minScreen === null) {
+    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, minPrescore, limit).map(toJob);
+  }
   return all<JobRow>(
-    `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL
-       AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`,
+    `${base} AND CASE WHEN j.screen_score IS NOT NULL
+         THEN j.screen_score >= ? AND COALESCE(j.screen_blocker, 0) < ?
+         ELSE COALESCE(j.prescore, 0) >= ? END
+       ORDER BY (j.screen_score IS NULL), COALESCE(j.screen_score, j.prescore) DESC, j.created_at DESC LIMIT ?`,
+    minScreen,
+    SCREEN_BLOCKER_CUTOFF,
     minPrescore,
     limit,
   ).map(toJob);
+}
+
+/** Jobs that haven't been screened or assessed yet, newest first. Failed screens aren't retried automatically. */
+export function unscreenedCandidates(limit: number): Job[] {
+  return all<JobRow>(
+    `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL
+       AND j.screened_at IS NULL AND j.screen_error IS NULL ORDER BY j.created_at DESC LIMIT ?`,
+    limit,
+  ).map(toJob);
+}
+
+export function saveScreen(id: string, screen: ScreenResult, model: string) {
+  run(
+    `UPDATE jobs SET screen_score = ?, screen_blocker = ?, screen_json = ?, screen_model = ?, screened_at = ?, screen_error = NULL,
+       updated_at = ? WHERE id = ?`,
+    Math.max(0, Math.min(100, Math.round(screen.score))),
+    screen.hardBlocker,
+    sealJSON(screen, `job.screen:${id}`),
+    model,
+    now(),
+    now(),
+    id,
+  );
+}
+
+export function saveScreenError(id: string, error: string) {
+  run("UPDATE jobs SET screen_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
 }

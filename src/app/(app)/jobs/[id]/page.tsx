@@ -20,7 +20,7 @@ import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { getJob } from "@/lib/jobs";
-import { VERDICT_LABELS } from "@/lib/matching/schema";
+import { VERDICT_LABELS, type ScreenResult } from "@/lib/matching/schema";
 import { getCv } from "@/lib/profile";
 import { SOURCE_LABELS } from "@/lib/sources";
 import { formatDate, relativeDays } from "@/lib/text";
@@ -32,6 +32,14 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 }
 
 const STATUS_LABEL: Record<string, string> = { partial: "Partly evidenced", transferable: "Transferable", not_evidenced: "Not in your CV" };
+
+/** One line for a job that has a quick screen but no full assessment yet. */
+function screenSummary(screen: ScreenResult | null, blocker: number | null): string {
+  const top = screen?.fit.reduce((best, f) => (f.probability > best.probability ? f : best));
+  const likely = top ? `Quick screen: most likely ${VERDICT_LABELS[top.verdict].toLowerCase()}` : "Quick screen estimate";
+  const warning = blocker !== null && blocker >= 0.5 ? ", possibly with a hard requirement you can't meet" : "";
+  return `${likely}${warning}. An AI assessment explains how your CV lines up.`;
+}
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string }> }) {
   const { id } = await params;
@@ -101,7 +109,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           {/* Fit assessment */}
           <section aria-labelledby="fit-h">
             <div className="flex items-start gap-4">
-              <ScoreChip score={job.matchScore ?? job.prescore} estimated={job.matchScore === null && job.prescore !== null} size="lg" />
+              <ScoreChip
+                score={job.matchScore ?? job.screenScore ?? job.prescore}
+                estimated={job.matchScore === null && (job.screenScore ?? job.prescore) !== null}
+                size="lg"
+              />
               <div className="min-w-0 flex-1">
                 <h2 id="fit-h" className="text-[1.3rem] font-semibold tracking-[-0.015em]">
                   {m ? VERDICT_LABELS[m.verdict] : "Fit not assessed yet"}
@@ -109,7 +121,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 <p className="mt-1 text-ink-2">
                   {m
                     ? m.headline
-                    : job.prescore !== null
+                    : job.screenScore !== null
+                      ? screenSummary(job.screen, job.screenBlocker)
+                      : job.prescore !== null
                       ? "The score is a keyword estimate. An AI assessment weighs your whole CV against the advert."
                       : "Run an assessment to see how your CV lines up."}
                 </p>

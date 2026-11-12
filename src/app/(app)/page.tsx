@@ -104,7 +104,7 @@ export default function Dashboard() {
             <ul className="divide-y divide-line">
               {top.map((j) => (
                 <li key={j.id} className="relative flex items-center gap-4 py-4">
-                  <ScoreChip score={j.matchScore ?? j.prescore} estimated={j.matchScore === null && j.prescore !== null} />
+                  <ScoreChip score={j.matchScore ?? j.screenScore ?? j.prescore} estimated={j.matchScore === null && (j.screenScore ?? j.prescore) !== null} />
                   <div className="min-w-0 flex-1">
                     <Link href={`/jobs/${j.id}`} className="font-semibold after:absolute after:inset-0 hover:underline">
                       {j.title}

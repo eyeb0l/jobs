@@ -1,11 +1,12 @@
 import "server-only";
-import { aiAvailable } from "../ai/client";
+import { aiAvailable, decisionsAvailable } from "../ai/client";
 import { newId } from "../crypto";
 import { all, get, now, run } from "../db";
-import { findDuplicate, insertJob, unscoredCandidates } from "../jobs";
+import { findDuplicate, insertJob, unscoredCandidates, unscreenedCandidates } from "../jobs";
 import { assessLocation } from "../location";
 import { assessMany } from "../matching/assess";
 import { detectsCoverLetterRequest, prescore } from "../matching/heuristic";
+import { screenMany } from "../matching/screen";
 import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, getSecret, setMeta } from "../settings";
 import type { NormalisedJob } from "../types";
@@ -43,6 +44,10 @@ export interface SourceSummary {
 export interface RunSummary {
   sources: SourceSummary[];
   added: number;
+  /** Jobs given a quick screen with the Decisions endpoint (0 when screening is off). */
+  screened?: number;
+  screenFailed?: number;
+  screenErrors?: string[];
   scored: number;
   scoreFailed: number;
   scoreErrors: string[];
@@ -203,11 +208,22 @@ async function doFetch(): Promise<RunSummary> {
     summaries.push(sum);
   }
 
+  // Optional quick screen of every new job, which then replaces the keyword prescore as the gate below.
+  const screening = config.ai.screen.enabled && decisionsAvailable();
+  let screen = { screened: 0, failed: 0, errors: [] as string[] };
+  if (screening && config.ai.screen.maxPerRun > 0) {
+    screen = await screenMany(unscreenedCandidates(config.ai.screen.maxPerRun).map((j) => j.id));
+  }
+
   let scored = 0;
   let scoreFailed = 0;
   let scoreErrors: string[] = [];
   if (config.ai.autoScore && config.ai.maxAutoScorePerRun > 0 && aiAvailable("job_match")) {
-    const ids = unscoredCandidates(config.ai.minPrescoreForAI, config.ai.maxAutoScorePerRun).map((j) => j.id);
+    const ids = unscoredCandidates(
+      config.ai.minPrescoreForAI,
+      config.ai.maxAutoScorePerRun,
+      screening ? config.ai.screen.minScore : null,
+    ).map((j) => j.id);
     const res = await assessMany(ids);
     scored = res.scored;
     scoreFailed = res.failed;
@@ -217,6 +233,9 @@ async function doFetch(): Promise<RunSummary> {
   return {
     sources: summaries,
     added: summaries.reduce((a, b) => a + b.added, 0),
+    screened: screen.screened,
+    screenFailed: screen.failed,
+    screenErrors: screen.errors,
     scored,
     scoreFailed,
     scoreErrors,

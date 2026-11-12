@@ -10,7 +10,7 @@ pnpm exec playwright install chromium   # no-op on squiggle (browser already pre
 ## Unit tests, typecheck, build
 
 ```sh
-pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, location rules, prescoring, parsing, crypto
+pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, quick screening, location rules, prescoring, parsing, crypto
 pnpm typecheck
 pnpm build       # writes .next/ — does not touch the production .next-prod/
 ```
@@ -50,6 +50,30 @@ E2E_LIVE=1 E2E_BASE_URL=http://127.0.0.1:3251 E2E_ARTIFACT_DIR=artifacts/e2e-liv
 ```
 
 This fetches from Greenhouse (`monzo` by default; set `E2E_LIVE_GREENHOUSE`), Remotive and Himalayas, and imports a real Greenhouse job link. AI stays mocked. A mock pass is not evidence of live model quality: test real models manually once keys are added.
+
+## Quick-screen evaluation (opt-in, real API spend)
+
+`scripts/eval-screening.ts` checks whether the Decisions quick screen would pick the right jobs to assess. It screens every job with a full AI assessment, every saved, applied or dismissed job and a sample of the unassessed backlog (`--backlog`, default 100). It then reports:
+
+- agreement with the full assessment: rank correlation, and AUC for finding jobs rated 50+;
+- a threshold table against that reference, next to today's keyword gate;
+- how many of the jobs you applied to each threshold would still send for assessment;
+- hard-blocker flags;
+- your own triage labels, once there are at least 5 dismissed jobs;
+- backlog jobs the screen would newly send for assessment;
+- the biggest disagreements.
+
+The reference is the assessment model's judgement, not yours. Assessed jobs mostly passed the keyword gate first, so the prescore comparison on them is biased; the backlog section covers the jobs that gate skipped.
+
+```sh
+pnpm eval:screening --from ~/.local/share/jobs --key ~/.config/jobs/master.key --dry-run   # token/cost estimate, no calls
+pnpm eval:screening --from ~/.local/share/jobs --key ~/.config/jobs/master.key --limit 300
+```
+
+- It snapshots `jobs.db` with `VACUUM INTO` (read-only connection) into a private temp directory, runs everything against the copy and deletes it on exit. The source directory is never written. The key file is only read, and the script refuses to start if it is missing, so it can never create one.
+- Real runs call `/v1/decisions` with the OpenAI key saved in that data directory (or `OPENAI_API_KEY`) and respect its monthly budget. The spend is printed but isn't added to the app's own ledger.
+- For a no-spend check of the script itself, point `--from` at a dev or e2e data directory with `JOBS_AI_PROVIDER=mock`.
+- The dry-run estimate leaves out the questions and runs about a quarter low: the first real run on production estimated 189k tokens and used 242k (≈ $0.024 for 189 jobs).
 
 ## Production smoke check
 

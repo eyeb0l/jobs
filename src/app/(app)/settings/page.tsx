@@ -5,7 +5,7 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Tabs } from "@/components/tabs";
 import { Badge, Card, Field, Input, Notice, PageHeader, Section, Select, Textarea } from "@/components/ui";
 import { monthSpendUsd } from "@/lib/ai/client";
-import { MODELS, TASKS, modelInfo, type Task } from "@/lib/ai/models";
+import { DECISION_TASKS, DECISIONS_MODEL, MODELS, TASKS, modelInfo, type DecisionTask, type Task } from "@/lib/ai/models";
 import { listApiTokens } from "@/lib/api-tokens";
 import { all } from "@/lib/db";
 import { dataDir, isMockAI, keyFile } from "@/lib/env";
@@ -146,6 +146,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   </Field>
                 </div>
                 <Toggle
+                  name="screenEnabled"
+                  label="Screen every new job first with OpenAI Decisions"
+                  hint={`A quick fit estimate from ${DECISIONS_MODEL.id} (needs the OpenAI key; about $${DECISIONS_MODEL.inputPerM.toFixed(2)} per million tokens, so a fraction of a penny per job). Screened jobs are then picked for assessment by this estimate instead of the keyword score. It gives no reasons, so the full assessment still explains each fit.`}
+                  defaultChecked={c.ai.screen.enabled}
+                />
+                <div className="grid gap-5 sm:grid-cols-3">
+                  <Field label="Min screen score to auto-assess" htmlFor="screenMinScore" hint="0–100, same bands as the fit score">
+                    <Input id="screenMinScore" name="screenMinScore" inputMode="numeric" defaultValue={c.ai.screen.minScore} />
+                  </Field>
+                </div>
+                <Toggle
                   name="autoVerify"
                   label="Fact-check generated documents with a second AI pass"
                   hint="Recommended. Adds a small cost per document; automatic checks for numbers, new terms and overstated claims always run."
@@ -174,7 +185,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   <tbody className="tabular-nums">
                     {usage.map((u) => (
                       <tr key={u.task + u.model} className="border-b border-line">
-                        <td className="py-2 pr-4">{TASKS[u.task as Task]?.label ?? u.task}</td>
+                        <td className="py-2 pr-4">{TASKS[u.task as Task]?.label ?? DECISION_TASKS[u.task as DecisionTask]?.label ?? u.task}</td>
                         <td className="py-2 pr-4 text-ink-2">{u.model}</td>
                         <td className="py-2 pr-4 text-right">{u.n}</td>
                         <td className="py-2 pr-4 text-right">
