@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/unit/*.test.ts",
     "test:e2e": "playwright test",
+    "eval:screening": "node --conditions=react-server --import tsx scripts/eval-screening.ts",
     "release": "bash ops/deploy.sh"
   },
   "engines": {

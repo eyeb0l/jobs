@@ -55,8 +55,23 @@ export const MODELS: ModelInfo[] = [
   },
 ];
 
+/**
+ * The OpenAI Decisions endpoint (/v1/decisions) supports only this model. It answers typed questions
+ * (probabilities, choices, scores) rather than writing text, so it isn't offered as a route in Settings.
+ * Output tokens aren't charged. Cached-input pricing is not modelled, so cache hits are over-costed.
+ * Price checked 2026-11-12: OpenAI Decisions guide.
+ */
+export const DECISIONS_MODEL: ModelInfo = {
+  id: "gpt-6-luna",
+  provider: "openai",
+  label: "GPT-6 Luna (Decisions)",
+  inputPerM: 0.1,
+  outputPerM: 0,
+  efforts: [],
+};
+
 export function modelInfo(id: string): ModelInfo {
-  const known = MODELS.find((m) => m.id === id);
+  const known = [...MODELS, DECISIONS_MODEL].find((m) => m.id === id);
   if (known) return known;
   // Custom model IDs: infer provider from the name and use a conservative price.
   const provider = id.startsWith("claude") ? "anthropic" : "openai";
@@ -81,4 +96,11 @@ export const TASKS = {
 } as const satisfies Record<string, { label: string; defaultEffort: Effort }>;
 
 export type Task = keyof typeof TASKS;
+
+/** Tasks that run on the Decisions endpoint. Their model is fixed (DECISIONS_MODEL). */
+export const DECISION_TASKS = {
+  job_screen: { label: "Screen new jobs (Decisions)" },
+} as const satisfies Record<string, { label: string }>;
+
+export type DecisionTask = keyof typeof DECISION_TASKS;
 export const DEFAULT_MODEL = "gpt-6.1-terra";

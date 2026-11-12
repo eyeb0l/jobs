@@ -30,6 +30,16 @@ export const MatchSchema = z.object({
 });
 export type MatchResult = z.infer<typeof MatchSchema>;
 
+/** A quick screen from the Decisions endpoint: probabilities only, no reasons (see screen.ts). */
+export interface ScreenResult {
+  /** 0–100, on the same bands as MatchResult.score: the probability-weighted midpoint of each fit band. */
+  score: number;
+  /** Probability of each fit band, lowest first. */
+  fit: { verdict: MatchResult["verdict"]; probability: number }[];
+  /** Probability that a legal or licensing prerequisite rules the candidate out. Null if the model refused. */
+  hardBlocker: number | null;
+}
+
 export const VERDICT_LABELS: Record<MatchResult["verdict"], string> = {
   excellent: "Excellent fit",
   strong: "Strong fit",

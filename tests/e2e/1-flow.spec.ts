@@ -219,6 +219,17 @@ test("settings: keys are stored masked, sources save", async ({ page }) => {
   await expect(page.getByText("Saved …abcd")).toBeVisible();
   await expect(page.locator("body")).not.toContainText("sk-test-1234567890abcd");
 
+  // Quick screening is off by default and saves with its threshold.
+  const screen = page.getByLabel(/Screen every new job first with OpenAI Decisions/);
+  await expect(screen).not.toBeChecked();
+  await screen.check();
+  await page.getByLabel("Min screen score to auto-assess").fill("60");
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel(/Screen every new job first with OpenAI Decisions/)).toBeChecked();
+  await expect(page.getByLabel("Min screen score to auto-assess")).toHaveValue("60");
+
   await page.goto("/settings?tab=sources");
   await page.getByLabel("Search around", { exact: true }).fill("Lisburn");
   await page.getByRole("button", { name: "Save sources" }).click();

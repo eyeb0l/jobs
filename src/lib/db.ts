@@ -155,6 +155,19 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     const cols = db.prepare("PRAGMA table_info(api_tokens)").all() as { name: string }[];
     if (!cols.some((c) => c.name === "autofill")) db.exec("ALTER TABLE api_tokens ADD COLUMN autofill INTEGER NOT NULL DEFAULT 0");
   },
+  /* 5: quick screening with the Decisions endpoint (see matching/screen.ts) */ (db) => {
+    const cols = new Set((db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[]).map((c) => c.name));
+    for (const [name, type] of [
+      ["screen_score", "REAL"],
+      ["screen_blocker", "REAL"],
+      ["screen_json", "TEXT"],
+      ["screen_model", "TEXT"],
+      ["screened_at", "TEXT"],
+      ["screen_error", "TEXT"],
+    ]) {
+      if (!cols.has(name!)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
+    }
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

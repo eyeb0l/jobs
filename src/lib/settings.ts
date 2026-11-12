@@ -21,6 +21,14 @@ export const ConfigSchema = z.object({
       autoScore: z.boolean().default(true),
       maxAutoScorePerRun: z.number().int().min(0).max(200).default(25),
       minPrescoreForAI: z.number().min(0).max(100).default(20),
+      /** Quick screen of every new job with the Decisions endpoint, used instead of the keyword score to pick what to assess. */
+      screen: z
+        .object({
+          enabled: z.boolean().default(false),
+          minScore: z.number().min(0).max(100).default(50),
+          maxPerRun: z.number().int().min(0).max(500).default(200),
+        })
+        .prefault({}),
       autoVerify: z.boolean().default(true),
       monthlyBudgetUsd: z.number().min(0).default(20),
     })

@@ -10,5 +10,5 @@ Personal job-search app (Next.js 16 + node:sqlite), UK/Northern Ireland focus. R
 Rules:
 - Never point dev/tests at `~/.local/share/jobs` (production). `pnpm dev` defaults to `.data/dev`; e2e uses `.data/e2e-<port>`.
 - Never overwrite or delete `~/.config/jobs/master.key`.
-- AI calls go through `src/lib/ai/client.ts` (`generateStructured`) with a `mock` for tests. Don't spend API credits in automated tests.
+- AI calls go through `src/lib/ai/client.ts` (`generateStructured`, or `decide` for OpenAI Decisions probabilities/scores) with a `mock` for tests. Don't spend API credits in automated tests. `decide` returns no text, so never use it for anything written or that must cite facts.
 - Generated documents must stay grounded: model output cites fact ids; metadata comes from the fact base; keep `cv/verify.ts` checks passing.

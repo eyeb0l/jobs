@@ -3,11 +3,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
+import type { Decision, DecisionCreateParams } from "openai/resources/decisions";
 import type { z } from "zod";
 import { get, now, run } from "../db";
 import { isMockAI } from "../env";
 import { getConfig, getSecret } from "../settings";
-import { modelInfo, type Effort, type Task } from "./models";
+import { DECISIONS_MODEL, modelInfo, type DecisionTask, type Effort, type Task } from "./models";
 
 export class AIUnavailableError extends Error {}
 export class AIBudgetError extends Error {}
@@ -47,7 +48,7 @@ export function monthSpendUsd(): number {
   return get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ?", start.toISOString())?.s ?? 0;
 }
 
-function record(task: Task, provider: string, model: string, inTok: number, outTok: number, ok: boolean, error?: string) {
+function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, error?: string) {
   const info = modelInfo(model);
   const cost = (inTok * info.inputPerM + outTok * info.outputPerM) / 1_000_000;
   run(
@@ -64,6 +65,13 @@ function record(task: Task, provider: string, model: string, inTok: number, outT
   );
 }
 
+function checkBudget() {
+  const { monthlyBudgetUsd } = getConfig().ai;
+  if (monthlyBudgetUsd > 0 && monthSpendUsd() >= monthlyBudgetUsd) {
+    throw new AIBudgetError(`Monthly AI budget of $${monthlyBudgetUsd.toFixed(2)} reached. Raise it in Settings to continue.`);
+  }
+}
+
 // Models that support Anthropic's server-side refusal fallback ("default" routing).
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]);
 
@@ -77,11 +85,7 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
   const config = getConfig();
   const route = config.ai.routes[req.task];
   const info = modelInfo(route.model);
-  if (config.ai.monthlyBudgetUsd > 0 && monthSpendUsd() >= config.ai.monthlyBudgetUsd) {
-    throw new AIBudgetError(
-      `Monthly AI budget of $${config.ai.monthlyBudgetUsd.toFixed(2)} reached. Raise it in Settings to continue.`,
-    );
-  }
+  checkBudget();
   const maxTokens = req.maxOutputTokens ?? 16000;
 
   if (info.provider === "openai") {
@@ -133,6 +137,61 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
       record(req.task, "anthropic", info.id, 0, 0, false, String(err));
     }
     throw friendlyError(err, "Anthropic");
+  }
+}
+
+export type DecisionQuestion = DecisionCreateParams["questions"][number];
+export type DecisionAnswer = Decision["answers"][number];
+
+export interface DecisionRequest {
+  task: DecisionTask;
+  /** Shared evidence for every question. Put stable content first so it can be cached. */
+  input: DecisionCreateParams["input"];
+  questions: DecisionQuestion[];
+  /** Partitions OpenAI's prompt cache. Must not contain personal data. */
+  cacheKey?: string;
+  /** Deterministic answers used when JOBS_AI_PROVIDER=mock (tests), one per question. Never used in production. */
+  mock: () => DecisionAnswer[];
+}
+
+/** Whether the Decisions endpoint can be called. It is OpenAI-only, so it needs an OpenAI key. */
+export function decisionsAvailable(): boolean {
+  return isMockAI() || !!getSecret("openai_api_key");
+}
+
+/**
+ * Ask typed questions about some input with OpenAI's Decisions endpoint. Answers are probabilities,
+ * choices or scores, never text, so this is for screening and classification, not for anything a
+ * person reads or that must cite facts. Answers come back in question order; any one can be a refusal.
+ */
+export async function decide(req: DecisionRequest): Promise<{ answers: DecisionAnswer[]; model: string }> {
+  if (isMockAI()) {
+    const answers = req.mock();
+    if (answers.length !== req.questions.length) throw new Error("The mock returned the wrong number of answers.");
+    record(req.task, "mock", "mock", 0, 0, true);
+    return { answers, model: "mock" };
+  }
+  const apiKey = getSecret("openai_api_key");
+  if (!apiKey) throw new AIUnavailableError(`Add an OpenAI API key in Settings to use ${DECISIONS_MODEL.label}.`);
+  checkBudget();
+  const client = new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 });
+  try {
+    const res = await client.decisions.create({
+      model: DECISIONS_MODEL.id,
+      input: req.input,
+      questions: req.questions,
+      ...(req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}),
+    });
+    const model = res.model || DECISIONS_MODEL.id;
+    const ok = res.answers.length === req.questions.length;
+    record(req.task, "openai", model, res.usage?.input_tokens ?? 0, res.usage?.output_tokens ?? 0, ok);
+    if (!ok) throw new Error(`The model returned ${res.answers.length} answers for ${req.questions.length} questions.`);
+    return { answers: res.answers, model };
+  } catch (err) {
+    if (!(err instanceof Error && err.message.startsWith("The model returned"))) {
+      record(req.task, "openai", DECISIONS_MODEL.id, 0, 0, false, String(err));
+    }
+    throw friendlyError(err, "OpenAI");
   }
 }
 

@@ -27,6 +27,8 @@ export async function fetchNowAction(_: ActionResult): Promise<ActionResult> {
     const errors = s.sources.filter((x) => x.error).map((x) => `${SOURCE_LABELS[x.source] ?? x.source}: ${x.error}`);
     if (!s.sources.length) return r(false, "No sources are enabled. Turn some on in Settings → Job sources.");
     const parts = [`${s.added} new job${s.added === 1 ? "" : "s"} added`];
+    if (s.screened) parts.push(`${s.screened} screened`);
+    if (s.screenErrors?.length) parts.push(`screening problem: ${s.screenErrors[0]}`);
     if (s.scored) parts.push(`${s.scored} assessed`);
     if (s.scoreErrors.length) parts.push(`assessment problem: ${s.scoreErrors[0]}`);
     if (errors.length) parts.push(`errors — ${errors.join("; ")}`);
