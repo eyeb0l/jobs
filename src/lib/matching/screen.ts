@@ -112,11 +112,18 @@ export async function screenOne(job: Job, profile: Profile, cv: Cv): Promise<{ s
 
 const SETUP_PROBLEM = /API key|budget|recognise the configured model|rate limit/i;
 
-export async function screenJob(jobId: string): Promise<{ ok: true } | { ok: false; error: string }> {
-  const job = getJob(jobId);
+/** Inputs validated when a paid batch was confirmed. Never reload them between requests. */
+export interface ScreenBatchSnapshot {
+  jobs: ReadonlyMap<string, Job>;
+  profile: Profile;
+  cv: Cv;
+}
+
+export async function screenJob(jobId: string, snapshot?: ScreenBatchSnapshot): Promise<{ ok: true } | { ok: false; error: string }> {
+  const job = snapshot ? snapshot.jobs.get(jobId) : getJob(jobId);
   if (!job) return { ok: false, error: "Job not found" };
   try {
-    const { screen, model } = await screenOne(job, getProfile(), getCv().cv);
+    const { screen, model } = await screenOne(job, snapshot ? snapshot.profile : getProfile(), snapshot ? snapshot.cv : getCv().cv);
     saveScreen(jobId, screen, model);
     return { ok: true };
   } catch (err) {
@@ -128,7 +135,7 @@ export async function screenJob(jobId: string): Promise<{ ok: true } | { ok: fal
 }
 
 /** Screen jobs with limited concurrency. Stops early on configuration problems. */
-export async function screenMany(ids: string[], concurrency = 4): Promise<{ screened: number; failed: number; errors: string[] }> {
+export async function screenMany(ids: string[], concurrency = 4, snapshot?: ScreenBatchSnapshot): Promise<{ screened: number; failed: number; errors: string[] }> {
   let screened = 0;
   let failed = 0;
   const errors: string[] = [];
@@ -136,7 +143,7 @@ export async function screenMany(ids: string[], concurrency = 4): Promise<{ scre
   await Promise.all(
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
       while (queue.length) {
-        const r = await screenJob(queue.shift()!);
+        const r = await screenJob(queue.shift()!, snapshot);
         if (r.ok) screened++;
         else {
           failed++;

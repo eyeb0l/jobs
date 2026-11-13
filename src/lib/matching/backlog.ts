@@ -68,7 +68,7 @@ function requestSnapshot(jobs: Job[]) {
   // Include the questions and per-request overhead; use 3 chars/token and a 25% margin.
   // This is an uncached estimate, never a guaranteed price or token cap.
   const tokens = requests.reduce((sum, request) => sum + Math.ceil((JSON.stringify(request).length / 3 + 512) * 1.25), 0);
-  return { fingerprint, tokens, usd: isMockAI() ? 0 : tokens * DECISIONS_MODEL.inputPerM / 1e6 };
+  return { fingerprint, tokens, usd: isMockAI() ? 0 : tokens * DECISIONS_MODEL.inputPerM / 1e6, profile, cv };
 }
 
 /** Local-only estimate: no model call, even if credentials are missing. */
@@ -106,7 +106,7 @@ export function backlogBatchJobs(batch: BacklogBatch): Job[] {
 export async function confirmBacklog(id: string, confirmed: boolean) {
   if (!confirmed) throw new Error("Confirm the estimated screening cost before continuing.");
   if (fetchRunning()) throw new Error("A fetch is running. Wait for it to finish before screening this batch.");
-  const jobs = tx(() => {
+  const snapshot = tx(() => {
     const batch = getBacklogBatch(id);
     if (!batch || batch.status !== "quoted") throw new Error("This estimate has already been used or no longer exists. Request a new estimate.");
     if (Date.now() - Date.parse(batch.created_at) > QUOTE_TTL_MS) throw new Error("This estimate has expired. Request a new estimate.");
@@ -117,7 +117,8 @@ export async function confirmBacklog(id: string, confirmed: boolean) {
       j.matchScore === null && !j.matchedAt && !j.matchError && j.screenScore === null && !j.screenedAt &&
       j.prescore !== null && j.prescore < getConfig().ai.minPrescoreForAI,
     );
-    if (!eligible || requestSnapshot(jobs).fingerprint !== batch.fingerprint) {
+    const inputs = requestSnapshot(jobs);
+    if (!eligible || inputs.fingerprint !== batch.fingerprint) {
       throw new Error("The jobs, profile, CV or screening settings changed. Request a new estimate.");
     }
     if (!decisionsAvailable()) throw new Error("Add an OpenAI API key in Settings before screening.");
@@ -128,12 +129,12 @@ export async function confirmBacklog(id: string, confirmed: boolean) {
     run("UPDATE skipped_screen_batches SET status = 'running' WHERE id = ?", id);
     // Keep this opt-in workflow out of later automatic screens and full assessments.
     for (const job of jobs) run("UPDATE jobs SET screen_review_only = 1 WHERE id = ?", job.id);
-    return jobs;
+    return { jobs: new Map(jobs.map((job) => [job.id, job])), profile: inputs.profile, cv: inputs.cv };
   });
   try {
     // Serial calls keep budget checks meaningful and limit provider load.
-    const result = await screenMany(jobs.map((j) => j.id), 1);
-    const summary = { ...result, unattempted: jobs.length - result.screened - result.failed };
+    const result = await screenMany([...snapshot.jobs.keys()], 1, snapshot);
+    const summary = { ...result, unattempted: snapshot.jobs.size - result.screened - result.failed };
     run("UPDATE skipped_screen_batches SET status = 'done', finished_at = ?, summary = ? WHERE id = ?", now(), JSON.stringify(summary), id);
     return summary;
   } catch (err) {

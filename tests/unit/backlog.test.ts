@@ -14,7 +14,8 @@ const { db, get, run } = await import("../../src/lib/db");
 const { quoteBacklog, confirmBacklog, getBacklogBatch, skippedJobs, backlogBatchJobs, MAX_BACKLOG_BATCH } = await import("../../src/lib/matching/backlog");
 const { insertJob, getJob, saveScreen, setTriage, unscoredCandidates, unscreenedCandidates } = await import("../../src/lib/jobs");
 const { saveConfig, getConfig, setSecret } = await import("../../src/lib/settings");
-const { saveCv } = await import("../../src/lib/profile");
+const { getCv, getProfile, saveCv, saveProfile } = await import("../../src/lib/profile");
+const { screenInput } = await import("../../src/lib/matching/screen");
 const { emptyCv } = await import("../../src/lib/types");
 const { cleanupStaleRuns } = await import("../../src/lib/sources");
 after(() => { db().close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -204,5 +205,40 @@ test("serial dispatch stops at the monthly budget and reports unattempted jobs",
   } finally {
     globalThis.fetch = originalFetch;
     setSecret("openai_api_key", null);
+  }
+});
+
+test("every dispatch uses the confirmed CV, preferences and adverts despite edits during screening", async () => {
+  reset(); add(); add(); add();
+  delete process.env.JOBS_AI_PROVIDER;
+  setSecret("openai_api_key", "not-a-real-key");
+  const quote = quoteBacklog(options);
+  const jobs = backlogBatchJobs(quote);
+  const profile = getProfile();
+  const { cv } = getCv();
+  const expected = jobs.map((job) => screenInput(profile, cv, job));
+  const inputs: unknown[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    inputs.push(JSON.parse(String(init?.body)).input);
+    if (inputs.length === 1) {
+      // Simulate another tab saving edits while the first provider request is in flight.
+      saveProfile({ ...profile, goals: "Changed goals after confirmation" });
+      saveCv({ ...cv, summary: "Changed CV after confirmation" });
+      run("UPDATE jobs SET description = ? WHERE id = ?", "Changed advert after confirmation".repeat(1000), jobs[1]!.id);
+    }
+    return Response.json({ model: "gpt-6-luna", answers: [{ type: "score", name: "fit", score: 3, confidence: 1, probabilities: [{ value: 3, label: "strong", probability: 1 }] }, { type: "predicate", name: "hard_blocker", probability: 0.1 }], usage: { input_tokens: 1000, output_tokens: 0 } });
+  };
+  try {
+    const result = await confirmBacklog(quote.id, true);
+    assert.equal(result.screened, 3);
+    assert.deepEqual(inputs, expected, "all paid requests must match the confirmed inputs");
+    assert.equal(calls(), 3);
+    assert.equal(getBacklogBatch(quote.id)!.status, "done");
+  } finally {
+    globalThis.fetch = originalFetch;
+    setSecret("openai_api_key", null);
+    saveProfile(profile);
+    saveCv(cv);
   }
 });
