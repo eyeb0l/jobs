@@ -39,6 +39,7 @@ export interface Job {
   screenModel: string | null;
   screenedAt: string | null;
   screenError: string | null;
+  screenReviewOnly: boolean;
   coverLetterRequested: boolean | null;
   createdAt: string;
   updatedAt: string;
@@ -81,6 +82,7 @@ interface JobRow {
   screen_model: string | null;
   screened_at: string | null;
   screen_error: string | null;
+  screen_review_only: number;
   cover_letter_requested: number | null;
   created_at: string;
   updated_at: string;
@@ -122,6 +124,7 @@ function toJob(r: JobRow): Job {
     screenModel: r.screen_model ?? null,
     screenedAt: r.screened_at ?? null,
     screenError: r.screen_error ?? null,
+    screenReviewOnly: !!r.screen_review_only,
     coverLetterRequested: r.cover_letter_requested === null ? null : !!r.cover_letter_requested,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -349,8 +352,8 @@ export const SCREEN_BLOCKER_CUTOFF = 0.8;
  * judged on its screen score (and hard-blocker probability) instead of the keyword prescore; jobs
  * whose screen failed or never ran still fall back to the prescore threshold.
  */
-export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null): Job[] {
-  const base = `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL`;
+export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null, automatic = false): Job[] {
+  const base = `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL${automatic ? " AND j.screen_review_only = 0" : ""}`;
   if (minScreen === null) {
     return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, minPrescore, limit).map(toJob);
   }
@@ -370,7 +373,7 @@ export function unscoredCandidates(minPrescore: number, limit: number, minScreen
 export function unscreenedCandidates(limit: number): Job[] {
   return all<JobRow>(
     `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL
-       AND j.screened_at IS NULL AND j.screen_error IS NULL ORDER BY j.created_at DESC LIMIT ?`,
+       AND j.screened_at IS NULL AND j.screen_error IS NULL AND j.screen_review_only = 0 ORDER BY j.created_at DESC LIMIT ?`,
     limit,
   ).map(toJob);
 }

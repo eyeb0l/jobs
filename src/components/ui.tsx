@@ -100,7 +100,7 @@ export function ScoreChip({ score, estimated, size = "md" }: { score: number | n
   const tone = scoreTone(score);
   return (
     <div
-      title={score === null ? "Not assessed yet" : estimated ? "Estimated from keywords — not yet assessed by AI" : "AI fit assessment"}
+      title={score === null ? "Not assessed yet" : estimated ? "Estimated suitability — not a full AI assessment" : "AI fit assessment"}
       className={cx(
         "flex shrink-0 flex-col items-center justify-center rounded-[8px] font-semibold tabular-nums",
         size === "md" ? "h-12 w-12 text-[1.05rem]" : "h-16 w-16 text-[1.5rem]",

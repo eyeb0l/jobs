@@ -53,6 +53,25 @@ This fetches from Greenhouse (`monzo` by default; set `E2E_LIVE_GREENHOUSE`), Re
 
 ## Quick-screen evaluation (opt-in, real API spend)
 
+### Reviewing skipped vacancies in the app
+
+Jobs → **Review skipped vacancies** (`/jobs/skipped`) uses stored keyword scores below the current keyword gate as a proxy for historical skips; historical gate settings were not recorded. It includes fetched jobs still marked new, within the stored location filter, with no assessment or application. Jobs discarded before storage cannot be recovered. Past closing dates are excluded unless explicitly included; unknown dates never establish availability.
+
+Choose 1–25 jobs, optionally search title/employer/location, then **Estimate batch cost**. This makes no AI calls. Review the exact jobs and uncached USD estimate (complete prompts and questions, 3 characters/token, per-request overhead and a 25% margin), then tick confirmation and submit. Estimates expire after 15 minutes, are single-use, and are rejected if jobs, CV, preferences or relevant settings change. Prices use the app's configured Decisions rate, not a live provider quote; the estimate is not a spending cap. The remaining monthly budget is checked before starting; the existing AI client checks it again before each serial call and records actual usage. An individual call can cross the monthly limit.
+
+Results persist on the existing encrypted screen records. Batch history retains job IDs, estimate and completion counts; no duplicate assessment engine is introduced. The promising view uses the current screen threshold and blocker cutoff; **All batch jobs, failures and flags** includes lower scores and unsuccessful attempts. Original links, stored advert text, location, dates and eligibility warnings are available alongside links to the existing job detail and manual assessment flow. Screening neither verifies qualifications nor checks live availability. It never applies, creates application records, or enables automatic screening. Jobs confirmed through this workflow are excluded from later automatic screening/assessment, including failed or interrupted attempts; a new estimate can explicitly retry an unscreened job. Startup marks unfinished batches interrupted without retrying paid calls.
+
+Focused no-spend regression (reuse the pinned install above):
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/backlog.test.ts
+E2E_PORT=3293 E2E_ARTIFACT_DIR=artifacts/backlog pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|skipped vacancies:'
+```
+
+Playwright starts and stops its own server on `127.0.0.1:3293`, waits for `/api/health`, clears only `.data/e2e-3293`, uses mock AI with no real keys, and seeds synthetic adverts only into that worktree's isolated directory. The focused test checks auth, free estimates, consent, bounded selection, persistence, saving and original adverts; it also interacts with the result page at desktop and phone widths and checks overflow. Unit tests cover stale/replayed/overlapping confirmations, price/budget checks, partial failures, interruption and exclusion from automatic assessment; provider-response tests intercept `fetch` and never contact OpenAI. Screenshots: `artifacts/backlog/screens/desktop-chromium-backlog-{estimate,results,job-detail,results-mobile}.png`; browser errors and failure traces use the standard artifact recipe above. These fixtures verify workflow behaviour, not real model quality or vacancy suitability.
+
+### Offline comparison script
+
 `scripts/eval-screening.ts` checks whether the Decisions quick screen would pick the right jobs to assess. It screens every job with a full AI assessment, every saved, applied or dismissed job and a sample of the unassessed backlog (`--backlog`, default 100). It then reports:
 
 - agreement with the full assessment: rank correlation, and AUC for finding jobs rated 50+;

@@ -4,6 +4,7 @@ import { expect, login, shot, test } from "./helpers";
 for (const [name, path, heading] of [
   ["overview", "/", /Good (morning|afternoon|evening)/],
   ["jobs", "/jobs?view=all", "Jobs"],
+  ["skipped-jobs", "/jobs/skipped", "Review skipped vacancies"],
   ["add-job", "/jobs/new", "Add a job"],
   ["applications", "/applications", "Applications"],
   ["profile", "/profile?tab=preferences", "Profile"],
