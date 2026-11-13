@@ -37,6 +37,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         }
         actions={
           <>
+            <LinkButton href="/jobs/skipped" variant="ghost">Review skipped vacancies</LinkButton>
             <LinkButton href="/jobs/new" variant="secondary">
               <Plus size={16} aria-hidden /> Add job
             </LinkButton>
@@ -85,7 +86,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
 
       {canScore && counts.unscored > 0 && (
         <ActionForm action={assessBatchAction} className="mt-4 flex flex-wrap items-center gap-3 text-[0.88rem] text-muted">
-          <span>{counts.unscored} job{counts.unscored === 1 ? " hasn't" : "s haven't"} been assessed by AI yet (scores marked “est” are keyword estimates).</span>
+          <span>{counts.unscored} job{counts.unscored === 1 ? " hasn't" : "s haven't"} had a full AI assessment yet (scores marked “est” are keyword or quick-screen estimates).</span>
           <SubmitButton variant="ghost" size="sm" pendingText="Assessing…">
             Assess now
           </SubmitButton>

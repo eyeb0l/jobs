@@ -62,6 +62,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         </Link>
       </div>
       {added && <Notice tone="good" className="mb-6">Job added. Check the details below, then tailor your CV when you're ready.</Notice>}
+      {job.screenReviewOnly && (
+        <Notice className="mb-6">
+          <Link href="/jobs/skipped" className="underline">Skipped-vacancy review</Link>: suitability scores are AI estimates, not verified qualifications or eligibility.
+          Vacancy availability has not been checked. Check the original advert, closing date and requirements before deciding to apply.
+        </Notice>
+      )}
 
       <header className="flex flex-col gap-5 border-b border-line pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">

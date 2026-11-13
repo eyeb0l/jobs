@@ -223,6 +223,7 @@ async function doFetch(): Promise<RunSummary> {
       config.ai.minPrescoreForAI,
       config.ai.maxAutoScorePerRun,
       screening ? config.ai.screen.minScore : null,
+      true,
     ).map((j) => j.id);
     const res = await assessMany(ids);
     scored = res.scored;
@@ -267,6 +268,7 @@ export function lastRun() {
 /** Mark runs left "running" by a crash/restart as interrupted. */
 export function cleanupStaleRuns() {
   run("UPDATE fetch_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
+  run("UPDATE skipped_screen_batches SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
 }
 
 export function hasAnyRun(): boolean {

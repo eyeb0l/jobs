@@ -1,5 +1,5 @@
 import "server-only";
-import { cleanupStaleRuns, fetchRunning, lastRun, runFetch, searchKeywords } from "./sources";
+import { fetchRunning, lastRun, runFetch, searchKeywords } from "./sources";
 import { getConfig } from "./settings";
 
 const g = globalThis as unknown as { __jobsScheduler?: NodeJS.Timeout };
@@ -21,7 +21,6 @@ async function tick() {
 
 export function startScheduler() {
   if (g.__jobsScheduler) return;
-  cleanupStaleRuns();
   // First check shortly after boot, then every 10 minutes.
   setTimeout(tick, 60_000).unref();
   g.__jobsScheduler = setInterval(tick, 10 * 60_000);

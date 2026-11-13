@@ -2,4 +2,4 @@
 
 Read [CLAUDE.md](CLAUDE.md) for project conventions and data isolation rules.
 Use the pinned pnpm/Playwright setup and headless Chromium commands in
-[docs/TESTING.md](docs/TESTING.md), including the focused extension regression recipe.
+[docs/TESTING.md](docs/TESTING.md), including the focused extension and skipped-vacancy regression recipes.

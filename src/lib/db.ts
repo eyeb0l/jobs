@@ -168,6 +168,22 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       if (!cols.has(name!)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} ${type}`);
     }
   },
+  /* 6: explicit, review-only batches for the skipped-vacancy backlog */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+    if (!cols.some((c) => c.name === "screen_review_only")) db.exec("ALTER TABLE jobs ADD COLUMN screen_review_only INTEGER NOT NULL DEFAULT 0");
+    db.exec(`CREATE TABLE IF NOT EXISTS skipped_screen_batches (
+    id TEXT PRIMARY KEY,
+    job_ids TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    keyword_threshold REAL NOT NULL,
+    estimated_tokens INTEGER NOT NULL,
+    estimated_usd REAL NOT NULL,
+    status TEXT NOT NULL DEFAULT 'quoted',
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    summary TEXT
+  );`);
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };
