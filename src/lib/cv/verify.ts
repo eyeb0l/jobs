@@ -15,7 +15,9 @@ export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}):
     m.set(p.id, `${p.name} ${p.url}`);
     for (const b of p.bullets) m.set(b.id, `${b.text} (project: ${p.name})`);
   }
-  for (const e of cv.education) m.set(e.id, [e.qualification, e.institution, e.grade, e.start, e.end, e.details].join(" "));
+  // Same shape as the fact base, so "2023 – 2026" reads as a date range with an end date.
+  for (const e of cv.education)
+    m.set(e.id, [e.qualification, e.institution, e.grade, [e.start, e.end].filter(Boolean).join(" – "), e.details].filter(Boolean).join(" | "));
   for (const c of cv.certifications) m.set(c.id, [c.name, c.issuer, c.date].join(" "));
   for (const s of cv.skills) m.set(s.id, s.name);
   for (const l of cv.languages) m.set(l.id, `${l.name} ${l.level}`);
