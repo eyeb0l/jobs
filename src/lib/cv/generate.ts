@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable, generateStructured } from "../ai/client";
-import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, jobBlock } from "../ai/prompts";
+import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock } from "../ai/prompts";
 import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
@@ -97,14 +97,7 @@ export async function verifyStatements(statements: Statement[], sources: Map<str
       task: "verify",
       schema: VerifySchema,
       schemaName: "fact_check",
-      system: `You are a strict fact-checker for a job application document written on a candidate's behalf.
-For each statement, decide whether its claims about the candidate are fully supported by its cited facts.
-- "supported": every claim is stated or directly implied by the cited facts. Rephrasing and condensing is fine.
-- "overstated": based on the facts but inflates scope, seniority, ownership, impact or certainty (e.g. "helped" → "led").
-- "unsupported": contains any claim (skill, tool, number, outcome, responsibility, qualification) not in the cited facts.
-Statements about the employer or role may rely on the job advert when [job] is cited; check them against the advert.
-Generic, non-factual connective phrasing ("I would welcome the opportunity to discuss…") is supported.
-Return one result per statement id. ${UNTRUSTED_NOTE}`,
+      system: factCheckSystem(),
       input: `${sources.has("job") ? `<job_advert>\n${sources.get("job")!.slice(0, 20000)}\n</job_advert>\n\n` : ""}${lines.join("\n\n")}`,
       maxOutputTokens: 8000,
       mock: () => ({ results: items.map((s) => ({ id: s.id, verdict: "supported" as const, explanation: "Mock check" })) }),

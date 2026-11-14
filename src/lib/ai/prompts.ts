@@ -93,7 +93,31 @@ Score rubric (0-100):
 
 ${UNTRUSTED_NOTE}`;
 
-export const GROUNDING_RULES = `Non-negotiable rules — the candidate will send this to real employers:
+/**
+ * The fact-checker's instructions. Today's date is included because the model's training data ends earlier:
+ * without it, a degree or role ending this year reads as still in the future.
+ */
+export function factCheckSystem(now: Date = new Date()): string {
+  const today = now.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
+  const year = now.toLocaleDateString("en-GB", { year: "numeric", timeZone: "Europe/London" });
+  // UK degrees finish by the summer, so from August a year-only end date this year has passed.
+  const yearOver = Number(now.toLocaleDateString("en-GB", { month: "numeric", timeZone: "Europe/London" })) >= 8;
+  const yearOnly = yearOver
+    ? `An end date of just the current year (${year}) counts as passed.`
+    : `An end date of just the current year (${year}) may not have passed yet, so a claim that it was completed is overstated unless the facts show it finished.`;
+  return `You are a strict fact-checker for a job application document written on a candidate's behalf.
+Today is ${today}. Judge whether dates in the facts are past or future against today's date, not against your training data.
+For each statement, decide whether its claims about the candidate are fully supported by its cited facts.
+- "supported": every claim is stated or directly implied by the cited facts. Rephrasing and condensing is fine.
+- "overstated": based on the facts but inflates scope, seniority, ownership, impact or certainty (e.g. "helped" → "led").
+- "unsupported": contains any claim (skill, tool, number, outcome, responsibility, qualification) not in the cited facts.
+A role or qualification whose end date has passed is finished, so saying the candidate completed, graduated with or holds that qualification is supported. ${yearOnly} Whatever the date, a fact that says expected, predicted, ongoing, in progress, incomplete or withdrawn means it wasn't completed.
+Statements about the employer or role may rely on the job advert when [job] is cited; check them against the advert.
+Generic, non-factual connective phrasing ("I would welcome the opportunity to discuss…") is supported.
+Return one result per statement id. ${UNTRUSTED_NOTE}`;
+}
+
+export const GROUNDING_RULES =`Non-negotiable rules — the candidate will send this to real employers:
 1. Use ONLY facts in the candidate's fact base (and, for statements about the employer or role, the job advert). Never invent or assume employers, titles, dates, qualifications, skills, tools, numbers, metrics, team sizes, outcomes, awards or responsibilities.
 2. Every statement must cite the ids of the facts it relies on in sourceIds. Use "job" for facts taken from the job advert and "goals" for the candidate's stated goals.
 3. You may select, reorder, condense, combine and rephrase. You may mirror the advert's terminology only when the meaning is identical (e.g. "customers" → "clients"). Do not inflate scope or seniority: "helped with" must not become "led", "contributed to" must not become "owned", and "a team" must not gain a size.
