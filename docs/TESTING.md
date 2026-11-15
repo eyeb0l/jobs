@@ -38,6 +38,70 @@ E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --proje
 
 Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
 
+### Shared CV, cover-letter and form-answer fact-checking (no spend)
+
+The contact-free fixture in `tests/fixtures/cv-grounding.ts` uses the candidate's
+actual Leicester LLB and YMCA voluntary experience. It is separate from the
+synthetic Queen's University Belfast qualification in the original regression.
+`docs/FACT_CHECK_VALIDATION.md` records what these checks establish and their limits.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/cv-grounding.test.ts tests/unit/fact-check-paths.test.ts
+E2E_PORT=3319 E2E_ARTIFACT_DIR=artifacts/fact-check-focused pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|fact-check:'
+pnpm exec tsx scripts/estimate-fact-check.ts  # estimate only; no database, keys or network
+```
+
+The browser command starts and stops its own server, waits for `/api/health`,
+uses only `.data/e2e-3319` with mock AI and cleared keys, and runs Chromium with
+one worker. Its fixture refuses other data directories, temporarily installs the
+contact-free CV in that test database and restores the preceding test profile/CV
+in `finally`. It never points at production. It checks the supported first-class
+award in the rendered CV, errors for graduation in the study start year and paid
+YMCA employment, the disabled **Mark final** button, citation expansion and saving
+corrected wording. It exercises desktop and phone widths. Screenshots are
+`artifacts/fact-check-focused/screens/desktop-chromium-fact-check-{supported,errors,errors-mobile}.png`;
+browser-health logs and failure traces use the standard recipe above.
+It also verifies that a cover-letter aspiration for a paid role, citing voluntary
+experience, has no automatic employment error and keeps **Mark final** enabled;
+its screenshot is `desktop-chromium-fact-check-aspiration.png` in the same directory.
+The same regression verifies a completed degree with an enrolment-year clause
+and a paragraph combining salaried Acme work with YMCA volunteering. The Acme role
+and salary are explicitly synthetic data in `syntheticMixedEmploymentCv` and are
+never added to the actual candidate fixture or production records. It expands the
+salary citation and checks Mark final at desktop and phone widths; screenshots
+are `desktop-chromium-fact-check-context{,-mobile}.png`.
+
+The provider-adapter unit tests intercept every `fetch` and return fixed writer
+outputs and checker verdicts. They exercise all three real generation paths,
+including persistence and form-answer flags, without contacting a provider.
+These canned verdicts prove propagation, not model judgement. Automatic checks
+also run independently, including with the built-in all-supported mock checker.
+The estimator reports the proposed checker-only evaluation cost from the repository
+model catalogue; it cannot run an evaluation or spend money.
+
+To evaluate the configured verifier after explicit approval for paid calls:
+
+```sh
+# Free preflight: only reads verifier settings, credential presence and monthly spend.
+node --conditions=react-server --import tsx scripts/eval-fact-check.ts --from ~/.local/share/jobs --key ~/.config/jobs/master.key --out artifacts/fact-check-live-NEW
+# Paid: run only after reviewing the estimate; choose a fresh artifact directory.
+node --conditions=react-server --import tsx scripts/eval-fact-check.ts --from ~/.local/share/jobs --key ~/.config/jobs/master.key --out artifacts/fact-check-live-NEW --live
+```
+
+The opt-in evaluator reads the selected settings and encrypted provider credential
+through a read-only SQLite connection. It reads the existing master key without
+changing it, keeps the provider credential in memory and points all application
+code at a new private temporary database. It calls `verifyStatements` nine times:
+20 contact-free claims in each of three contexts, repeated three times. Statement
+IDs are opaque and order is shuffled; expected labels are never sent to the model.
+Provider responses, explanations, request IDs, token usage and the isolated usage
+ledger are exported to `results.json`; the temporary database is then deleted.
+It checks the remaining production monthly budget before starting, but does not
+append evaluation costs to the production usage ledger. It refuses mock mode,
+missing credentials, reused output directories and estimates above US$1 including
+retries. This is a checker evaluation; it does not call writer models or submit
+applications. It is never run by `pnpm test` or CI.
+
 ### Live sources (opt-in, real network)
 
 Run against a production build. Under a Playwright-managed `next dev`, the first page sometimes reloads in a loop on cold start.

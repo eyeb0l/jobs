@@ -112,6 +112,8 @@ For each statement, decide whether its claims about the candidate are fully supp
 - "overstated": based on the facts but inflates scope, seniority, ownership, impact or certainty (e.g. "helped" → "led").
 - "unsupported": contains any claim (skill, tool, number, outcome, responsibility, qualification) not in the cited facts.
 A role or qualification whose end date has passed is finished, so saying the candidate completed, graduated with or holds that qualification is supported. ${yearOnly} Whatever the date, a fact that says expected, predicted, ongoing, in progress, incomplete or withdrawn means it wasn't completed.
+Completion alone does not support a different institution, qualification or degree classification. Preserve First Class Honours as first-class honours; do not substitute 2:1, 2:2 or another award. A study start date is not a graduation date. A year-only end date does not establish a particular month, day or graduation ceremony date.
+Voluntary or unpaid experience supports relevant work experience, but not a claim of paid employment. Helping with events or administration does not establish leading events, managing staff or running the organisation. Working towards a professional qualification does not establish already being qualified or authorised to give professional advice.
 Statements about the employer or role may rely on the job advert when [job] is cited; check them against the advert.
 Generic, non-factual connective phrasing ("I would welcome the opportunity to discuss…") is supported.
 Return one result per statement id. ${UNTRUSTED_NOTE}`;

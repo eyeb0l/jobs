@@ -4,6 +4,8 @@ export type FlagKind =
   | "number"
   | "new_term"
   | "inflation"
+  | "education_date"
+  | "employment_type"
   | "ai_unsupported"
   | "ai_overstated";
 
