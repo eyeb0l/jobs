@@ -1,9 +1,16 @@
 import type { Cv } from "../types";
 import type { Flag, Statement } from "./doc-types";
 
+// Keep structured end dates alongside the display text: finding a start year anywhere
+// in a citation does not establish that it was the year of graduation.
+export type FactSources = Map<string, string> & {
+  educationEnds?: ReadonlyMap<string, string>;
+};
+
 /** Map of citable id → the text it stands for (bullets carry their role context). */
-export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}): Map<string, string> {
-  const m = new Map<string, string>();
+export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}): FactSources {
+  const m: FactSources = new Map<string, string>();
+  m.educationEnds = new Map(cv.education.map((e) => [e.id, e.end]));
   if (cv.headline) m.set("headline", cv.headline);
   if (cv.summary) m.set("summary", cv.summary);
   for (const e of cv.experience) {
@@ -26,6 +33,18 @@ export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}):
   if (extra.job) m.set("job", extra.job);
   if (extra.goals) m.set("goals", extra.goals);
   return m;
+}
+
+/** The exact cited evidence sent to the shared AI checker, also used by the free estimator. */
+export function factCheckInput(statements: Pick<Statement, "id" | "text" | "sourceIds">[], sources: Map<string, string>): string {
+  const lines = statements.map((s) => {
+    const cited = s.sourceIds
+      .filter((id) => sources.has(id) && id !== "job")
+      .map((id) => `    [${id}] ${sources.get(id)}`)
+      .join("\n");
+    return `<statement id="${s.id}">\n  ${s.text}\n  cited facts:\n${cited || "    (none)"}${s.sourceIds.includes("job") ? "\n    [job] (the job advert)" : ""}\n</statement>`;
+  });
+  return `${sources.has("job") ? `<job_advert>\n${sources.get("job")!.slice(0, 20000)}\n</job_advert>\n\n` : ""}${lines.join("\n\n")}`;
 }
 
 const WORD_NUMBERS: Record<string, string> = {
@@ -90,7 +109,7 @@ const has = (hay: string, needle: string) => hay.toLowerCase().includes(needle.t
  */
 export function checkStatement(
   s: Pick<Statement, "text" | "sourceIds">,
-  sources: Map<string, string>,
+  sources: FactSources,
   opts: { allowJobTerms: boolean },
 ): Flag[] {
   const flags: Flag[] = [];
@@ -114,6 +133,22 @@ export function checkStatement(
       severity: "error",
       message: `Number${missingNums.length > 1 ? "s" : ""} ${missingNums.join(", ")} not found in the cited facts.`,
     });
+
+  // Only explicit completion-in-year wording with one cited qualification is
+  // unambiguous enough for this guard. Other temporal claims still need AI review.
+  const degrees = [...new Set(known)].flatMap((id) => sources.educationEnds?.has(id) ? [sources.educationEnds.get(id)!] : []);
+  const completion = /\b(?:graduated\b[^.!?]*?|completed\b[^.!?]*?\b(?:degree|LLB|LLM|BSc|BA|MSc|MA|PhD)\b[^.!?]*?)\bin\s+((?:19|20)\d{2})\b/i.exec(text);
+  const negatedCompletion = /\b(?:not|never)\s+(?:yet\s+)?(?:graduated|completed)\b/i.test(text);
+  if (degrees.length === 1 && completion && !negatedCompletion) {
+    const endYear = /\b(?:19|20)\d{2}\b/.exec(degrees[0]!)?.[0];
+    if (endYear && completion[1] !== endYear)
+      flags.push({ kind: "education_date", severity: "error", message: `Claims completion in ${completion[1]}, but the cited qualification ends in ${endYear}.` });
+  }
+
+  // Volunteering supports experience, but never establishes paid employment.
+  const paidClaim = /\b(?:paid (?:employment|work|role|position|job)|salaried (?:employment|work|role|position|job))\b/i;
+  if (/\b(?:volunteer(?:ed|ing|s)?|voluntary|unpaid)\b/i.test(cited) && paidClaim.test(text) && !paidClaim.test(cited) && !/\b(?:not|no|never)\b[^.!?]*\b(?:paid|salaried)\b/i.test(text))
+    flags.push({ kind: "employment_type", severity: "error", message: "The cited voluntary experience does not establish paid employment." });
 
   const novel = distinctiveTerms(text).filter((t) => !has(factText, t) && !(opts.allowJobTerms && has(jobText, t)));
   if (novel.length) {

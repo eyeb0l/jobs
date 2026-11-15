@@ -12,7 +12,7 @@ import { cvIsEmpty, type Cv } from "../types";
 import type { Clarification, CoverLetter, Statement, TailoredCv } from "./doc-types";
 import { headerFrom } from "./master";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
-import { checkStatement, groundedExtraSkills, sourceMap } from "./verify";
+import { checkStatement, factCheckInput, groundedExtraSkills, sourceMap, type FactSources } from "./verify";
 
 const StatementSchema = z.object({
   text: z.string(),
@@ -76,7 +76,7 @@ function preconditions(jobId: string) {
 }
 
 /** Run deterministic checks, then (optionally) the AI fact-check, attaching flags to each statement. */
-export async function verifyStatements(statements: Statement[], sources: Map<string, string>, allowJobTerms: boolean) {
+export async function verifyStatements(statements: Statement[], sources: FactSources, allowJobTerms: boolean) {
   for (const s of statements) {
     if (s.origin !== "ai") continue;
     s.flags = checkStatement(s, sources, { allowJobTerms });
@@ -85,20 +85,13 @@ export async function verifyStatements(statements: Statement[], sources: Map<str
   if (!getConfig().ai.autoVerify || !aiAvailable("verify")) return meta;
   const items = statements.filter((s) => s.origin === "ai" && s.text.trim());
   if (!items.length) return meta;
-  const lines = items.map((s) => {
-    const cited = s.sourceIds
-      .filter((id) => sources.has(id) && id !== "job")
-      .map((id) => `    [${id}] ${sources.get(id)}`)
-      .join("\n");
-    return `<statement id="${s.id}">\n  ${s.text}\n  cited facts:\n${cited || "    (none)"}${s.sourceIds.includes("job") ? "\n    [job] (the job advert)" : ""}\n</statement>`;
-  });
   try {
     const { data, model } = await generateStructured({
       task: "verify",
       schema: VerifySchema,
       schemaName: "fact_check",
       system: factCheckSystem(),
-      input: `${sources.has("job") ? `<job_advert>\n${sources.get("job")!.slice(0, 20000)}\n</job_advert>\n\n` : ""}${lines.join("\n\n")}`,
+      input: factCheckInput(items, sources),
       maxOutputTokens: 8000,
       mock: () => ({ results: items.map((s) => ({ id: s.id, verdict: "supported" as const, explanation: "Mock check" })) }),
     });
