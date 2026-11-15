@@ -11,7 +11,7 @@ function fixture(previous?: unknown) {
 
 test("fact-check: Leicester completion and voluntary experience in document review", async ({ page }, info) => {
   test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
-  const { accepted, flagged, previous } = JSON.parse(fixture());
+  const { accepted, flagged, aspiration, previous } = JSON.parse(fixture());
   try {
     await login(page);
     await page.goto(`/documents/${accepted}`);
@@ -22,6 +22,12 @@ test("fact-check: Leicester completion and voluntary experience in document revi
     await expect(preview.getByText(/First Class Honours/).last()).toBeVisible();
     await expect(preview.getByText(/2023 – 2026/)).toBeVisible();
     await shot(page, "fact-check-supported", info.project.name);
+
+    await page.goto(`/documents/${aspiration}`);
+    await expect(page.getByLabel("Paragraph 1", { exact: true })).toHaveValue("I would welcome a paid role where I can build on my voluntary administrative experience.");
+    await expect(page.getByRole("button", { name: "Mark final" })).toBeEnabled();
+    await expect(page.getByText("The cited voluntary experience does not establish paid employment.")).toHaveCount(0);
+    await shot(page, "fact-check-aspiration", info.project.name);
 
     await page.goto(`/documents/${flagged}`);
     await expect(page.getByText("Claims completion in 2023, but the cited qualification ends in 2026.")).toBeVisible();

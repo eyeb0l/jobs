@@ -16,7 +16,7 @@ if (process.argv.includes("restore")) {
   try {
     const { insertJob } = await import("../../../src/lib/jobs");
     const { createDocument, getDocument, deleteDocument } = await import("../../../src/lib/documents");
-    const { tailorCv, verifyStatements } = await import("../../../src/lib/cv/generate");
+    const { tailorCv, verifyStatements, writeCoverLetter } = await import("../../../src/lib/cv/generate");
     const { sourceMap } = await import("../../../src/lib/cv/verify");
     const { statementsOf } = await import("../../../src/lib/cv/doc-types");
     const { ProfileSchema } = await import("../../../src/lib/types");
@@ -37,7 +37,14 @@ if (process.argv.includes("restore")) {
     doc.verification = await verifyStatements(statementsOf(doc), sourceMap(candidateCv), false);
     const flagged = createDocument(jobId, doc, "mock");
     deleteDocument(baseId);
-    console.log(JSON.stringify({ accepted, flagged, previous }));
+    const letterId = await writeCoverLetter(jobId);
+    const letter = getDocument(letterId)!.content;
+    if (letter.kind !== "cover_letter") throw new Error("Expected a cover-letter fixture.");
+    letter.paragraphs = [{ id: "aspiration", text: "I would welcome a paid role where I can build on my voluntary administrative experience.", sourceIds: ["ymca-admin"], origin: "ai", flags: [] }];
+    letter.verification = await verifyStatements(letter.paragraphs, sourceMap(candidateCv), true);
+    const aspiration = createDocument(jobId, letter, "mock");
+    deleteDocument(letterId);
+    console.log(JSON.stringify({ accepted, flagged, aspiration, previous }));
   } catch (err) {
     saveCv(previous.cv);
     saveProfile(previous.profile);

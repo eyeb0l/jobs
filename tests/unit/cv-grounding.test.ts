@@ -29,6 +29,24 @@ test("negative wording and work experience do not become positive completion or 
   assert.ok(checkStatement({ text: "I graduated in 2023.", sourceIds: ["leicester-llb", "leicester-llb"] }, sourceMap(candidateCv), { allowJobTerms: false }).some((f) => f.kind === "education_date"));
 });
 
+test("paid-role aspirations and advert references are not claims of paid volunteering", () => {
+  const sources = sourceMap(candidateCv);
+  for (const text of [
+    "I would welcome a paid role where I can build on my voluntary administrative experience.",
+    "I am applying for a salaried position where I can use my voluntary administrative experience.",
+    "This paid role would let me build on my voluntary administrative experience.",
+    "I hope to have gained paid employment by building on my voluntary administrative experience.",
+  ]) {
+    for (const allowJobTerms of [false, true])
+      assert.deepEqual(checkStatement({ text, sourceIds: ["ymca-admin"] }, sources, { allowJobTerms }), [], text);
+  }
+  for (const text of [
+    "I hold a paid role at YMCA North Down.",
+    "My paid employment at YMCA North Down involved administrative work.",
+    "I would welcome a paid role. I gained paid employment at YMCA North Down.",
+  ]) assert.ok(checkStatement({ text, sourceIds: ["ymca-admin"] }, sources, { allowJobTerms: true }).some((f) => f.kind === "employment_type"), text);
+});
+
 test("the August cut-off follows London midnight, including British Summer Time", () => {
   const july = factCheckSystem(new Date("2026-07-31T22:59:59Z"));
   assert.match(july, /Today is 31 July 2026/);

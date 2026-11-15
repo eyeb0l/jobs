@@ -49,6 +49,17 @@ test("automatic errors survive an all-supported mock verdict", async () => {
   }
 });
 
+test("a supported paid-role aspiration does not acquire a blocking automatic error", async () => {
+  const statements: Statement[] = [{
+    id: "aspiration", text: "I would welcome a paid role where I can build on my voluntary administrative experience.",
+    sourceIds: ["ymca-admin"], origin: "ai", flags: [],
+  }];
+  const meta = await verifyStatements(statements, sourceMap(candidateCv, { job: job.description }), true);
+  assert.equal(meta.aiModel, "mock");
+  assert.equal(meta.aiError, null);
+  assert.deepEqual(statements[0]!.flags, []);
+});
+
 // Exercise the real provider adapter, but intercept EVERY fetch before it can
 // contact a provider. Fixed verdicts verify transport and propagation only.
 for (const flow of ["cv", "cover_letter", "form_answer"] as const) {

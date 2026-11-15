@@ -76,6 +76,16 @@ const INFLATION_FAMILIES: [string, RegExp][] = [
   ["senior", /\bsenior\b/i],
 ];
 
+const PAID_WORK = String.raw`(?:paid|salaried) (?:employment|work|role|position|job)`;
+const PAID_WORK_MENTION = new RegExp(String.raw`\b${PAID_WORK}\b`, "i");
+// A mention alone can be an aspiration or a description of the advertised role.
+// Only explicit past/current assertions get an automatic error; other wording
+// remains subject to semantic AI review.
+const PAID_WORK_ASSERTION = new RegExp(
+  String.raw`(?:(?:\bI\s+(?:(?:have|had)\s+)?|(?:^|[.!?]\s+))(?:gained|held|undertook|performed|worked in)|\bI (?:have|had|hold|work in|am in|was in)|\bmy)\s+(?:(?:a|an|the)\s+)?${PAID_WORK}\b`,
+  "i",
+);
+
 const COMMON_CAPS = new Set(
   ("I A An The My Our This That These In On At For With And But Or As By From To Of Over Under During Across Within Since " +
     "Dear Yours Kind Regards Sincerely Faithfully Hiring Manager Team Ltd UK NI CV Northern Ireland Belfast British English " +
@@ -146,8 +156,7 @@ export function checkStatement(
   }
 
   // Volunteering supports experience, but never establishes paid employment.
-  const paidClaim = /\b(?:paid (?:employment|work|role|position|job)|salaried (?:employment|work|role|position|job))\b/i;
-  if (/\b(?:volunteer(?:ed|ing|s)?|voluntary|unpaid)\b/i.test(cited) && paidClaim.test(text) && !paidClaim.test(cited) && !/\b(?:not|no|never)\b[^.!?]*\b(?:paid|salaried)\b/i.test(text))
+  if (/\b(?:volunteer(?:ed|ing|s)?|voluntary|unpaid)\b/i.test(cited) && PAID_WORK_ASSERTION.test(text) && !PAID_WORK_MENTION.test(cited) && !/\b(?:not|no|never)\b[^.!?]*\b(?:paid|salaried)\b/i.test(text))
     flags.push({ kind: "employment_type", severity: "error", message: "The cited voluntary experience does not establish paid employment." });
 
   const novel = distinctiveTerms(text).filter((t) => !has(factText, t) && !(opts.allowJobTerms && has(jobText, t)));

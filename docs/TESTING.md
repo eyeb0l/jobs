@@ -61,6 +61,9 @@ YMCA employment, the disabled **Mark final** button, citation expansion and savi
 corrected wording. It exercises desktop and phone widths. Screenshots are
 `artifacts/fact-check-focused/screens/desktop-chromium-fact-check-{supported,errors,errors-mobile}.png`;
 browser-health logs and failure traces use the standard recipe above.
+It also verifies that a cover-letter aspiration for a paid role, citing voluntary
+experience, has no automatic employment error and keeps **Mark final** enabled;
+its screenshot is `desktop-chromium-fact-check-aspiration.png` in the same directory.
 
 The provider-adapter unit tests intercept every `fetch` and return fixed writer
 outputs and checker verdicts. They exercise all three real generation paths,

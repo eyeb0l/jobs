@@ -75,7 +75,7 @@ Browser tests use the isolated Playwright database, mock AI and cleared keys.
 Those tests make no paid calls or real application submissions. Unit cases also assert
 the July/August London-midnight boundary, new-year rollover and source formatting.
 
-Final local results: **152/152 unit tests**, typecheck, production build and
+Initial local results: **152/152 unit tests**, typecheck, production build and
 **31/31 headless Chromium browser tests** passed. The latter includes the real
 loaded browser extension, existing desktop/mobile flows and the new document
 review regression. The focused browser recipe separately passed **2/2** tests.
@@ -159,3 +159,24 @@ other wording, full generated documents, CV parsing, selection answers and other
 model settings can behave differently. Human review remains necessary. No real
 application records were changed, no applications were submitted and no PR was
 published.
+
+## Review follow-up: paid-work aspirations
+
+Review reproduced a false error for "I would welcome a paid role where I can build
+on my voluntary administrative experience." The paid-work guard now requires
+an explicit past/current assertion, such as "I gained paid employment", "I hold a
+paid role" or "My paid employment". It leaves aspirations, future-perfect hopes
+and references to the advertised role for semantic review. A paragraph containing
+both an aspiration and a false claim of paid YMCA work still receives an error.
+
+The two added regressions cover the automatic guard and the shared checker with a
+supported mock verdict. The browser regression now also opens an aspiration-only
+cover letter and verifies that no employment error appears and Mark final stays
+enabled. Follow-up validation passed **154 unit tests**, typecheck, build and
+**31 headless Chromium tests**. No existing tests were removed or weakened.
+
+The nine paid requests above evaluated the pre-review checker (PR head
+`b3dd33044bc162fb321e9e648e64f1a197152f80`). This follow-up narrows the automatic
+guard without changing the model prompt or the 20 live-evaluation claims. The
+recorded live results were not rerun or relabelled; the follow-up makes no new
+paid calls.
