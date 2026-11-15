@@ -4,19 +4,26 @@ import type { Flag, Statement } from "./doc-types";
 // Keep structured end dates alongside the display text: finding a start year anywhere
 // in a citation does not establish that it was the year of graduation.
 export type FactSources = Map<string, string> & {
-  educationEnds?: ReadonlyMap<string, string>;
+  education?: ReadonlyMap<string, Pick<Cv["education"][number], "qualification" | "institution" | "end">>;
+  roleBySourceId?: ReadonlyMap<string, Pick<Cv["experience"][number], "id" | "title">>;
 };
 
 /** Map of citable id → the text it stands for (bullets carry their role context). */
 export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}): FactSources {
   const m: FactSources = new Map<string, string>();
-  m.educationEnds = new Map(cv.education.map((e) => [e.id, e.end]));
+  m.education = new Map(cv.education.map((e) => [e.id, e]));
+  const roles = new Map<string, Pick<Cv["experience"][number], "id" | "title">>();
+  m.roleBySourceId = roles;
   if (cv.headline) m.set("headline", cv.headline);
   if (cv.summary) m.set("summary", cv.summary);
   for (const e of cv.experience) {
     const header = `${e.title} at ${e.employer} ${e.location} ${e.start} – ${e.end}`;
     m.set(e.id, header);
-    for (const b of e.bullets) m.set(b.id, `${b.text} (${header})`);
+    roles.set(e.id, e);
+    for (const b of e.bullets) {
+      m.set(b.id, `${b.text} (${header})`);
+      roles.set(b.id, e);
+    }
   }
   for (const p of cv.projects) {
     m.set(p.id, `${p.name} ${p.url}`);
@@ -111,6 +118,7 @@ export function distinctiveTerms(text: string): string[] {
 }
 
 const has = (hay: string, needle: string) => hay.toLowerCase().includes(needle.toLowerCase());
+const literalPhrase = (text: string) => text.trim().split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(String.raw`\s+`);
 
 /**
  * Deterministic checks that don't need a model:
@@ -144,19 +152,27 @@ export function checkStatement(
       message: `Number${missingNums.length > 1 ? "s" : ""} ${missingNums.join(", ")} not found in the cited facts.`,
     });
 
-  // Only explicit completion-in-year wording with one cited qualification is
-  // unambiguous enough for this guard. Other temporal claims still need AI review.
-  const degrees = [...new Set(known)].flatMap((id) => sources.educationEnds?.has(id) ? [sources.educationEnds.get(id)!] : []);
-  const completion = /\b(?:graduated\b[^.!?]*?|completed\b[^.!?]*?\b(?:degree|LLB|LLM|BSc|BA|MSc|MA|PhD)\b[^.!?]*?)\bin\s+((?:19|20)\d{2})\b/i.exec(text);
+  // Match a year directly attached to a recognised completion phrase. Do not
+  // search through arbitrary clauses: "after enrolling in 2023" is not graduation.
+  const degrees = [...new Set(known)].flatMap((id) => sources.education?.has(id) ? [sources.education.get(id)!] : []);
   const negatedCompletion = /\b(?:not|never)\s+(?:yet\s+)?(?:graduated|completed)\b/i.test(text);
-  if (degrees.length === 1 && completion && !negatedCompletion) {
-    const endYear = /\b(?:19|20)\d{2}\b/.exec(degrees[0]!)?.[0];
-    if (endYear && completion[1] !== endYear)
+  if (degrees.length === 1 && !negatedCompletion) {
+    const degree = degrees[0]!;
+    const qualification = [degree.qualification, "degree", "LLB", "LLM", "BSc", "BA", "MSc", "MA", "PhD"].filter(Boolean).map(literalPhrase).join("|");
+    const institution = degree.institution ? String.raw`(?:\s+from\s+(?:the\s+)?${literalPhrase(degree.institution)})?` : "";
+    const completion = new RegExp(String.raw`\b(?:graduated${institution}|completed\s+(?:(?:my|the|a|an)\s+)?(?:${qualification}))\s+in\s+((?:19|20)\d{2})\b`, "i").exec(text);
+    const endYear = /\b(?:19|20)\d{2}\b/.exec(degree.end)?.[0];
+    if (completion && endYear && completion[1] !== endYear)
       flags.push({ kind: "education_date", severity: "error", message: `Claims completion in ${completion[1]}, but the cited qualification ends in ${endYear}.` });
   }
 
-  // Volunteering supports experience, but never establishes paid employment.
-  if (/\b(?:volunteer(?:ed|ing|s)?|voluntary|unpaid)\b/i.test(cited) && PAID_WORK_ASSERTION.test(text) && !PAID_WORK_MENTION.test(cited) && !/\b(?:not|no|never)\b[^.!?]*\b(?:paid|salaried)\b/i.test(text))
+  // Only one explicitly voluntary role can establish this automatic conflict.
+  // Mixed roles, other facts, and pay evidence need semantic attribution.
+  const citedRoles = known.map((id) => sources.roleBySourceId?.get(id));
+  const role = citedRoles[0];
+  const oneVoluntaryRole = role && citedRoles.every((r) => r?.id === role.id) && (/^volunteer$/i.test(role.title.trim()) || /\b(?:voluntary|unpaid)\b/i.test(role.title));
+  const payEvidence = PAID_WORK_MENTION.test(cited) || /\b(?:salary|wages?|remuneration|hourly pay)\b/i.test(cited);
+  if (oneVoluntaryRole && PAID_WORK_ASSERTION.test(text) && !payEvidence && !/\b(?:not|no|never)\b[^.!?]*\b(?:paid|salaried)\b/i.test(text))
     flags.push({ kind: "employment_type", severity: "error", message: "The cited voluntary experience does not establish paid employment." });
 
   const novel = distinctiveTerms(text).filter((t) => !has(factText, t) && !(opts.allowJobTerms && has(jobText, t)));

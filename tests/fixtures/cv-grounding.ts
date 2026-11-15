@@ -32,6 +32,15 @@ export const candidateCv = CvSchema.parse({
   interests: "Volunteered with YMCA Ethnic Minorities Support project, assisting with administrative tasks and working towards becoming a qualified immigration advisor.",
 });
 
+/** Synthetic additional paid role for mixed-evidence regressions, NOT the candidate's employment history. */
+export const syntheticMixedEmploymentCv = CvSchema.parse({
+  ...candidateCv,
+  experience: [...candidateCv.experience, {
+    id: "synthetic-paid-role", employer: "Acme", title: "Administrator", start: "2023", end: "2026",
+    bullets: [{ id: "synthetic-salary", text: "Salary: £20,000 per annum." }],
+  }],
+});
+
 export interface GroundingCase {
   id: string;
   text: string;

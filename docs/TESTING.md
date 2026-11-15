@@ -64,6 +64,12 @@ browser-health logs and failure traces use the standard recipe above.
 It also verifies that a cover-letter aspiration for a paid role, citing voluntary
 experience, has no automatic employment error and keeps **Mark final** enabled;
 its screenshot is `desktop-chromium-fact-check-aspiration.png` in the same directory.
+The same regression verifies a completed degree with an enrolment-year clause
+and a paragraph combining salaried Acme work with YMCA volunteering. The Acme role
+and salary are explicitly synthetic data in `syntheticMixedEmploymentCv` and are
+never added to the actual candidate fixture or production records. It expands the
+salary citation and checks Mark final at desktop and phone widths; screenshots
+are `desktop-chromium-fact-check-context{,-mobile}.png`.
 
 The provider-adapter unit tests intercept every `fetch` and return fixed writer
 outputs and checker verdicts. They exercise all three real generation paths,

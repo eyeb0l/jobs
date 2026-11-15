@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { candidateCv, groundingCases, semanticCases } from "../fixtures/cv-grounding";
+import { candidateCv, groundingCases, semanticCases, syntheticMixedEmploymentCv } from "../fixtures/cv-grounding";
 import type { Statement } from "../../src/lib/cv/doc-types";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-unit-fact-check-"));
@@ -58,6 +58,17 @@ test("a supported paid-role aspiration does not acquire a blocking automatic err
   assert.equal(meta.aiModel, "mock");
   assert.equal(meta.aiError, null);
   assert.deepEqual(statements[0]!.flags, []);
+});
+
+test("supported completion clauses and mixed paid/voluntary evidence retain no blocking errors", async () => {
+  const statements: Statement[] = [
+    { id: "enrolment", text: "I completed my LLB after enrolling in 2023.", sourceIds: ["leicester-llb"], origin: "ai", flags: [] },
+    { id: "mixed", text: "I held a paid role at Acme alongside voluntary work at YMCA.", sourceIds: ["synthetic-salary", "ymca-volunteer"], origin: "ai", flags: [] },
+  ];
+  const meta = await verifyStatements(statements, sourceMap(syntheticMixedEmploymentCv), true);
+  assert.equal(meta.aiModel, "mock");
+  assert.equal(meta.aiError, null);
+  for (const statement of statements) assert.deepEqual(statement.flags, [], statement.text);
 });
 
 // Exercise the real provider adapter, but intercept EVERY fetch before it can

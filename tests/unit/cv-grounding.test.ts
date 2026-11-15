@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { factBase, factCheckSystem } from "../../src/lib/ai/prompts";
 import { checkStatement, sourceMap } from "../../src/lib/cv/verify";
-import { candidateCv, groundingCases } from "../fixtures/cv-grounding";
+import { candidateCv, groundingCases, syntheticMixedEmploymentCv } from "../fixtures/cv-grounding";
 
 for (const scenario of groundingCases) {
   test(`CV grounding: ${scenario.id}`, () => {
@@ -45,6 +45,22 @@ test("paid-role aspirations and advert references are not claims of paid volunte
     "My paid employment at YMCA North Down involved administrative work.",
     "I would welcome a paid role. I gained paid employment at YMCA North Down.",
   ]) assert.ok(checkStatement({ text, sourceIds: ["ymca-admin"] }, sources, { allowJobTerms: true }).some((f) => f.kind === "employment_type"), text);
+});
+
+test("study start years in other clauses are not completion years", () => {
+  for (const text of [
+    "I completed my LLB after enrolling in 2023.",
+    "I graduated after starting my degree in 2023.",
+    "I completed my LLB, having started in 2023.",
+  ]) assert.deepEqual(checkStatement({ text, sourceIds: ["leicester-llb"] }, sourceMap(candidateCv), { allowJobTerms: false }), [], text);
+});
+
+test("a separate salaried role does not become unpaid because another cited role is voluntary", () => {
+  const flags = checkStatement({
+    text: "I held a paid role at Acme alongside voluntary work at YMCA.",
+    sourceIds: ["synthetic-salary", "ymca-volunteer"],
+  }, sourceMap(syntheticMixedEmploymentCv), { allowJobTerms: true });
+  assert.deepEqual(flags, []);
 });
 
 test("the August cut-off follows London midnight, including British Summer Time", () => {

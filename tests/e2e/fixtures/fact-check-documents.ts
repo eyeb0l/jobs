@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { candidateCv, groundingCases } from "../../fixtures/cv-grounding";
+import { candidateCv, groundingCases, syntheticMixedEmploymentCv } from "../../fixtures/cv-grounding";
 
 const dir = process.env.JOBS_DATA_DIR;
 if (!dir || !/^e2e-\d+$/.test(path.basename(dir)) || path.dirname(path.resolve(dir)) !== path.resolve(".data") || process.env.JOBS_AI_PROVIDER !== "mock" || process.env.JOBS_KEY_FILE) {
@@ -43,8 +43,16 @@ if (process.argv.includes("restore")) {
     letter.paragraphs = [{ id: "aspiration", text: "I would welcome a paid role where I can build on my voluntary administrative experience.", sourceIds: ["ymca-admin"], origin: "ai", flags: [] }];
     letter.verification = await verifyStatements(letter.paragraphs, sourceMap(candidateCv), true);
     const aspiration = createDocument(jobId, letter, "mock");
+    // This additional Acme role is synthetic, and exists only in the isolated test DB.
+    saveCv(syntheticMixedEmploymentCv);
+    letter.paragraphs = [
+      { id: "enrolment", text: "I completed my LLB after enrolling in 2023.", sourceIds: ["leicester-llb"], origin: "ai", flags: [] },
+      { id: "mixed", text: "I held a paid role at Acme alongside voluntary work at YMCA.", sourceIds: ["synthetic-salary", "ymca-volunteer"], origin: "ai", flags: [] },
+    ];
+    letter.verification = await verifyStatements(letter.paragraphs, sourceMap(syntheticMixedEmploymentCv), true);
+    const contextual = createDocument(jobId, letter, "mock");
     deleteDocument(letterId);
-    console.log(JSON.stringify({ accepted, flagged, aspiration, previous }));
+    console.log(JSON.stringify({ accepted, flagged, aspiration, contextual, previous }));
   } catch (err) {
     saveCv(previous.cv);
     saveProfile(previous.profile);

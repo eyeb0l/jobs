@@ -11,7 +11,7 @@ function fixture(previous?: unknown) {
 
 test("fact-check: Leicester completion and voluntary experience in document review", async ({ page }, info) => {
   test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
-  const { accepted, flagged, aspiration, previous } = JSON.parse(fixture());
+  const { accepted, flagged, aspiration, contextual, previous } = JSON.parse(fixture());
   try {
     await login(page);
     await page.goto(`/documents/${accepted}`);
@@ -28,6 +28,21 @@ test("fact-check: Leicester completion and voluntary experience in document revi
     await expect(page.getByRole("button", { name: "Mark final" })).toBeEnabled();
     await expect(page.getByText("The cited voluntary experience does not establish paid employment.")).toHaveCount(0);
     await shot(page, "fact-check-aspiration", info.project.name);
+
+    await page.goto(`/documents/${contextual}`);
+    await expect(page.getByLabel("Paragraph 1", { exact: true })).toHaveValue("I completed my LLB after enrolling in 2023.");
+    await expect(page.getByRole("button", { name: "Mark final" })).toBeEnabled();
+    const mixed = page.locator("div.group", { has: page.getByLabel("Paragraph 2", { exact: true }) });
+    await mixed.getByRole("button", { name: "Based on 2 facts" }).click();
+    await expect(mixed.getByText("Salary: £20,000 per annum.", { exact: true })).toBeVisible();
+    await shot(page, "fact-check-context", info.project.name);
+    await page.setViewportSize({ width: 393, height: 851 });
+    await page.reload();
+    await mixed.getByRole("button", { name: "Based on 2 facts" }).click();
+    await expect(page.getByRole("button", { name: "Mark final" })).toBeEnabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await shot(page, "fact-check-context-mobile", info.project.name);
+    await page.setViewportSize({ width: 1440, height: 1000 });
 
     await page.goto(`/documents/${flagged}`);
     await expect(page.getByText("Claims completion in 2023, but the cited qualification ends in 2026.")).toBeVisible();

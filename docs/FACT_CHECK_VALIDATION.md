@@ -45,14 +45,18 @@ Two gaps were reproduced against the unmodified checker from `HEAD`: it returned
 no flags for graduation/completion in 2023 (because the start year was present in
 the citation), or for paid/salaried YMCA work (despite the cited volunteer role).
 
-- `sourceMap` now retains structured education end dates alongside its unchanged
-  display strings. A completion claim explicitly worded as “graduated/completed …
-  in YEAR”, with one cited qualification, gets an `education_date` error if the
-  year differs from that qualification's end year. Duplicate citation IDs count
-  once. Explicitly negated completion wording is excluded.
-- An explicit paid-work or salaried-position claim based on voluntary experience
-  without cited paid-work evidence gets an `employment_type` error. Negated
-  paid-work wording is excluded.
+- `sourceMap` now retains structured education fields and role identities
+  alongside its unchanged display strings. With one cited qualification, the
+  date guard recognises “graduated [from the cited institution] in YEAR” and
+  “completed [my/the/a] QUALIFICATION in YEAR”, using the cited qualification's
+  exact name or a degree abbreviation. It requires the year directly after that
+  phrase; it does not search arbitrary intervening clauses. A year differing from
+  the qualification's end year gets an `education_date` error. Duplicate citation
+  IDs count once; explicitly negated completion wording is excluded.
+- An explicit paid-work or salaried-position assertion gets an `employment_type`
+  error only when every citation resolves to one explicitly voluntary role and
+  the cited text contains no pay evidence. Mixed roles or other facts require
+  semantic attribution by the AI checker. Negated paid-work wording is excluded.
 - The shared AI prompt explicitly protects institutions, classifications,
   graduation-date precision, voluntary status, scope of responsibility and
   unfinished professional qualifications. PR #10's London date, August cut-off
@@ -180,3 +184,33 @@ The nine paid requests above evaluated the pre-review checker (PR head
 guard without changing the model prompt or the 20 live-evaluation claims. The
 recorded live results were not rerun or relabelled; the follow-up makes no new
 paid calls.
+
+## Review follow-up: completion clauses and mixed employment evidence
+
+Both later review examples failed before their fixes:
+
+- “I completed my LLB after enrolling in 2023.” was incorrectly treated as
+  graduation in 2023. The date guard now uses the direct phrase forms documented
+  above, with literal qualification/institution matching, rather than crossing
+  into an enrolment or other subordinate clause. Ambiguous temporal wording is
+  left for the AI checker.
+- “I held a paid role at Acme alongside voluntary work at YMCA.” was incorrectly
+  treated as paid volunteering despite a cited Acme salary of £20,000 per annum.
+  The automatic guard now requires citations to identify one explicitly voluntary
+  role; it no longer combines unrelated roles into a payment-status conflict.
+  **The additional Acme role and salary are synthetic regression data, not the
+  candidate's employment history.**
+
+This deliberately narrows automatic checking to unambiguous cases. It does not
+attempt to establish a paid role's status from every possible combination of
+facts; mixed evidence remains subject to the shared semantic check. The original
+false completion-year and paid-YMCA examples still produce their expected errors,
+and no existing assertion was removed or weakened. New shared-checker regressions
+verify that supported mock verdicts for these two valid examples retain no errors.
+The document-review browser test also checks both examples, salary citation
+display and an enabled Mark final button at desktop and phone widths. The model
+prompt is unchanged and no additional paid calls were made.
+
+Final local validation of these refinements passed **157 unit tests**, typecheck,
+build and **31 headless Chromium tests**, with all 32 browser-health logs clean.
+The desktop and phone context screenshots were inspected.
