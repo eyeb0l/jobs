@@ -45,6 +45,14 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 7. **General CV export** (`cv/master.ts`, Profile → Export CV, `/api/profile/cv`): no model involved. Every line is a fact quoted under its own id, so it can't say anything the fact base doesn't. Additional facts and the postcode are left out. Nothing is stored; it is rebuilt from the saved profile on each request.
 8. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
 
+## Conversation preparation
+
+Moving a job to Screening or Interviewing from the job or Applications board assembles a briefing with the configured preparation model. A recruiter call can also start in Screening with an agency name and optional message, without a vacancy or an application date. The contact type determines whether the briefing focuses on the employer’s role or the recruiter’s search remit.
+
+The prompt uses the saved listing, profile preferences, CV facts, application notes and explicitly recorded submitted copies. Selecting a document freezes that version. Externally written documents can be recorded by pasting their wording. Known contact details are stripped from the prompt, and document headers stay local. The model selects CV fact IDs for experience examples; the app displays their source wording and takes salary and availability directly from the records.
+
+Submitted copies and briefing results are sealed per job. A briefing is reused for the same stage, contact type and source content. Changes to the sources are flagged on the job page. Refreshing uses current records, and model or budget failures leave the stage saved with a retry control.
+
 ## Matching
 
 `prescore` (keywords) only rewards positive overlap (title similarity and your skills mentioned) and never penalises long requirement lists. It ranks jobs and gates which ones get an AI assessment (budget-capped per fetch). The AI rubric treats requirements as a wishlist and reserves `hardBlockers` for legal or licensing prerequisites.

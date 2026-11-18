@@ -3,6 +3,7 @@ import Link from "next/link";
 import { StatusSelect } from "@/components/status-select";
 import { EmptyState, LinkButton, PageHeader, ScoreChip, cx } from "@/components/ui";
 import { listApplications, type ApplicationListItem } from "@/lib/applications";
+import { isPreparationStage } from "@/lib/preparation";
 import { formatDate, relativeDays } from "@/lib/text";
 import { ACTIVE_STATUSES, APPLICATION_STATUSES, CLOSED_STATUSES } from "@/lib/types";
 
@@ -25,6 +26,11 @@ function AppCard({ a }: { a: ApplicationListItem }) {
           </div>
         )}
       </div>
+      {isPreparationStage(a.status) && (
+        <Link href={`/jobs/${a.jobId}#preparation`} className="relative z-10 mt-3 inline-block text-[0.84rem] font-medium text-accent underline">
+          {a.status === "screening" ? "Prepare for call" : "Prepare for interview"}
+        </Link>
+      )}
       {a.nextAction && a.nextActionAt && (
         <div className={cx("mt-3 flex items-center gap-1.5 text-[0.8rem]", overdue ? "text-bad" : "text-ink-2")}>
           <CalendarClock size={13} aria-hidden />
@@ -51,9 +57,10 @@ export default function ApplicationsPage() {
         title="Applications"
         description="Everything you've applied for or are preparing, and where it's at."
         actions={
-          <LinkButton href="/jobs?view=saved" variant="secondary">
-            Saved jobs
-          </LinkButton>
+          <>
+            <LinkButton href="/jobs/new?method=agency">Add recruiter call</LinkButton>
+            <LinkButton href="/jobs?view=saved" variant="secondary">Saved jobs</LinkButton>
+          </>
         }
       />
       {apps.length === 0 ? (

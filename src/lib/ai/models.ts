@@ -91,6 +91,7 @@ export const TASKS = {
   job_match: { label: "Assess job fit", defaultEffort: "low" },
   cv_tailor: { label: "Tailor CV", defaultEffort: "medium" },
   cover_letter: { label: "Write cover letter", defaultEffort: "medium" },
+  preparation: { label: "Prepare screening calls and interviews", defaultEffort: "low" },
   verify: { label: "Fact-check generated documents", defaultEffort: "medium" },
   form_answer: { label: "Answer application form questions", defaultEffort: "medium" },
 } as const satisfies Record<string, { label: string; defaultEffort: Effort }>;

@@ -4,6 +4,8 @@ import { all } from "@/lib/db";
 import { listDocuments } from "@/lib/documents";
 import { getJob } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
+import { listPreparations } from "@/lib/preparation";
+import { submittedDocuments } from "@/lib/submissions";
 import { getConfig } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +21,8 @@ export async function GET() {
     cv,
     cvText: rawText,
     config: getConfig(),
-    jobs: ids.map(({ id }) => ({ ...getJob(id), application: getApplication(id), documents: listDocuments(id) })),
+    jobs: ids.map(({ id }) => ({ ...getJob(id), application: getApplication(id), documents: listDocuments(id),
+      submittedDocuments: submittedDocuments(id), preparations: listPreparations(id) })),
     applications: listApplications().length,
   };
   return new Response(JSON.stringify(data, null, 2), {

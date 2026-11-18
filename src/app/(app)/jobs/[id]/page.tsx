@@ -13,6 +13,10 @@ import {
 } from "@/app/actions/jobs";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
+import { SubmissionPicker } from "@/components/submission-picker";
+import { isPreparationStage } from "@/lib/preparation";
+import { Preparation } from "@/components/preparation";
+import { submittedDocuments } from "@/lib/submissions";
 import { JobFields } from "@/components/job-form";
 import { Badge, Button, Card, Field, Input, Notice, ScoreChip, Select, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
@@ -48,6 +52,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   if (!job) notFound();
   const app = getApplication(id);
   const docs = listDocuments(id);
+  const submitted = submittedDocuments(id);
   const m = job.match;
   const canMatch = aiAvailable("job_match");
   const canWrite = aiAvailable("cv_tailor");
@@ -112,6 +117,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
 
       <div className="mt-8 grid gap-10 lg:grid-cols-[1fr_340px]">
         <div className="min-w-0">
+          {app && <Preparation job={job} app={app} documents={submitted} />}
           {/* Fit assessment */}
           <section aria-labelledby="fit-h">
             <div className="flex items-start gap-4">
@@ -311,7 +317,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </Card>
 
           {/* Application status */}
-          <Card className="p-5">
+          <Card id="application-settings" className="scroll-mt-20 p-5">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">Application</h2>
               {app && <Badge tone={statusTone(app.status)}>{APPLICATION_STATUSES[app.status]}</Badge>}
@@ -327,10 +333,30 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   ))}
                 </Select>
               </Field>
+              <Field label="Conversation with" htmlFor="conversation">
+                <Select id="conversation" name="conversation" defaultValue={app?.conversation ?? "employer"}>
+                  <option value="employer">Employer</option>
+                  <option value="agency">Recruitment agency</option>
+                </Select>
+              </Field>
+              <details className="text-sm">
+                <summary className="cursor-pointer">Submitted documents</summary>
+                <p className="my-3 text-muted">Choose the versions you sent or paste their wording. Saving keeps a copy for preparation.</p>
+                {(["cv", "cover_letter"] as const).map(kind => {
+                  const pinned = submitted.find(d => d.kind === kind);
+                  return <SubmissionPicker key={`${kind}:${pinned?.revision ?? ""}`}
+                    kind={kind} recorded={!!pinned} options={docs.filter(d => d.kind === kind).map(d => ({
+                      value: `${d.id}|${d.updatedAt}`,
+                      label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}` : "Cover letter", d.status,
+                        formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), d.id.slice(-4)].join(" · "),
+                    }))} />;
+                })}
+              </details>
               <SubmitButton variant={app ? "secondary" : "primary"} pendingText="Saving…">
                 {app ? "Update status" : "Track this application"}
               </SubmitButton>
             </ActionForm>
+            {isPreparationStage(app?.status) && <a href="#preparation" className="mt-3 inline-block text-sm text-accent underline">Open preparation briefing</a>}
             {app && (
               <ActionForm action={updateAppDetailsAction} className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
                 <input type="hidden" name="id" value={job.id} />
@@ -356,11 +382,11 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </Card>
 
           {/* Notes & timeline */}
-          <Card className="p-5">
+          <Card id="application-notes" className="scroll-mt-20 p-5">
             <h2 className="font-semibold">Notes</h2>
             <ActionForm action={addNoteAction} className="mt-3 flex flex-col gap-2" resetOnSuccess>
               <input type="hidden" name="id" value={job.id} />
-              <Textarea name="note" rows={3} placeholder="Interview prep, contacts, what they said…" aria-label="New note" />
+              <Textarea name="note" rows={3} placeholder="Paste correspondence or add a conversation note…" aria-label="New note" />
               <SubmitButton variant="secondary" size="sm" pendingText="Adding…">
                 Add note
               </SubmitButton>
