@@ -1,6 +1,6 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
-import { all, get, now, run } from "./db";
+import { all, get, now, run, tx } from "./db";
 import { canonicalJobUrl, urlDedupeKey } from "./job-url";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -248,14 +248,25 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     description: j.description,
     closing_date: j.closingDate,
   };
-  const entries = Object.entries(map).filter(([, v]) => v !== undefined);
-  if (!entries.length) return;
-  run(
-    `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
-    ...(entries.map(([, v]) => v) as (string | number | null)[]),
-    now(),
-    id,
-  );
+  tx(() => {
+    if (j.title !== undefined || j.company !== undefined) {
+      const current = get<{ title: string; company: string | null }>(
+        "SELECT title, company FROM jobs WHERE id = ? AND source = 'recruiter'", id,
+      );
+      if (current) map.fingerprint = fingerprintOf({
+        title: j.title ?? current.title,
+        company: j.company === undefined ? current.company : j.company,
+      });
+    }
+    const entries = Object.entries(map).filter(([, v]) => v !== undefined);
+    if (!entries.length) return;
+    run(
+      `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
+      ...(entries.map(([, v]) => v) as (string | number | null)[]),
+      now(),
+      id,
+    );
+  });
 }
 
 const SELECT = `SELECT j.*, a.status AS application_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id`;
