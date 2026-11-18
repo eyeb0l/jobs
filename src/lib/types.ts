@@ -128,6 +128,8 @@ export interface NormalisedJob {
 export const APPLICATION_STATUSES = {
   preparing: "Preparing",
   applied: "Applied",
+  agency_contact: "Agency contact",
+  employer_contact: "Employer contact",
   screening: "Screening",
   interviewing: "Interviewing",
   offer: "Offer",
@@ -137,5 +139,5 @@ export const APPLICATION_STATUSES = {
   no_response: "No response",
 } as const;
 export type ApplicationStatus = keyof typeof APPLICATION_STATUSES;
-export const ACTIVE_STATUSES: ApplicationStatus[] = ["preparing", "applied", "screening", "interviewing", "offer"];
+export const ACTIVE_STATUSES: ApplicationStatus[] = ["preparing", "applied", "agency_contact", "employer_contact", "screening", "interviewing", "offer"];
 export const CLOSED_STATUSES: ApplicationStatus[] = ["accepted", "rejected", "withdrawn", "no_response"];

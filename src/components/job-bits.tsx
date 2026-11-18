@@ -27,7 +27,7 @@ export function statusTone(s: string | null) {
   return "neutral" as const;
 }
 
-export function JobRow({ job }: { job: Job }) {
+export function JobRow({ job, rankShift }: { job: Job; rankShift?: number }) {
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
   return (
@@ -54,6 +54,7 @@ export function JobRow({ job }: { job: Job }) {
         </div>
         <div className="mt-1.5 text-[0.8rem] text-faint">
           {SOURCE_LABELS[job.source] ?? job.source} · {relativeDays(job.postedAt ?? job.createdAt)}
+          {!!rankShift && <span className="text-ink-2"> · Adaptive {rankShift > 0 ? "+" : ""}{rankShift.toFixed(1)} pts</span>}
           {job.closingDate && ` · closes ${new Date(job.closingDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`}
         </div>
       </div>

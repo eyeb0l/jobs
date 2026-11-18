@@ -200,7 +200,8 @@ test("track an application through the pipeline", async ({ page }, info) => {
   await page.getByRole("link", { name: "Applications", exact: true }).first().click();
   const col = page.getByRole("region", { name: "Applied" });
   await expect(col.getByRole("link", { name: "Data Analyst" })).toBeVisible();
-  await col.getByLabel("Status for Data Analyst").selectOption("interviewing");
+  await col.getByRole("combobox", { name: "Status for Data Analyst", exact: true }).selectOption("interviewing");
+  await col.getByRole("button", { name: "Save status for Data Analyst" }).click();
   await expect(page.getByRole("region", { name: "Interviewing" }).getByRole("link", { name: "Data Analyst" })).toBeVisible();
   await shot(page, "applications", info.project.name);
 

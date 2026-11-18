@@ -2,6 +2,7 @@ import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
 import { canonicalJobUrl, urlDedupeKey } from "./job-url";
+import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
 
@@ -269,7 +270,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
   });
 }
 
-const SELECT = `SELECT j.*, a.status AS application_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id`;
+const tables = "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id";
+const SELECT = `SELECT j.*, a.status AS application_status ${tables}`;
 
 export function getJob(id: string): (Job & { match: MatchResult | null; screen: ScreenResult | null }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
@@ -290,7 +292,7 @@ export interface JobFilter {
   limit?: number;
 }
 
-export function listJobs(f: JobFilter = {}): Job[] {
+export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job & { rankShift?: number })[] {
   const where: string[] = ["j.location_ok = 1"];
   const params: (string | number)[] = [];
   if (f.view && f.view !== "all") {
@@ -311,11 +313,32 @@ export function listJobs(f: JobFilter = {}): Job[] {
     where.push("COALESCE(j.match_score, j.screen_score, j.prescore, 0) >= ?");
     params.push(f.minScore);
   }
-  const order =
-    f.sort === "recent"
-      ? "COALESCE(j.posted_at, j.created_at) DESC"
-      : "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0) DESC, COALESCE(j.posted_at, j.created_at) DESC";
-  return all<JobRow>(`${SELECT} WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ?`, ...params, f.limit ?? 200).map(toJob);
+  const from = `${tables} WHERE ${where.join(" AND ")}`;
+  const baseScore = "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0)";
+  const recent = "COALESCE(j.posted_at, j.created_at) DESC";
+  const order = f.sort === "recent" ? recent : `${baseScore} DESC, ${recent}`;
+  const limit = f.limit ?? 200;
+  if (!evidence || f.sort === "recent" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
+    return all<JobRow>(`SELECT j.*, a.status AS application_status ${from} ORDER BY ${order} LIMIT ?`, ...params, limit).map(toJob);
+  }
+
+  // Rank the complete filtered pool before limiting. Read the large advert and
+  // assessment fields only for the rows that will actually be displayed.
+  const candidates = all<AdaptiveAttributes & { id: string; base: number; prospective: number }>(
+    `SELECT j.id, ${adaptiveColumns}, ${baseScore} AS base,
+       (a.id IS NULL AND COALESCE(j.match_score, j.screen_score, j.prescore) IS NOT NULL) AS prospective
+     ${from} ORDER BY ${order}`, ...params,
+  );
+  const ranked = candidates.map((job) => {
+    const shift = job.prospective ? adaptiveShift(job, evidence) : 0;
+    return { id: job.id, score: job.base + shift, shift };
+  }).sort((a, b) => b.score - a.score).slice(0, limit < 0 ? undefined : limit);
+  const shifts = new Map(ranked.map((j) => [j.id, j.shift]));
+  const selected = all<JobRow>(
+    `${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`,
+    JSON.stringify(ranked.map((job) => job.id)),
+  );
+  return selected.map((r) => ({ ...toJob(r), rankShift: shifts.get(r.id) }));
 }
 
 export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "unscored", number> {

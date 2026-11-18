@@ -36,7 +36,8 @@ test("conversation preparation: screening, interview and unsolicited agency call
   await prep.getByRole("button", { name: "Refresh briefing" }).click();
   await expect(prep.getByText(/Your briefing sources have changed/)).toHaveCount(0);
   await page.goto("/applications");
-  await page.getByLabel("Status for Reporting officer").selectOption("interviewing");
+  await page.getByRole("combobox", { name: "Status for Reporting officer", exact: true }).selectOption("interviewing");
+  await page.getByRole("button", { name: "Save status for Reporting officer", exact: true }).click();
   await page.getByRole("region", { name: "Interviewing" }).getByRole("listitem").filter({hasText:"Reporting officer"}).getByRole("link", {name:"Prepare for interview"}).click();
   await expect(prep.getByRole("heading", { name: "Interview preparation" })).toBeVisible();
   await expect(prep.getByText("How did you approach a difficult piece of work?")).toBeVisible();

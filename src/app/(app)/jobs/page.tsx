@@ -1,11 +1,13 @@
 import { Plus } from "lucide-react";
 import { assessBatchAction, fetchNowAction } from "@/app/actions/jobs";
 import { ActionForm, SubmitButton } from "@/components/forms";
+import { AdaptiveSummary } from "@/components/adaptive-evidence";
 import { JobRow } from "@/components/job-bits";
 import { Tabs } from "@/components/tabs";
 import { EmptyState, Input, LinkButton, PageHeader, Select, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { jobCounts, listJobs } from "@/lib/jobs";
+import { adaptiveEvidence } from "@/lib/matching/adaptive";
 import { SOURCE_LABELS, lastRun } from "@/lib/sources";
 import { relativeDays } from "@/lib/text";
 
@@ -16,7 +18,8 @@ type SP = { view?: string; q?: string; source?: string; min?: string; sort?: str
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
   const view = (["new", "saved", "dismissed", "all"].includes(sp.view ?? "") ? sp.view : "new") as "new" | "saved" | "dismissed" | "all";
-  const jobs = listJobs({ view, q: sp.q, source: sp.source, minScore: sp.min ? Number(sp.min) : undefined, sort: sp.sort === "recent" ? "recent" : "score" });
+  const evidence = sp.sort === "adaptive" ? adaptiveEvidence() : undefined;
+  const jobs = listJobs({ view, q: sp.q, source: sp.source, minScore: sp.min ? Number(sp.min) : undefined, sort: sp.sort === "recent" ? "recent" : "score" }, evidence);
   const counts = jobCounts();
   const last = lastRun();
   const canScore = aiAvailable("job_match");
@@ -79,10 +82,13 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         </Select>
         <Select name="sort" defaultValue={sp.sort ?? "score"} aria-label="Sort" className="sm:w-36">
           <option value="score">Best fit</option>
+          <option value="adaptive">Adaptive fit</option>
           <option value="recent">Newest</option>
         </Select>
         <button className={buttonClass("secondary")}>Apply</button>
       </form>
+
+      {evidence && <AdaptiveSummary evidence={evidence} />}
 
       {canScore && counts.unscored > 0 && (
         <ActionForm action={assessBatchAction} className="mt-4 flex flex-wrap items-center gap-3 text-[0.88rem] text-muted">
@@ -97,7 +103,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         {jobs.length ? (
           <ul>
             {jobs.map((j) => (
-              <JobRow key={j.id} job={j} />
+              <JobRow key={j.id} job={j} rankShift={j.rankShift} />
             ))}
           </ul>
         ) : (
