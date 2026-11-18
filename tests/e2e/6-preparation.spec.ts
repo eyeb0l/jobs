@@ -63,6 +63,11 @@ test("conversation preparation: screening, interview and unsolicited agency call
   await page.screenshot({ path: `${dir}/${info.project.name}-recruiter-mobile.png` });
   await page.reload();
   await expect(prep.getByRole("button", { name: "Refresh briefing" })).toBeVisible();
+  await page.getByLabel("Status", { exact: true }).selectOption("interviewing");
+  await page.getByLabel("Conversation with").selectOption("employer");
+  await page.getByRole("button", { name: "Update status" }).click();
+  await expect(prep.getByRole("heading", { name: "Interview preparation" })).toBeVisible();
+  await expect(page.getByLabel("Applied on")).toHaveValue("");
   await page.getByLabel("Status", { exact: true }).selectOption("withdrawn");
   await page.getByRole("button", { name: "Update status" }).click();
   await expect(prep).toHaveCount(0);

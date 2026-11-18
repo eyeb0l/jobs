@@ -105,7 +105,9 @@ export function setStatus(jobId: string, status: ApplicationStatus, opts: { note
     const conversation = opts.conversation ?? row.conversation;
     if (conversation !== row.conversation) run("UPDATE applications SET conversation = ? WHERE id = ?", conversation, row.id);
     if (opts.submissions) recordSubmittedDocuments(jobId, opts.submissions);
-    const inferApplied = status === "applied" || (conversation === "employer" && status !== "preparing");
+    // A recruiter can introduce someone directly to an employer without an application.
+    const inferApplied = status === "applied" || (conversation === "employer" && status !== "preparing" &&
+      !get("SELECT 1 FROM jobs WHERE id = ? AND source = 'recruiter'", jobId));
     const appliedAt = opts.appliedAt ?? (inferApplied && !row.applied_at ? ts : null);
     if (appliedAt) run("UPDATE applications SET applied_at = ? WHERE id = ?", appliedAt, row.id);
     if (opts.method) run("UPDATE applications SET method = ? WHERE id = ?", opts.method, row.id);

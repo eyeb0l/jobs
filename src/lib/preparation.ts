@@ -30,7 +30,7 @@ interface Brief {
   questionsToAsk: string[];
   generatedAt: string;
 }
-type Result = { brief: Brief } | { error: string };
+type Result = { brief: Brief; error?: string } | { error: string };
 interface Row { fingerprint: string; result: string | null }
 
 export function preparationSources(job: Job, app: Application, documents: SubmittedDocument[]) {
@@ -40,14 +40,21 @@ export function preparationSources(job: Job, app: Application, documents: Submit
       if (doc.source === "pasted") return [];
       const h = doc.content.header;
       return [h.name, h.email, h.phone, ...h.links];
-    })].filter(Boolean);
-  function clean(value: string) {
-    for (const v of new Set(contacts)) {
-      value = value.replace(new RegExp(v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[redacted]");
+    })].map(v => v.trim()).filter(Boolean);
+  // Pasted letters and emails often wrap names or use non-breaking spaces.
+  const contactPatterns = [...new Set(contacts)].map(v => {
+    if (/^\+?[\d\s().-]+$/.test(v) && v.replace(/\D/g, "").length >= 7) {
+      const digits = v.replace(/\D/g, "");
+      return new RegExp(digits.split("").join("[\\s().‐‑–-]*"), "g");
     }
+    const words = v.split(/\s+/).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return new RegExp(words.join("\\s+"), "gi");
+  });
+  function clean(value: string) {
+    for (const pattern of contactPatterns) value = value.replace(pattern, "[redacted]");
     return value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]")
       .replace(/\b[A-Z]{1,2}\d[A-Z\d]?\s?\d[A-Z]{2}\b/gi, "[postcode]")
-      .replace(/(?:\+\d{1,3}[ ().-]*|\b0)(?:\d[ ().-]*){8,13}\d\b/g, "[phone]")
+      .replace(/(?:\+\d{1,3}[\s().\-‐‑–]*|\b0)(?:\d[\s().\-‐‑–]*){8,13}\d\b/g, "[phone]")
       .replace(/https?:\/\/\S+/gi, "[link]");
   }
   const cv = getCv().cv;
@@ -57,7 +64,7 @@ export function preparationSources(job: Job, app: Application, documents: Submit
   if (submittedCv) {
     const lines = submittedCv.source === "document"
       ? statementsOf(submittedCv.content).map(statement => statement.text)
-      : submittedCv.text.split(/\r?\n|(?<=[.!?])\s+/);
+      : clean(submittedCv.text).split(/\r?\n|(?<=[.!?])\s+/);
     for (const [i, line] of lines.entries()) {
       const text = line.trim();
       if (text.length >= 12 && text.length <= 900) facts.set(`submitted-cv:${i}`, text);
@@ -111,16 +118,17 @@ export async function prepareConversation(jobId: string, refresh = false) {
   const { input, facts, fingerprint } = preparationSources(job, app, submittedDocuments(jobId));
   const key = `prep:${jobId}:${stage}:${conversation}`;
   const saved = getPreparation(jobId, stage, conversation);
-  if (!refresh && saved?.fingerprint === fingerprint && saved.result) return;
   const running = pending.get(key);
   if (running?.fingerprint === fingerprint) return running.task;
+  if (!running && !refresh && saved?.fingerprint === fingerprint && saved.result) return;
 
   const requestId = newId();
   run(`INSERT INTO preparation_briefs (job_id, stage, conversation, fingerprint, request_id) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(job_id, stage, conversation) DO UPDATE SET fingerprint=excluded.fingerprint, request_id=excluded.request_id, result=NULL`,
+    ON CONFLICT(job_id, stage, conversation) DO UPDATE SET request_id=excluded.request_id`,
     jobId, stage, conversation, fingerprint, requestId);
   async function generate() {
     let result: Result;
+    let resultFingerprint = fingerprint;
     try {
       const agency = conversation === "agency";
       const { data } = await generateStructured({
@@ -148,10 +156,12 @@ Use the saved vacancy, selected submitted documents and prior correspondence whe
       result = { brief: { focus: data.focus, likelyQuestions: data.likelyQuestions.slice(0, 3),
         questionsToAsk: data.questionsToAsk.slice(0, 3), examples: ids.slice(0, 3).map(sourceId => ({ sourceId, text: facts[sourceId] })), generatedAt: now() } };
     } catch (err) {
-      result = { error: err instanceof AIUnavailableError || err instanceof AIBudgetError ? err.message : "The briefing could not be written. Check the preparation model in Settings and try again." };
+      const previous = saved?.result && "brief" in saved.result ? saved.result.brief : null;
+      if (previous) resultFingerprint = saved!.fingerprint;
+      result = { ...(previous ? { brief: previous } : {}), error: err instanceof AIUnavailableError || err instanceof AIBudgetError ? err.message : "The briefing could not be written. Check the preparation model in Settings and try again." };
     }
-    run("UPDATE preparation_briefs SET result = ? WHERE request_id = ? AND job_id = ? AND stage = ? AND conversation = ?",
-      sealJSON(result, key), requestId, jobId, stage, conversation);
+    run("UPDATE preparation_briefs SET result = ?, fingerprint = ? WHERE request_id = ? AND job_id = ? AND stage = ? AND conversation = ?",
+      sealJSON(result, key), resultFingerprint, requestId, jobId, stage, conversation);
   }
   const task = generate().finally(() => {
     if (pending.get(key)?.task === task) pending.delete(key);

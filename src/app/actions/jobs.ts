@@ -249,7 +249,7 @@ export async function startRecruiterCallAction(_: ActionResult, fd: FormData): P
   const agency = String(fd.get("agency") ?? "").trim();
   if (!agency) return r(false, "Enter the agency name.");
   const title = String(fd.get("opportunity") ?? "").trim() || "Recruiter call";
-  const id = createJob({ source: "manual", externalId: null, url: null, title, company: agency,
+  const id = createJob({ source: "recruiter", externalId: null, url: null, title, company: agency,
     location: null, remote: "unknown", description: "" });
   setStatus(id, "screening", { conversation: "agency", note: String(fd.get("note") ?? "").trim().slice(0, 5000) });
   await prepareConversation(id);

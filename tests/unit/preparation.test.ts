@@ -3,12 +3,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { getApplication, setStatus } from "../../src/lib/applications";
+import { addNote, applicationStats, getApplication, setStatus } from "../../src/lib/applications";
 import { masterCv } from "../../src/lib/cv/master";
 import { createDocument, deleteDocument, getDocument, updateDocument } from "../../src/lib/documents";
+import { saveImportedJob } from "../../src/lib/capture";
 import { db, get } from "../../src/lib/db";
-import { getJob, insertJob } from "../../src/lib/jobs";
-import { getPreparation, prepareConversation, preparationSources } from "../../src/lib/preparation";
+import { findDuplicate, getJob, insertJob, unscoredCandidates, unscreenedCandidates, updateJobDetails } from "../../src/lib/jobs";
+import { getPreparation, listPreparations, prepareConversation, preparationSources } from "../../src/lib/preparation";
 import { getCv, getProfile, saveCv, saveProfile } from "../../src/lib/profile";
 import { submittedDocuments } from "../../src/lib/submissions";
 
@@ -81,7 +82,7 @@ test("unsolicited agency calls stay unapplied across stages and can retry after 
   try {
     await prepareConversation(job);
     const saved = getPreparation(job, "screening", "agency")?.result;
-    assert.ok(saved && "error" in saved && /API key/.test(saved.error));
+    assert.ok(saved && "error" in saved && /API key/.test(saved.error ?? ""));
     assert.equal(getApplication(job)?.appliedAt, null);
   } finally { process.env.JOBS_AI_PROVIDER = "mock"; }
   await prepareConversation(job, true);
@@ -91,4 +92,74 @@ test("unsolicited agency calls stay unapplied across stages and can retry after 
   assert.equal(getApplication(job)?.appliedAt, null);
   setStatus(job, "applied");
   assert.ok(getApplication(job)?.appliedAt);
+});
+
+test("pasted contact formatting is redacted in the provider request and preserved locally", async t => {
+  const id = addJob();
+  saveProfile({ ...getProfile(), fullName: "Alex Reader", phone: "07700 900123" });
+  const note = "Contact Alex\u00a0Reader on 07700\u202f900123 about the call.";
+  const text = "Contact person Alex\nReader for details about weekly reports.";
+  setStatus(id, "screening", { note, submissions: { cv: { choice: "paste", text } } });
+  let input = "";
+  t.mock.method(globalThis, "fetch", async (_url: unknown, init: RequestInit) => {
+    input = JSON.parse(String(init.body)).input;
+    return new Response("{}", { status: 400 });
+  });
+  delete process.env.JOBS_AI_PROVIDER;
+  process.env.OPENAI_API_KEY = "test-key";
+  try {
+    await prepareConversation(id);
+  } finally {
+    delete process.env.OPENAI_API_KEY;
+    process.env.JOBS_AI_PROVIDER = "mock";
+  }
+  assert.match(input, /weekly reports/);
+  assert.doesNotMatch(input, /alex|reader|07700|900123/i);
+  assert.equal(getApplication(id)?.events.find(e => e.kind === "note")?.note, note);
+  assert.deepEqual(submittedDocuments(id).map(d => d.source === "pasted" && d.text), [text]);
+});
+
+test("a recruiter introduction leaves room for real vacancies and never implies an application date", async () => {
+  const record = { source: "recruiter", externalId: null, url: null, title: "Payroll assistant", company: "Example Payroll",
+    location: null, remote: "unknown" as const, description: "" };
+  const call = saveImportedJob(record).id;
+  setStatus(call, "screening", { conversation: "agency" });
+  const count = applicationStats().totalApplied;
+  setStatus(call, "interviewing", { conversation: "employer" });
+  setStatus(call, "offer");
+  assert.equal(getApplication(call)?.appliedAt, null);
+  assert.equal(applicationStats().totalApplied, count);
+  const advert = { ...record, source: "manual", url: "https://example.invalid/payroll", description: "Prepare payroll." };
+  assert.equal(findDuplicate(advert), null);
+  const imported = saveImportedJob(advert);
+  assert.equal(imported.duplicate, false);
+  assert.equal(getJob(imported.id)?.description, advert.description);
+  assert.ok(!unscoredCandidates(0, 100, null, true).some(j => j.id === call));
+  assert.ok(!unscreenedCandidates(100).some(j => j.id === call));
+  updateJobDetails(call, { description: "Attached a vacancy." });
+  assert.ok(unscoredCandidates(0, 100).some(j => j.id === call));
+  assert.ok(unscreenedCandidates(100).some(j => j.id === call));
+  setStatus(call, "applied");
+  assert.ok(getApplication(call)?.appliedAt);
+  assert.equal(applicationStats().totalApplied, count + 1);
+});
+
+test("a failed refresh preserves the successful brief and source fingerprint until a replacement succeeds", async () => {
+  const id = addJob();
+  setStatus(id, "screening");
+  await prepareConversation(id);
+  const first = getPreparation(id, "screening", "employer")!;
+  assert.ok(first.result && "brief" in first.result);
+  addNote(id, "Prepare to discuss the later start date.");
+  delete process.env.JOBS_AI_PROVIDER;
+  try { await prepareConversation(id, true); } finally { process.env.JOBS_AI_PROVIDER = "mock"; }
+  const failed = getPreparation(id, "screening", "employer")!;
+  assert.equal(failed.fingerprint, first.fingerprint);
+  assert.ok(failed.result && "brief" in failed.result && "error" in failed.result);
+  assert.deepEqual(failed.result.brief, first.result.brief);
+  assert.deepEqual(listPreparations(id)[0].result, failed.result);
+  await prepareConversation(id, true);
+  const updated = getPreparation(id, "screening", "employer")!;
+  assert.notEqual(updated.fingerprint, first.fingerprint);
+  assert.ok(updated.result && "brief" in updated.result && !("error" in updated.result));
 });

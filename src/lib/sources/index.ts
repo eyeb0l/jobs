@@ -15,6 +15,7 @@ import { fetchHimalayas, fetchRemotive } from "./remote";
 import { fetchAdzuna, fetchReed } from "./uk";
 
 export const SOURCE_LABELS: Record<string, string> = {
+  recruiter: "Recruiter introduction",
   adzuna: "Adzuna",
   reed: "Reed",
   greenhouse: "Greenhouse",
