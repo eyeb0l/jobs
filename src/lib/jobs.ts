@@ -1,6 +1,6 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
-import { all, get, now, run } from "./db";
+import { all, get, now, run, tx } from "./db";
 import { canonicalJobUrl, urlDedupeKey } from "./job-url";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -178,13 +178,16 @@ export function recentSavedJobs(limit = 25): Job[] {
   return all<JobRow>(`${SELECT} WHERE j.triage = 'saved' ORDER BY j.updated_at DESC LIMIT ?`, limit).map(toJob);
 }
 
+// A recruiter introduction participates in vacancy matching once an advert is attached.
+const HAS_VACANCY = "(j.source != 'recruiter' OR COALESCE(j.url, '') != '' OR trim(j.description) != '')";
+
 /** Returns the existing job id if this listing (or an obvious cross-source duplicate) is already stored. */
 export function findDuplicate(j: NormalisedJob): string | null {
   const byKey = get<{ id: string }>("SELECT id FROM jobs WHERE dedupe_key = ?", dedupeKeyOf(j));
   if (byKey) return byKey.id;
   if (!j.company) return null;
   const since = new Date(Date.now() - 45 * 86400_000).toISOString();
-  return get<{ id: string }>("SELECT id FROM jobs WHERE fingerprint = ? AND created_at >= ?", fingerprintOf(j), since)?.id ?? null;
+  return get<{ id: string }>(`SELECT j.id FROM jobs j WHERE ${HAS_VACANCY} AND j.fingerprint = ? AND j.created_at >= ?`, fingerprintOf(j), since)?.id ?? null;
 }
 
 export function insertJob(
@@ -245,14 +248,25 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     description: j.description,
     closing_date: j.closingDate,
   };
-  const entries = Object.entries(map).filter(([, v]) => v !== undefined);
-  if (!entries.length) return;
-  run(
-    `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
-    ...(entries.map(([, v]) => v) as (string | number | null)[]),
-    now(),
-    id,
-  );
+  tx(() => {
+    if (j.title !== undefined || j.company !== undefined) {
+      const current = get<{ title: string; company: string | null }>(
+        "SELECT title, company FROM jobs WHERE id = ? AND source = 'recruiter'", id,
+      );
+      if (current) map.fingerprint = fingerprintOf({
+        title: j.title ?? current.title,
+        company: j.company === undefined ? current.company : j.company,
+      });
+    }
+    const entries = Object.entries(map).filter(([, v]) => v !== undefined);
+    if (!entries.length) return;
+    run(
+      `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
+      ...(entries.map(([, v]) => v) as (string | number | null)[]),
+      now(),
+      id,
+    );
+  });
 }
 
 const SELECT = `SELECT j.*, a.status AS application_status FROM jobs j LEFT JOIN applications a ON a.job_id = j.id`;
@@ -311,7 +325,7 @@ export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "uns
       SUM(CASE WHEN j.triage = 'saved' THEN 1 ELSE 0 END) AS saved,
       SUM(CASE WHEN j.triage = 'dismissed' THEN 1 ELSE 0 END) AS dismissed,
       COUNT(*) AS "all",
-      SUM(CASE WHEN j.match_score IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
+      SUM(CASE WHEN ${HAS_VACANCY} AND j.match_score IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
      FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.location_ok = 1`,
   );
   return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0 };
@@ -353,7 +367,7 @@ export const SCREEN_BLOCKER_CUTOFF = 0.8;
  * whose screen failed or never ran still fall back to the prescore threshold.
  */
 export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null, automatic = false): Job[] {
-  const base = `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL${automatic ? " AND j.screen_review_only = 0" : ""}`;
+  const base = `${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL${automatic ? " AND j.screen_review_only = 0" : ""}`;
   if (minScreen === null) {
     return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, minPrescore, limit).map(toJob);
   }
@@ -372,7 +386,7 @@ export function unscoredCandidates(minPrescore: number, limit: number, minScreen
 /** Jobs that haven't been screened or assessed yet, newest first. Failed screens aren't retried automatically. */
 export function unscreenedCandidates(limit: number): Job[] {
   return all<JobRow>(
-    `${SELECT} WHERE j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL
+    `${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL
        AND j.screened_at IS NULL AND j.screen_error IS NULL AND j.screen_review_only = 0 ORDER BY j.created_at DESC LIMIT ?`,
     limit,
   ).map(toJob);

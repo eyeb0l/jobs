@@ -184,6 +184,25 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     summary TEXT
   );`);
   },
+  /* 7: conversation preparation and immutable copies of submitted documents */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(applications)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "conversation")) db.exec("ALTER TABLE applications ADD COLUMN conversation TEXT NOT NULL DEFAULT 'employer'");
+    db.exec(`CREATE TABLE IF NOT EXISTS submitted_documents (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    PRIMARY KEY (job_id, kind)
+  );
+  CREATE TABLE IF NOT EXISTS preparation_briefs (
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    stage TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    result TEXT,
+    PRIMARY KEY (job_id, stage, conversation)
+  );`);
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

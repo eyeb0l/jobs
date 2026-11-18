@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { addManualAction, importTextAction, importUrlAction } from "@/app/actions/jobs";
+import { startRecruiterCallAction, addManualAction, importTextAction, importUrlAction } from "@/app/actions/jobs";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { JobFields } from "@/components/job-form";
 import { Tabs } from "@/components/tabs";
@@ -24,6 +24,7 @@ export default async function NewJobPage({ searchParams }: { searchParams: Promi
           items={[
             { key: "link", label: "From a link", href: "/jobs/new?method=link" },
             { key: "paste", label: "Paste the advert", href: "/jobs/new?method=paste" },
+            { key: "agency", label: "Recruiter call", href: "/jobs/new?method=agency" },
             { key: "manual", label: "Enter details", href: "/jobs/new?method=manual" },
           ]}
         />
@@ -55,6 +56,21 @@ export default async function NewJobPage({ searchParams }: { searchParams: Promi
               Add job
             </SubmitButton>
           </div>
+        </ActionForm>
+      )}
+
+      {method === "agency" && (
+        <ActionForm action={startRecruiterCallAction} className="mt-8 flex flex-col gap-5" messagePosition="top">
+          <Field label="Recruitment agency" htmlFor="agency">
+            <Input id="agency" name="agency" maxLength={200} required autoFocus />
+          </Field>
+          <Field label="Role or opportunity (optional)" htmlFor="opportunity" hint="Leave blank for an introductory call.">
+            <Input id="opportunity" name="opportunity" maxLength={300} />
+          </Field>
+          <Field label="Previous correspondence (optional)" htmlFor="note" hint="Paste the message or add your notes for the briefing.">
+            <Textarea id="note" name="note" rows={4} maxLength={5000} />
+          </Field>
+          <div><SubmitButton pendingText="Preparing call…">Prepare recruiter call</SubmitButton></div>
         </ActionForm>
       )}
 

@@ -10,6 +10,7 @@ import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
 import { deleteJob, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
+import { prepareConversation } from "@/lib/preparation";
 import { getConfig } from "@/lib/settings";
 import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
 import { inferRemote } from "@/lib/sources/http";
@@ -168,8 +169,21 @@ export async function setStatusAction(_: ActionResult, fd: FormData): Promise<Ac
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
-  if (!(status in APPLICATION_STATUSES)) return r(false, "Unknown status.");
-  setStatus(id, status, { note: String(fd.get("note") ?? "") || undefined });
+  if (!Object.hasOwn(APPLICATION_STATUSES, status)) return r(false, "Unknown status.");
+  const conversation = fd.get("conversation");
+  if (conversation && conversation !== "agency" && conversation !== "employer") return r(false, "Unknown conversation type.");
+  try {
+    setStatus(id, status, { note: String(fd.get("note") ?? "") || undefined,
+      conversation: conversation === "agency" || conversation === "employer" ? conversation : undefined,
+      submissions: {
+        cv: { choice: String(fd.get("submitted_cv") ?? ""), text: String(fd.get("submitted_cv_text") ?? "") },
+        cover_letter: { choice: String(fd.get("submitted_cover_letter") ?? ""), text: String(fd.get("submitted_cover_letter_text") ?? "") },
+      },
+    });
+  } catch (err) {
+    return r(false, err instanceof Error ? err.message : "Could not save the application.");
+  }
+  await prepareConversation(id);
   revalidatePath("/", "layout");
   return r(true, `Marked as ${APPLICATION_STATUSES[status].toLowerCase()}.`);
 }
@@ -178,7 +192,10 @@ export async function quickStatusAction(fd: FormData) {
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
-  if (status in APPLICATION_STATUSES) setStatus(id, status);
+  if (Object.hasOwn(APPLICATION_STATUSES, status)) {
+    setStatus(id, status);
+    await prepareConversation(id);
+  }
   revalidatePath("/", "layout");
 }
 
@@ -217,4 +234,25 @@ export async function generateAction(_: ActionResult, fd: FormData): Promise<Act
   }
   revalidatePath(`/jobs/${id}`);
   redirect(`/documents/${docId}`);
+}
+
+export async function refreshPreparationAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  const id = String(fd.get("id"));
+  await prepareConversation(id, true);
+  revalidatePath(`/jobs/${id}`);
+  return null;
+}
+
+export async function startRecruiterCallAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  const agency = String(fd.get("agency") ?? "").trim();
+  if (!agency) return r(false, "Enter the agency name.");
+  const title = String(fd.get("opportunity") ?? "").trim() || "Recruiter call";
+  const id = createJob({ source: "recruiter", externalId: null, url: null, title, company: agency,
+    location: null, remote: "unknown", description: "" });
+  setStatus(id, "screening", { conversation: "agency", note: String(fd.get("note") ?? "").trim().slice(0, 5000) });
+  await prepareConversation(id);
+  revalidatePath("/", "layout");
+  redirect(`/jobs/${id}#preparation`);
 }

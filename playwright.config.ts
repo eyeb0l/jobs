@@ -34,7 +34,7 @@ export default defineConfig({
     ? undefined
     : {
         // Fresh, isolated data directory; simulated AI; no scheduler; no real keys.
-        command: `rm -rf ${dataDir} && pnpm exec next dev --hostname 127.0.0.1 --port ${port}`,
+        command: `rm -rf ${dataDir} && pnpm exec next ${process.env.E2E_BUILT === "1" ? "start" : "dev"} --hostname 127.0.0.1 --port ${port}`,
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,
         timeout: 120_000,

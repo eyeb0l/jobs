@@ -1,9 +1,13 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
+import { recordSubmittedDocuments, type SubmissionSelection } from "./submissions";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "./types";
 
+export type Conversation = "employer" | "agency";
+
 export interface Application {
+  conversation: Conversation;
   id: string;
   jobId: string;
   status: ApplicationStatus;
@@ -25,6 +29,7 @@ export interface AppEvent {
 }
 
 interface AppRow {
+  conversation: Conversation;
   id: string;
   job_id: string;
   status: ApplicationStatus;
@@ -41,6 +46,7 @@ function toApp(r: AppRow): Application {
   return {
     id: r.id,
     jobId: r.job_id,
+    conversation: r.conversation,
     status: r.status,
     appliedAt: r.applied_at,
     method: r.method,
@@ -75,8 +81,8 @@ function addEvent(appId: string, kind: AppEvent["kind"], status: ApplicationStat
   );
 }
 
-export function setStatus(jobId: string, status: ApplicationStatus, opts: { note?: string; appliedAt?: string; method?: string } = {}) {
-  if (!(status in APPLICATION_STATUSES)) throw new Error("Unknown status");
+export function setStatus(jobId: string, status: ApplicationStatus, opts: { note?: string; appliedAt?: string; method?: string; conversation?: Conversation; submissions?: SubmissionSelection } = {}) {
+  if (!Object.hasOwn(APPLICATION_STATUSES, status)) throw new Error("Unknown status");
   tx(() => {
     const ts = now();
     let row = get<AppRow>("SELECT * FROM applications WHERE job_id = ?", jobId);
@@ -96,7 +102,13 @@ export function setStatus(jobId: string, status: ApplicationStatus, opts: { note
       run("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?", status, ts, row.id);
       addEvent(row.id, "status", status, null);
     }
-    const appliedAt = opts.appliedAt ?? (status !== "preparing" && !row.applied_at ? ts : null);
+    const conversation = opts.conversation ?? row.conversation;
+    if (conversation !== row.conversation) run("UPDATE applications SET conversation = ? WHERE id = ?", conversation, row.id);
+    if (opts.submissions) recordSubmittedDocuments(jobId, opts.submissions);
+    // A recruiter can introduce someone directly to an employer without an application.
+    const inferApplied = status === "applied" || (conversation === "employer" && status !== "preparing" &&
+      !get("SELECT 1 FROM jobs WHERE id = ? AND source = 'recruiter'", jobId));
+    const appliedAt = opts.appliedAt ?? (inferApplied && !row.applied_at ? ts : null);
     if (appliedAt) run("UPDATE applications SET applied_at = ? WHERE id = ?", appliedAt, row.id);
     if (opts.method) run("UPDATE applications SET method = ? WHERE id = ?", opts.method, row.id);
     if (opts.note?.trim()) addEvent(row.id, "note", null, opts.note.trim());

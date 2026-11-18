@@ -102,6 +102,18 @@ missing credentials, reused output directories and estimates above US$1 includin
 retries. This is a checker evaluation; it does not call writer models or submit
 applications. It is never run by `pnpm test` or CI.
 
+### Screening calls and interview preparation
+
+Use the pinned install above and an available worktree-local port.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/preparation.test.ts
+JOBS_DATA_DIR=.data/build JOBS_SCHEDULER=off JOBS_AI_PROVIDER=mock pnpm build
+E2E_BUILT=1 E2E_PORT=3387 E2E_ARTIFACT_DIR=artifacts/preparation-focused pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|conversation preparation:'
+```
+
+`E2E_BUILT=1` lets Playwright start and stop the built app with mock AI and fresh data in `.data/e2e-3387`, including on machines where the development server repeatedly reloads. The test selects a submitted CV, pastes a cover letter, changes stage from the board, refreshes after correspondence, and prepares an unsolicited recruiter call at phone width. The desktop interview and phone recruiter screenshots are in `artifacts/preparation-focused/screens/`. Each test writes its browser health log to the artifact directory.
+
 ### Live sources (opt-in, real network)
 
 Run against a production build. Under a Playwright-managed `next dev`, the first page sometimes reloads in a loop on cold start.
