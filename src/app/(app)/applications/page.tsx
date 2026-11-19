@@ -37,7 +37,7 @@ function AppCard({ a }: { a: ApplicationListItem }) {
           {a.nextAction} · {formatDate(a.nextActionAt, { day: "numeric", month: "short" })}
         </div>
       )}
-      <div className="relative z-10 mt-3 flex items-center justify-between gap-2">
+      <div className="relative z-10 mt-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-[0.76rem] text-faint">{a.appliedAt ? `Applied ${relativeDays(a.appliedAt)}` : `Added ${relativeDays(a.createdAt)}`}</span>
         <StatusSelect jobId={a.jobId} status={a.status} label={a.title} />
       </div>
@@ -48,6 +48,7 @@ function AppCard({ a }: { a: ApplicationListItem }) {
 export default function ApplicationsPage() {
   const apps = listApplications();
   const active = apps.filter((a) => ACTIVE_STATUSES.includes(a.status));
+  const columns = ACTIVE_STATUSES.filter((s) => (s !== "agency_contact" && s !== "employer_contact") || active.some((a) => a.status === s));
   const closed = apps.filter((a) => CLOSED_STATUSES.includes(a.status));
 
   return (
@@ -74,8 +75,8 @@ export default function ApplicationsPage() {
       ) : (
         <>
           <div className="-mx-5 mt-8 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8">
-            <div className="grid min-w-0 gap-6 md:min-w-[1000px] md:grid-cols-5 md:gap-4">
-              {ACTIVE_STATUSES.map((s) => {
+            <div className="grid min-w-0 gap-6 md:grid-flow-col md:auto-cols-[minmax(185px,1fr)] md:gap-4">
+              {columns.map((s) => {
                 const items = active.filter((a) => a.status === s);
                 return (
                   <section key={s} aria-labelledby={`col-${s}`} className={cx(!items.length && "hidden md:block")}>

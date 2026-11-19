@@ -185,3 +185,14 @@ Both are required status checks on `main`, enforced for admins too, so merge thr
 curl -s https://squiggle.spaniel-delta.ts.net:4850/api/health          # {"ok":true}
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:4850/login   # 403: no Tailscale identity
 ```
+
+## Adaptive fit
+
+Run `node --conditions=react-server --import tsx --test tests/unit/adaptive.test.ts` for history, weighting, sample thresholds and ranking before pagination.
+For the browser regression use the pinned install above and run:
+
+```sh
+E2E_PORT=3461 E2E_ARTIFACT_DIR=artifacts/adaptive pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|adaptive fit'
+```
+
+Playwright starts and stops the app with isolated synthetic records. The test switches sorts, inspects the evidence at desktop and phone widths, and records contact through the application tracker. Screenshots are in `artifacts/adaptive/screens/` and browser health logs are in the test output.
