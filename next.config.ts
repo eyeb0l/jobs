@@ -23,6 +23,7 @@ const config: NextConfig = {
   agentRules: false,
   serverExternalPackages: ["playwright-core", "unpdf", "mammoth"],
   experimental: {
+    agentUpgrade: "security",
     serverActions: { bodySizeLimit: "12mb", allowedOrigins },
   },
   async headers() {
