@@ -3,8 +3,9 @@
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { saveCvAction } from "@/app/actions/profile";
-import type { Cv } from "@/lib/types";
+import type { Cv, ProfessionalRegistration } from "@/lib/types";
 import { Spinner } from "./forms";
+import { ProfessionalRegistrations } from "./professional-registrations";
 import { Button, Input, Notice, Textarea, cx } from "./ui";
 
 const rid = () => Math.random().toString(36).slice(2, 10);
@@ -95,12 +96,32 @@ function Bullets({ items, onChange, label }: { items: { id: string; text: string
   );
 }
 
-export function CvEditor({ initial, lowOverlap }: { initial: Cv; lowOverlap: { path: string; text: string }[] }) {
+export function CvEditor({
+  initial,
+  parsedAt,
+  lowOverlap,
+  professionalRegistrations,
+  registrationRevision,
+}: {
+  initial: Cv;
+  parsedAt: string | null;
+  lowOverlap: { path: string; text: string }[];
+  professionalRegistrations: ProfessionalRegistration[];
+  registrationRevision: string;
+}) {
+  const [parsed, setParsed] = useState(parsedAt);
   const [cv, setCv] = useState<Cv>(initial);
   const [saved, setSaved] = useState(JSON.stringify(initial));
   const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
   const [pending, start] = useTransition();
   const [skillDraft, setSkillDraft] = useState("");
+  if (parsed !== parsedAt) {
+    setParsed(parsedAt);
+    setCv(initial);
+    setSaved(JSON.stringify(initial));
+    setMsg(null);
+    setSkillDraft("");
+  }
   const dirty = useMemo(() => JSON.stringify(cv) !== saved, [cv, saved]);
   const set = <K extends keyof Cv>(k: K, v: Cv[K]) => setCv((c) => ({ ...c, [k]: v }));
   const flagged = new Set(lowOverlap.map((l) => l.text));
@@ -201,6 +222,7 @@ export function CvEditor({ initial, lowOverlap }: { initial: Cv; lowOverlap: { p
             </ItemCard>
           );
         })}
+        <ProfessionalRegistrations initial={professionalRegistrations} initialRevision={registrationRevision} />
       </Group>
 
       <Group title="Skills" hint="Tools, technologies and abilities. The AI can only list skills from here.">
@@ -287,7 +309,7 @@ export function CvEditor({ initial, lowOverlap }: { initial: Cv; lowOverlap: { p
 
       <div className="sticky bottom-20 z-20 mt-4 flex items-center justify-between gap-3 rounded-[8px] border border-line bg-surface/95 px-4 py-3 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.25)] backdrop-blur md:bottom-4">
         <span className="text-[0.86rem] text-muted" aria-live="polite">
-          {pending ? "Saving…" : dirty ? "Unsaved changes" : msg?.message ?? "All changes saved"}
+          {pending ? "Saving…" : dirty ? "Unsaved CV facts" : msg?.message ?? "All CV facts saved"}
         </span>
         <Button type="button" variant="primary" onClick={save} disabled={!dirty || pending}>
           {pending && <Spinner />}

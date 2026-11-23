@@ -8,7 +8,7 @@ import { Card, Field, Input, LinkButton, Notice, PageHeader, Select, Textarea, b
 import { aiAvailable } from "@/lib/ai/client";
 import { hasExportableFacts, masterCv, masterCvBlocker } from "@/lib/cv/master";
 import { renderHtml } from "@/lib/cv/render";
-import { getCv, getProfile } from "@/lib/profile";
+import { getCv, getProfile, registrationRevision } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
 import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES, cvIsEmpty } from "@/lib/types";
 
@@ -169,7 +169,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
       {tab === "export" && <ExportCv />}
 
       {tab === "cv" && (
-        <div className="mt-8 grid gap-10 lg:grid-cols-[320px_1fr]">
+        <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[320px_1fr]">
           <aside className="flex flex-col gap-4">
             <Card className="p-5">
               <h2 className="font-semibold">Upload your CV</h2>
@@ -214,7 +214,13 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
             )}
           </aside>
           <div className="min-w-0">
-            <CvEditor key={cvRec.parseReport?.parsedAt ?? "manual"} initial={cvRec.cv} lowOverlap={cvRec.parseReport?.lowOverlap ?? []} />
+            <CvEditor
+              parsedAt={cvRec.parseReport?.parsedAt ?? null}
+              initial={cvRec.cv}
+              lowOverlap={cvRec.parseReport?.lowOverlap ?? []}
+              professionalRegistrations={profile.professionalRegistrations}
+              registrationRevision={registrationRevision(profile.professionalRegistrations)}
+            />
           </div>
         </div>
       )}
