@@ -1,7 +1,11 @@
 import "server-only";
-import { newId, openJSON, sealJSON, seal, openBuffer } from "./crypto";
+import { newId, openJSON, sealJSON, seal, openBuffer, sha256 } from "./crypto";
 import { get, now, run } from "./db";
-import { CvSchema, ProfileSchema, emptyCv, emptyProfile, type Cv, type Profile } from "./types";
+import { CvSchema, ProfileSchema, emptyCv, emptyProfile, type Cv, type ProfessionalRegistration, type Profile } from "./types";
+
+export function registrationRevision(registrations: ProfessionalRegistration[]): string {
+  return sha256(JSON.stringify(registrations));
+}
 
 export function getProfile(): Profile {
   const row = get<{ data: string }>("SELECT data FROM profile WHERE id = 1");

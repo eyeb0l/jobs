@@ -4,8 +4,9 @@ import { revalidatePath } from "next/cache";
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { MAX_UPLOAD_BYTES, extractText, parseCvText } from "@/lib/cv/parse";
-import { getCv, getProfile, saveCv, saveCvUpload, saveParseReport, saveProfile } from "@/lib/profile";
-import { CvSchema, cvIsEmpty, type Profile } from "@/lib/types";
+import { tx } from "@/lib/db";
+import { getCv, getProfile, registrationRevision, saveCv, saveCvUpload, saveParseReport, saveProfile } from "@/lib/profile";
+import { CvSchema, ProfessionalRegistrationsSchema, cvIsEmpty, type Profile } from "@/lib/types";
 import type { ActionResult } from "@/components/forms";
 
 const lines = (v: FormDataEntryValue | null) =>
@@ -23,12 +24,10 @@ const num = (fd: FormData, k: string) => {
 
 export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
-  const p = getProfile();
   const section = fd.get("section");
-  let next: Profile;
+  let patch: Partial<Profile>;
   if (section === "details") {
-    next = {
-      ...p,
+    patch = {
       fullName: text(fd, "fullName"),
       email: text(fd, "email"),
       phone: text(fd, "phone"),
@@ -43,9 +42,8 @@ export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<
       noticePeriod: text(fd, "noticePeriod"),
       salaryMin: num(fd, "salaryMin"),
     };
-  } else {
-    next = {
-      ...p,
+  } else if (section === "preferences") {
+    patch = {
       targetTitles: lines(fd.get("targetTitles")).slice(0, 12),
       seniority: text(fd, "seniority"),
       workModes: fd.getAll("workModes").map(String) as Profile["workModes"],
@@ -57,14 +55,46 @@ export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<
       goals: text(fd, "goals"),
       writingNotes: text(fd, "writingNotes"),
     };
+  } else {
+    return { ok: false, message: "Unknown profile section.", at: Date.now() };
   }
   try {
-    saveProfile(next);
+    tx(() => saveProfile({ ...getProfile(), ...patch }));
   } catch {
     return { ok: false, message: "Some values weren't valid. Check the form and try again.", at: Date.now() };
   }
   revalidatePath("/", "layout");
   return { ok: true, message: "Saved.", at: Date.now() };
+}
+
+export async function saveProfessionalRegistrationsAction(fd: FormData) {
+  await requireAuth();
+  const parsed = ProfessionalRegistrationsSchema.safeParse(fd.getAll("registrationRow").map((row) => ({
+    regulator: fd.get(`regulator-${row}`),
+    title: fd.get(`title-${row}`),
+    number: fd.get(`number-${row}`) ?? "",
+    status: fd.get(`status-${row}`) ?? "",
+  })));
+  if (!parsed.success) {
+    return { ok: false as const, message: "Enter a regulatory body and registration title for each entry.", at: Date.now() };
+  }
+  const registrations = parsed.data;
+  let saved: boolean;
+  try {
+    saved = tx(() => {
+      const profile = getProfile();
+      if (fd.get("revision") !== registrationRevision(profile.professionalRegistrations)) return false;
+      saveProfile({ ...profile, professionalRegistrations: registrations });
+      return true;
+    });
+  } catch {
+    return { ok: false as const, message: "Couldn't save registrations. Try again.", at: Date.now() };
+  }
+  if (!saved) {
+    return { ok: false as const, message: "Registrations changed in another tab. Copy any unsaved details before reloading to see the latest list.", at: Date.now() };
+  }
+  revalidatePath("/profile");
+  return { ok: true as const, message: "Registrations saved.", at: Date.now(), registrations, revision: registrationRevision(registrations) };
 }
 
 export async function uploadCvAction(_: ActionResult, fd: FormData): Promise<ActionResult> {

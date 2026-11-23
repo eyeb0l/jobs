@@ -76,6 +76,99 @@ test("first-run setup, CV, details and preferences", async ({ page }, info) => {
   await expect(page.getByLabel("Roles you're targeting")).toHaveValue("Data Analyst\nBI Analyst");
 });
 
+test("professional registrations can be added, edited and removed", async ({ page }, info) => {
+  await login(page);
+  await page.goto("/profile?tab=cv");
+  const education = page.locator("section").filter({ has: page.getByRole("heading", { name: "Education", exact: true }) });
+  await expect(education.getByRole("group", { name: "Professional registrations", exact: true })).toBeVisible();
+  await expect(page.getByText("No professional registrations added.")).toBeVisible();
+
+  const add = page.getByRole("button", { name: "Add registration" });
+  const save = page.getByRole("button", { name: "Save registrations" });
+  const saved = page.getByText("Registrations saved.", { exact: true });
+  const first = page.getByRole("group", { name: "Registration 1", exact: true });
+  const second = page.getByRole("group", { name: "Registration 2", exact: true });
+  await add.click();
+  await first.getByLabel("Regulatory body").fill("Example Professional Council");
+  await first.getByLabel("Registration title").fill("   ");
+  await first.getByLabel("Registration number (optional)").fill("001-A");
+  await first.getByLabel("Status (optional)").fill("Active");
+  await save.click();
+  await expect(page.getByText("Enter a regulatory body and registration title for each entry.")).toBeVisible();
+  await expect(first.getByLabel("Regulatory body")).toHaveValue("Example Professional Council");
+
+  await first.getByLabel("Registration title").fill("Registered Practitioner");
+  await save.click();
+  await expect(saved).toBeVisible();
+  await expect(first.getByLabel("Registration title")).toHaveValue("Registered Practitioner");
+
+  const stalePage = await page.context().newPage();
+  try {
+    await stalePage.goto("/profile?tab=cv");
+    await expect(stalePage.getByLabel("Registration title")).toHaveValue("Registered Practitioner");
+    await stalePage.getByLabel("Status (optional)").fill("Draft in the other tab");
+
+    await add.click();
+    await second.getByLabel("Regulatory body").fill("Example Standards Board");
+    await second.getByLabel("Registration title").fill("Chartered Member ");
+    await save.click();
+    await expect(second.getByLabel("Registration title")).toHaveValue("Chartered Member");
+    await expect(first.getByLabel("Registration title")).toHaveValue("Registered Practitioner");
+
+    await stalePage.getByRole("button", { name: "Save registrations" }).click();
+    await expect(stalePage.getByText("Registrations changed in another tab.")).toBeVisible();
+    await expect(stalePage.getByLabel("Status (optional)")).toHaveValue("Draft in the other tab");
+  } finally {
+    await stalePage.close();
+  }
+
+  await page.reload();
+  await expect(first.getByLabel("Registration number (optional)")).toHaveValue("001-A");
+  await expect(first.getByLabel("Status (optional)")).toHaveValue("Active");
+  await expect(second.getByLabel("Registration title")).toHaveValue("Chartered Member");
+  await education.evaluate((section) => window.scrollBy(0, section.getBoundingClientRect().top - 60));
+  const screens = `${process.env.E2E_ARTIFACT_DIR || "test-results"}/screens`;
+  fs.mkdirSync(screens, { recursive: true });
+  await page.screenshot({ path: `${screens}/${info.project.name}-profile-registrations.png` });
+
+  await first.getByLabel("Status (optional)").fill("Lapsed");
+  const employer = page.getByLabel("Employer", { exact: true });
+  await employer.fill("Unsaved CV edit");
+  await page.getByRole("button", { name: "Re-read stored CV" }).click();
+  await expect(page.getByText(/Read 1 roles, 4 skills/)).toBeVisible();
+  await expect(employer).not.toHaveValue("Unsaved CV edit");
+  await expect(first.getByLabel("Status (optional)")).toHaveValue("Lapsed");
+
+  // Restore the CV edits used by the downstream export and tailoring tests.
+  await employer.fill("Ulster Widgets");
+  await page.getByLabel("Add skills").fill("Stakeholder communication");
+  await page.getByRole("button", { name: "Add skill", exact: true }).click();
+  await page.getByRole("button", { name: "Save facts" }).click();
+  await expect(page.getByText("Fact base saved.")).toBeVisible();
+  await expect(first.getByLabel("Status (optional)")).toHaveValue("Lapsed");
+
+  await page.setViewportSize({ width: 393, height: 851 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(393);
+  await page.getByRole("button", { name: "Remove registration 2" }).click();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(first.getByLabel("Status (optional)")).toHaveValue("Lapsed");
+  await expect(second).toHaveCount(0);
+  await education.evaluate((section) => window.scrollBy(0, section.getBoundingClientRect().top - 60));
+  await page.screenshot({ path: `${screens}/${info.project.name}-profile-registrations-mobile.png` });
+
+  await page.getByRole("button", { name: "Remove registration 1" }).click();
+  await save.click();
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("No professional registrations added.")).toBeVisible();
+  await page.getByRole("link", { name: "Personal details" }).click();
+  await expect(page.getByLabel("Full name")).toHaveValue("Alex Example");
+  await page.getByRole("link", { name: "What you're looking for" }).click();
+  await expect(page.getByLabel("Roles you're targeting")).toHaveValue("Data Analyst\nBI Analyst");
+});
+
 test("export a general CV from the profile", async ({ page }, info) => {
   await login(page);
   await page.goto("/profile?tab=export");

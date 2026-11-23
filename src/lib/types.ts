@@ -20,6 +20,15 @@ export const CONTRACT_TYPES = {
 const str = z.string().default("");
 const list = z.array(z.string()).default([]);
 
+const professionalRegistration = z.object({
+  regulator: z.string().trim().min(1).max(4000),
+  title: z.string().trim().min(1).max(4000),
+  number: z.string().trim().max(4000).default(""),
+  status: z.string().trim().max(4000).default(""),
+});
+export type ProfessionalRegistration = z.infer<typeof professionalRegistration>;
+export const ProfessionalRegistrationsSchema = z.array(professionalRegistration);
+
 export const ProfileSchema = z.object({
   fullName: str,
   email: str,
@@ -34,6 +43,7 @@ export const ProfileSchema = z.object({
   drivingLicence: z.enum(["full", "provisional", "none", "unspecified"]).default("unspecified"),
   noticePeriod: str,
   salaryMin: z.number().nullable().default(null),
+  professionalRegistrations: ProfessionalRegistrationsSchema.default([]),
   targetTitles: list,
   workModes: z.array(z.enum(["remote", "hybrid", "onsite"])).default(["remote", "hybrid", "onsite"]),
   locations: z.array(z.string()).default(["Northern Ireland"]),
