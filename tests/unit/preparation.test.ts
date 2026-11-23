@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { addNote, applicationStats, getApplication, setStatus } from "../../src/lib/applications";
+import { addNote, applicationStats, getApplication, setStatus, updateApplicationDetails } from "../../src/lib/applications";
+import { defaultConversation } from "../../src/lib/application-defaults";
 import { masterCv } from "../../src/lib/cv/master";
 import { createDocument, deleteDocument, getDocument, updateDocument } from "../../src/lib/documents";
 import { saveImportedJob } from "../../src/lib/capture";
@@ -11,7 +12,7 @@ import { db, get } from "../../src/lib/db";
 import { findDuplicate, getJob, insertJob, unscoredCandidates, unscreenedCandidates, updateJobDetails } from "../../src/lib/jobs";
 import { getPreparation, listPreparations, prepareConversation, preparationSources } from "../../src/lib/preparation";
 import { getCv, getProfile, saveCv, saveProfile } from "../../src/lib/profile";
-import { submittedDocuments } from "../../src/lib/submissions";
+import { submittedDocuments, suggestedDocument } from "../../src/lib/submissions";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-preparation-"));
 process.env.JOBS_DATA_DIR = dir;
@@ -21,11 +22,84 @@ delete process.env.OPENAI_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
 after(() => { db().close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-function addJob() {
-  return insertJob({ title: "Analyst", company: "Example", source: "manual", location: null, remote: "unknown",
+function addJob(company = "Example") {
+  return insertJob({ title: "Analyst", company, source: "manual", location: null, remote: "unknown",
     url: null, externalId: null, description: "Build the reporting pack." },
   { locationOk: true, prescore: null, filterReason: null, coverLetterRequested: null });
 }
+
+test("company matching sets new applications and keeps conversation overrides", () => {
+  assert.equal(defaultConversation("MCS Group (NI) Ltd."), "agency");
+  assert.equal(defaultConversation("Reed Exhibitions"), "employer");
+  assert.equal(defaultConversation(null), "employer");
+  const job = addJob("VANRATH");
+  addNote(job, "Contacted today");
+  assert.equal(getApplication(job)?.conversation, "agency");
+  setStatus(job, "applied", { conversation: "employer" });
+  setStatus(job, "screening");
+  assert.equal(getApplication(job)?.conversation, "employer");
+});
+
+test("document suggestions prefer the newest final, then the newest draft", () => {
+  const drafts = [{ status: "draft" }, { status: "draft" }] as const;
+  const finals = [{ status: "final" }, { status: "final" }] as const;
+  assert.equal(suggestedDocument([...drafts, ...finals]), finals[0]);
+  assert.equal(suggestedDocument([...drafts]), drafts[0]);
+  assert.equal(suggestedDocument([]), undefined);
+});
+
+test("preparing defers automatic snapshots until the board marks the application applied", () => {
+  const job = addJob();
+  const cv = masterCv(getCv().cv, getProfile());
+  const first = getDocument(createDocument(job, cv, null))!;
+  setStatus(job, "preparing", { submissions: { cv: { choice: `auto|${first.id}|${first.updatedAt}` } } });
+  assert.deepEqual(submittedDocuments(job), []);
+  const final = createDocument(job, cv, null);
+  updateDocument(final, cv, "final");
+  setStatus(job, "applied");
+  const [copy] = submittedDocuments(job);
+  assert.ok(copy.source === "document" && copy.id === final);
+});
+
+test("later status changes preserve an absent historical submitted copy", () => {
+  const job = addJob();
+  setStatus(job, "applied", { submissions: {} });
+  const draft = getDocument(createDocument(job, masterCv(getCv().cv, getProfile()), null))!;
+  const choice = `${draft.id}|${draft.updatedAt}`;
+  const clearDate = () => updateApplicationDetails(job, { appliedAt: null, method: null, nextAction: null, nextActionAt: null });
+  clearDate();
+  assert.equal(getApplication(job)?.appliedAt, null);
+  assert.equal(getApplication(job)?.submissionDefaultsUsed, true);
+  setStatus(job, "screening", { submissions: { cv: { choice: `auto|${choice}` } } });
+  clearDate();
+  setStatus(job, "applied");
+  assert.deepEqual(submittedDocuments(job), []);
+  setStatus(job, "applied", { submissions: { cv: { choice } } });
+  assert.equal(submittedDocuments(job).length, 1);
+});
+
+test("migration preserves historical submission gaps after the applied date was cleared", () => {
+  const applied = addJob();
+  setStatus(applied, "applied");
+  setStatus(applied, "preparing");
+  updateApplicationDetails(applied, { appliedAt: null, method: null, nextAction: null, nextActionAt: null });
+  const preparing = addJob();
+  setStatus(preparing, "preparing");
+  const details = { appliedAt: "2026-11-01", method: null, nextAction: null, nextActionAt: null };
+  updateApplicationDetails(preparing, details);
+  updateApplicationDetails(preparing, { ...details, appliedAt: null });
+  const laterDraft = getDocument(createDocument(preparing, masterCv(getCv().cv, getProfile()), null))!;
+  db().exec("ALTER TABLE applications DROP COLUMN submission_defaults_used; UPDATE schema_version SET version = 7");
+  db().close();
+  (globalThis as { __jobsDb?: unknown }).__jobsDb = undefined;
+  assert.equal(getApplication(applied)?.submissionDefaultsUsed, true);
+  setStatus(preparing, "applied");
+  assert.deepEqual(submittedDocuments(preparing), []);
+  const choice = `${laterDraft.id}|${laterDraft.updatedAt}`;
+  setStatus(preparing, "applied", { submissions: { cv: { choice } } });
+  const [saved] = submittedDocuments(preparing);
+  assert.ok(saved.source === "document" && saved.id === laterDraft.id);
+});
 
 test("preparation uses only confirmed submitted copies, with contact-free input and encrypted persistence", async () => {
   const job = addJob();
@@ -44,6 +118,13 @@ test("preparation uses only confirmed submitted copies, with contact-free input 
   assert.throws(() => setStatus(job, "screening", { submissions: { cover_letter: { choice } } }), /selected document/);
   assert.throws(() => setStatus(job, "screening", { submissions: { cv: { choice: documentId + "|older" } } }), /selected document/);
   setStatus(job, "applied", { submissions: { cv: { choice }, cover_letter: {choice:"paste", text:"Please consider my reporting experience."} } });
+  const staleDefaults = { cv: { choice: `auto|${choice}` }, cover_letter: { choice: `auto|${choice}` } };
+  const pinned = submittedDocuments(job);
+  setStatus(job, "applied", { submissions: staleDefaults });
+  assert.deepEqual(submittedDocuments(job), pinned);
+  setStatus(other, "preparing", { submissions: { cv: { choice: "remove" } } });
+  setStatus(other, "applied", { submissions: { cv: staleDefaults.cv } });
+  assert.deepEqual(submittedDocuments(other), []);
   sent.summary.text = "Unsubmitted later edit.";
   updateDocument(documentId, sent);
   deleteDocument(documentId);
@@ -125,7 +206,9 @@ test("a recruiter introduction leaves room for real vacancies and never implies 
   const call = saveImportedJob(record).id;
   setStatus(call, "screening", { conversation: "agency" });
   const count = applicationStats().totalApplied;
-  setStatus(call, "interviewing", { conversation: "employer" });
+  const draft = getDocument(createDocument(call, masterCv(getCv().cv, getProfile()), null))!;
+  setStatus(call, "interviewing", { conversation: "employer", submissions: { cv: { choice: `auto|${draft.id}|${draft.updatedAt}` } } });
+  assert.deepEqual(submittedDocuments(call), []);
   setStatus(call, "offer");
   assert.equal(getApplication(call)?.appliedAt, null);
   assert.equal(applicationStats().totalApplied, count);
@@ -145,6 +228,8 @@ test("a recruiter introduction leaves room for real vacancies and never implies 
   assert.ok(unscreenedCandidates(100).some(j => j.id === call));
   setStatus(call, "applied");
   assert.ok(getApplication(call)?.appliedAt);
+  const [submitted] = submittedDocuments(call);
+  assert.ok(submitted.source === "document" && submitted.id === draft.id);
   assert.equal(applicationStats().totalApplied, count + 1);
 });
 

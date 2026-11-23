@@ -203,6 +203,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     PRIMARY KEY (job_id, stage, conversation)
   );`);
   },
+  /* 8: keep application history when the editable applied date is cleared */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(applications)").all() as { name: string }[];
+    if (cols.some(c => c.name === "submission_defaults_used")) return;
+    // Older trackers did not log date edits or document removals. Preserve their submitted copies and gaps.
+    db.exec(`ALTER TABLE applications ADD COLUMN submission_defaults_used INTEGER NOT NULL DEFAULT 0;
+      UPDATE applications SET submission_defaults_used = 1;`);
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

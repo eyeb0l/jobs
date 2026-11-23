@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useActionState, useEffect, useRef, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { Button, Notice, cx } from "./ui";
 
@@ -46,15 +46,23 @@ export function ActionForm({
   children,
   className,
   resetOnSuccess,
+  refreshFieldsOnSuccess,
   messagePosition = "bottom",
 }: {
   action: (prev: ActionResult, fd: FormData) => Promise<ActionResult>;
   children: ReactNode;
   className?: string;
   resetOnSuccess?: boolean;
+  refreshFieldsOnSuccess?: boolean;
   messagePosition?: "top" | "bottom";
 }) {
-  const [state, formAction] = useActionState(action, null);
+  const [revision, setRevision] = useState(0);
+  async function saveAndRefresh(previous: ActionResult, data: FormData) {
+    const result = await action(previous, data);
+    if (result?.ok) setRevision(current => current + 1);
+    return result;
+  }
+  const [state, formAction] = useActionState(refreshFieldsOnSuccess ? saveAndRefresh : action, null);
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state?.ok && resetOnSuccess) ref.current?.reset();
@@ -65,9 +73,9 @@ export function ActionForm({
     </Notice>
   ) : null;
   return (
-    <form ref={ref} action={formAction} className={className}>
+    <form ref={ref} action={formAction} className={className} onReset={refreshFieldsOnSuccess ? e => e.preventDefault() : undefined}>
       {messagePosition === "top" && msg}
-      {children}
+      <Fragment key={revision}>{children}</Fragment>
       {messagePosition === "bottom" && msg}
     </form>
   );
