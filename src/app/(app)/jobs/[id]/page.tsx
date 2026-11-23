@@ -13,13 +13,14 @@ import {
 } from "@/app/actions/jobs";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
-import { SubmissionPicker } from "@/components/submission-picker";
+import { ApplicationFields } from "@/components/application-fields";
 import { isPreparationStage } from "@/lib/preparation";
 import { Preparation } from "@/components/preparation";
-import { submittedDocuments } from "@/lib/submissions";
+import { submissionRecords, suggestedDocument } from "@/lib/submissions";
 import { JobFields } from "@/components/job-form";
-import { Badge, Button, Card, Field, Input, Notice, ScoreChip, Select, Textarea, buttonClass } from "@/components/ui";
+import { Badge, Button, Card, Field, Input, Notice, ScoreChip, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
+import { defaultConversation } from "@/lib/application-defaults";
 import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
@@ -52,7 +53,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   if (!job) notFound();
   const app = getApplication(id);
   const docs = listDocuments(id);
-  const submitted = submittedDocuments(id);
+  const records = submissionRecords(id);
+  const submitted = records.filter(record => record.source !== "none");
   const m = job.match;
   const canMatch = aiAvailable("job_match");
   const canWrite = aiAvailable("cv_tailor");
@@ -322,36 +324,26 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <h2 className="font-semibold">Application</h2>
               {app && <Badge tone={statusTone(app.status)}>{APPLICATION_STATUSES[app.status]}</Badge>}
             </div>
-            <ActionForm action={setStatusAction} className="mt-4 flex flex-col gap-3">
+            <ActionForm key={job.id} action={setStatusAction} refreshFieldsOnSuccess className="mt-4 flex flex-col gap-3">
               <input type="hidden" name="id" value={job.id} />
-              <Field label="Status" htmlFor="status">
-                <Select id="status" name="status" defaultValue={app?.status ?? "applied"}>
-                  {Object.entries(APPLICATION_STATUSES).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Conversation with" htmlFor="conversation">
-                <Select id="conversation" name="conversation" defaultValue={app?.conversation ?? "employer"}>
-                  <option value="employer">Employer</option>
-                  <option value="agency">Recruitment agency</option>
-                </Select>
-              </Field>
-              <details className="text-sm">
-                <summary className="cursor-pointer">Submitted documents</summary>
-                <p className="my-3 text-muted">Choose the versions you sent or paste their wording. Saving keeps a copy for preparation.</p>
-                {(["cv", "cover_letter"] as const).map(kind => {
-                  const pinned = submitted.find(d => d.kind === kind);
-                  return <SubmissionPicker key={`${kind}:${pinned?.revision ?? ""}`}
-                    kind={kind} recorded={!!pinned} options={docs.filter(d => d.kind === kind).map(d => ({
+              <ApplicationFields
+                initialStatus={app?.status ?? "applied"} initialConversation={app?.conversation ?? defaultConversation(job.company)}
+                defaultsUsed={app?.submissionDefaultsUsed ?? false} source={job.source}
+                pickers={(["cv", "cover_letter"] as const).map(kind => {
+                  const record = records.find(d => d.kind === kind);
+                  const available = docs.filter(d => d.kind === kind);
+                  const suggested = !record && suggestedDocument(available);
+                  return {
+                    kind, recorded: !!record && record.source !== "none", omitted: record?.source === "none",
+                    revision: record?.source === "none" ? "none" : record?.revision ?? "",
+                    suggested: suggested ? `auto|${suggested.id}|${suggested.updatedAt}` : "",
+                    options: available.map(d => ({
                       value: `${d.id}|${d.updatedAt}`,
                       label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}` : "Cover letter", d.status,
                         formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), d.id.slice(-4)].join(" · "),
-                    }))} />;
-                })}
-              </details>
+                    })),
+                  };
+                })} />
               <SubmitButton variant={app ? "secondary" : "primary"} pendingText="Saving…">
                 {app ? "Update status" : "Track this application"}
               </SubmitButton>

@@ -1,10 +1,12 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
-import { recordSubmittedDocuments, type SubmissionSelection } from "./submissions";
+import { recordSubmittedDocuments, suggestedSelections, type SubmissionSelection } from "./submissions";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "./types";
 
-export type Conversation = "employer" | "agency";
+import { defaultConversation, recordsApplication, type Conversation } from "./application-defaults";
+
+export type { Conversation } from "./application-defaults";
 
 export interface Application {
   conversation: Conversation;
@@ -12,6 +14,7 @@ export interface Application {
   jobId: string;
   status: ApplicationStatus;
   appliedAt: string | null;
+  submissionDefaultsUsed: boolean;
   method: string | null;
   nextAction: string | null;
   nextActionAt: string | null;
@@ -34,6 +37,7 @@ interface AppRow {
   job_id: string;
   status: ApplicationStatus;
   applied_at: string | null;
+  submission_defaults_used: number;
   method: string | null;
   next_action: string | null;
   next_action_at: string | null;
@@ -49,6 +53,7 @@ function toApp(r: AppRow): Application {
     conversation: r.conversation,
     status: r.status,
     appliedAt: r.applied_at,
+    submissionDefaultsUsed: !!r.submission_defaults_used,
     method: r.method,
     nextAction: r.next_action,
     nextActionAt: r.next_action_at,
@@ -86,13 +91,17 @@ export function setStatus(jobId: string, status: ApplicationStatus, opts: { note
   tx(() => {
     const ts = now();
     let row = get<AppRow>("SELECT * FROM applications WHERE job_id = ?", jobId);
+    const job = get<{ company: string | null; source: string }>("SELECT company, source FROM jobs WHERE id = ?", jobId);
+    if (!job) throw new Error("Job not found.");
+    const conversation = opts.conversation ?? row?.conversation ?? defaultConversation(job.company);
     if (!row) {
       const id = newId();
       run(
-        "INSERT INTO applications (id, job_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO applications (id, job_id, status, conversation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
         id,
         jobId,
         status,
+        conversation,
         ts,
         ts,
       );
@@ -102,14 +111,12 @@ export function setStatus(jobId: string, status: ApplicationStatus, opts: { note
       run("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?", status, ts, row.id);
       addEvent(row.id, "status", status, null);
     }
-    const conversation = opts.conversation ?? row.conversation;
     if (conversation !== row.conversation) run("UPDATE applications SET conversation = ? WHERE id = ?", conversation, row.id);
-    if (opts.submissions) recordSubmittedDocuments(jobId, opts.submissions);
-    // A recruiter can introduce someone directly to an employer without an application.
-    const inferApplied = status === "applied" || (conversation === "employer" && status !== "preparing" &&
-      !get("SELECT 1 FROM jobs WHERE id = ? AND source = 'recruiter'", jobId));
-    const appliedAt = opts.appliedAt ?? (inferApplied && !row.applied_at ? ts : null);
-    if (appliedAt) run("UPDATE applications SET applied_at = ? WHERE id = ?", appliedAt, row.id);
+    const appliedAt = opts.appliedAt ?? (!row.applied_at && recordsApplication(status, conversation, job.source) ? ts : null);
+    const firstApplication = !row.submission_defaults_used && !!appliedAt;
+    const selections = opts.submissions ?? (firstApplication ? suggestedSelections(jobId) : undefined);
+    if (selections) recordSubmittedDocuments(jobId, selections, firstApplication);
+    if (appliedAt) run("UPDATE applications SET applied_at = ?, submission_defaults_used = 1 WHERE id = ?", appliedAt, row.id);
     if (opts.method) run("UPDATE applications SET method = ? WHERE id = ?", opts.method, row.id);
     if (opts.note?.trim()) addEvent(row.id, "note", null, opts.note.trim());
     // Default follow-up reminder: a week after applying.
@@ -140,9 +147,10 @@ export function addNote(jobId: string, note: string) {
 
 export function updateApplicationDetails(jobId: string, d: { nextAction: string | null; nextActionAt: string | null; appliedAt: string | null; method: string | null }) {
   run(
-    "UPDATE applications SET next_action = ?, next_action_at = ?, applied_at = ?, method = ?, updated_at = ? WHERE job_id = ?",
+    "UPDATE applications SET next_action = ?, next_action_at = ?, submission_defaults_used = (submission_defaults_used OR ? IS NOT NULL), applied_at = ?, method = ?, updated_at = ? WHERE job_id = ?",
     d.nextAction,
     d.nextActionAt,
+    d.appliedAt,
     d.appliedAt,
     d.method,
     now(),

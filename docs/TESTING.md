@@ -109,10 +109,10 @@ Use the pinned install above and an available worktree-local port.
 ```sh
 node --conditions=react-server --import tsx --test tests/unit/preparation.test.ts
 JOBS_DATA_DIR=.data/build JOBS_SCHEDULER=off JOBS_AI_PROVIDER=mock pnpm build
-E2E_BUILT=1 E2E_PORT=3387 E2E_ARTIFACT_DIR=artifacts/preparation-focused pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|conversation preparation:'
+E2E_BUILT=1 E2E_PORT=3387 E2E_ARTIFACT_DIR=artifacts/preparation-focused pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|conversation preparation:|application defaults:'
 ```
 
-`E2E_BUILT=1` lets Playwright start and stop the built app with mock AI and fresh data in `.data/e2e-3387`, including on machines where the development server repeatedly reloads. The test selects a submitted CV, pastes a cover letter, changes stage from the board, refreshes after correspondence, and prepares an unsolicited recruiter call at phone width. The desktop interview and phone recruiter screenshots are in `artifacts/preparation-focused/screens/`. Each test writes its browser health log to the artifact directory.
+`E2E_BUILT=1` lets Playwright start and stop the built app with mock AI and fresh data in `.data/e2e-3387`, including on machines where the development server repeatedly reloads. The test checks the suggested CV, cover letter and recruitment agency, saves the suggested CV with a pasted letter and employer override, and verifies an explicit document removal after reload. It also changes stage from the board, refreshes after correspondence, and prepares an unsolicited recruiter call at phone width. The expanded application form is captured at desktop and phone widths in the same screenshots directory. The desktop interview and phone recruiter screenshots are in `artifacts/preparation-focused/screens/`. Each test writes its browser health log to the artifact directory.
 
 ### Live sources (opt-in, real network)
 
