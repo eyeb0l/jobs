@@ -24,6 +24,8 @@ const config: NextConfig = {
   serverExternalPackages: ["playwright-core", "unpdf", "mammoth"],
   experimental: {
     agentUpgrade: "security",
+    // Reusing a development cache across isolated Playwright servers can loop Fast Refresh.
+    turbopackFileSystemCacheForDev: process.env.JOBS_DEV_CACHE !== "off",
     serverActions: { bodySizeLimit: "12mb", allowedOrigins },
   },
   async headers() {

@@ -8,6 +8,7 @@ import { decisionsAvailable, monthSpendUsd } from "@/lib/ai/client";
 import { DECISIONS_MODEL } from "@/lib/ai/models";
 import { requireAuth } from "@/lib/auth";
 import { isMockAI } from "@/lib/env";
+import { jobHref } from "@/lib/job-search";
 import { SCREEN_BLOCKER_CUTOFF } from "@/lib/jobs";
 import { MAX_BACKLOG_BATCH, backlogBatchJobs, getBacklogBatch, recentBacklogBatches, skippedJobs } from "@/lib/matching/backlog";
 import { getConfig } from "@/lib/settings";
@@ -21,27 +22,28 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
   const sp = await searchParams;
   const config = getConfig();
   const recent = recentBacklogBatches();
-  const batch = sp.batch ? getBacklogBatch(sp.batch) : recent[0] ?? null;
+  const batch = typeof sp.batch === "string" && sp.batch ? getBacklogBatch(sp.batch) : recent[0] ?? null;
   const jobs = batch ? backlogBatchJobs(batch) : [];
   const quoted = batch?.status === "quoted";
   const allResults = sp.results === "all";
+  const from = batch ? `/jobs/skipped?batch=${batch.id}${allResults ? "&results=all" : ""}` : "/jobs/skipped";
   const promising = jobs.filter((j) => j.screenScore !== null && j.screenScore >= config.ai.screen.minScore && (j.screenBlocker ?? 0) < SCREEN_BLOCKER_CUTOFF);
   const shown = quoted || allResults ? jobs : promising;
   const candidates = skippedJobs({ limit: MAX_BACKLOG_BATCH, q: "", includeClosed: false }).length;
 
   return (
     <div className="pb-16">
-      <Link href="/jobs" className="eyebrow mb-3 inline-block hover:text-ink">← Jobs</Link>
-      <PageHeader title="Review skipped vacancies" description="Give stored vacancies below the keyword gate a fresh look with the Decisions screen. You choose each batch before anything is spent." />
+      <Link href="/jobs" className="mb-3 inline-flex min-h-9 items-center text-sm font-medium text-accent hover:underline">← Jobs</Link>
+      <PageHeader title="Review skipped vacancies" description="Review jobs that fell below your keyword threshold. Choose a batch and see the estimated cost before you confirm." />
       <Notice className="mt-6">
         These are estimated suitability scores, not confirmed matches or verified qualifications. Vacancy availability has not been checked.
         Review the original advert and your documented eligibility before deciding to apply. Screening saves results here; full assessment is a separate manual action on each job.
       </Notice>
 
-      <details open={!batch} className="mt-6">
+      <details open={!batch} className="panel my-6 px-5 py-4 [&_section]:pb-1">
         <summary className="cursor-pointer text-[1.15rem] font-semibold">{batch ? "Choose another batch" : "Choose a batch"}</summary>
         <Section>
-          <p className="mb-4 text-[0.9rem] text-muted">{candidates}{candidates === MAX_BACKLOG_BATCH ? "+" : ""} unscreened jobs without a past closing date are ready to review.</p>
+          <p className="mb-4 text-[0.9rem] text-muted">{candidates}{candidates === MAX_BACKLOG_BATCH ? "+" : ""} unscreened {candidates === 1 ? "job" : "jobs"} without a past closing date {candidates === 1 ? "is" : "are"} ready to review.</p>
           <details className="mb-4 max-w-3xl text-[0.9rem] text-muted"><summary className="cursor-pointer">Which jobs are included?</summary><p className="mt-2">
             Uses stored keyword scores below today’s gate ({config.ai.minPrescoreForAI}). Historical gate settings were not recorded, so this identifies likely skips.
             Only fetched jobs still marked new, within the stored location filter, without an assessment or application are included.
@@ -102,10 +104,10 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
           {shown.length ? (
             <ul className="divide-y divide-line">
               {[...shown].sort((a, b) => (b.screenScore ?? -1) - (a.screenScore ?? -1)).map((job) => (
-                <li key={job.id} className="py-5" data-testid="backlog-job">
+                <li key={job.id} className="py-6" data-testid="backlog-job">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <Link href={`/jobs/${job.id}`} className="text-[1.05rem] font-semibold hover:underline">{job.title}</Link>
+                      <Link href={jobHref(job.id, from)} className="text-[1.05rem] font-semibold hover:underline">{job.title}</Link>
                       <p className="mt-1 text-[0.9rem] text-muted">{job.company ?? "Employer not recorded"} · {job.location ?? "Location not recorded"} · {REMOTE_LABEL[job.remote] ?? "Work mode unknown"}{job.contractType ? ` · ${job.contractType}` : ""}</p>
                     </div>
                     <Badge tone={job.screenScore === null ? "outline" : "accent"}>{job.screenScore === null ? "Not screened" : `AI screen estimate ${job.screenScore}/100`}</Badge>
@@ -122,7 +124,7 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
                   {job.screenError && <p className="mt-2 text-[0.88rem] text-bad">Screen failed: {job.screenError}</p>}
                   {job.screenedAt && <p className="mt-1 text-[0.8rem] text-faint">Screened {formatDate(job.screenedAt)} · {job.screenModel}</p>}
                   <div className="mt-3 flex flex-wrap items-center gap-4 text-[0.88rem]">
-                    <Link href={`/jobs/${job.id}`} className="underline">Review details and assess fit</Link>
+                    <Link href={jobHref(job.id, from)} className="underline">Review details and assess fit</Link>
                     {job.url ? <a href={job.url} target="_blank" rel="noopener noreferrer" className="underline">Original advert ↗</a> : <span className="text-muted">Original link not recorded</span>}
                     {!quoted && <form action={triageAction}><input type="hidden" name="id" value={job.id} /><input type="hidden" name="triage" value={job.triage === "saved" ? "new" : "saved"} /><Button variant="secondary" size="sm">{job.triage === "saved" ? "Saved" : "Save"}</Button></form>}
                   </div>

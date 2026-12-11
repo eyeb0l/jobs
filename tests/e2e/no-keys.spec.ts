@@ -1,0 +1,46 @@
+import { expect, PASSPHRASE, shot, test } from "./helpers";
+
+test("first run without API keys: save CV facts and a pasted advert, then track preparation", async ({ page }, info) => {
+  await page.goto("/setup");
+  await page.getByLabel("Passphrase", { exact: true }).fill(PASSPHRASE);
+  await page.getByLabel("Confirm passphrase").fill(PASSPHRASE);
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByText(/Add an API key in Settings to read it automatically/)).toBeVisible();
+  await page.getByText("…or paste the text").click();
+  await page.getByLabel("Paste CV text").fill("Software quality specialist. Tested a new service with keyboard users and recorded which tasks they could complete.");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect(page.getByText(/CV stored securely/)).toBeVisible();
+  await page.getByLabel("Add skills").fill("Usability testing");
+  await page.getByRole("button", { name: "Save facts" }).click();
+  await expect(page.getByText("Fact base saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Remove Usability testing" })).toBeVisible();
+
+  await page.goto("/jobs/new?method=paste");
+  await expect(page.getByText(/Enter the title yourself/)).toBeVisible();
+  await page.getByLabel("Job title").fill("Service designer");
+  await page.getByLabel("Employer (optional)").fill("Civic Studio");
+  const advert = "Design a service with the public. Test the prototype with keyboard users.";
+  await page.getByLabel("Advert text").fill(advert);
+  await shot(page, "paste", info.project.name);
+  await page.getByRole("button", { name: "Add job", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Service designer" })).toBeVisible();
+  await expect(page.getByText(advert, { exact: true }).filter({ visible: true })).toBeVisible();
+  await page.getByText("Edit details", { exact: true }).click();
+  await expect(page.getByLabel("Advert text")).toHaveValue(advert);
+  await expect(page.getByLabel("Employer", { exact: true })).toHaveValue("Civic Studio");
+  await page.getByText("Edit details", { exact: true }).click();
+  await expect(page.getByRole("button", { name: "Tailor my CV" })).toBeDisabled();
+  await page.getByRole("link", { name: "track your progress" }).click();
+  await expect(page).toHaveURL(/#application-settings$/);
+  const status = page.getByLabel("Status", { exact: true });
+  await expect(status).toBeInViewport();
+  await expect(status).toHaveAccessibleDescription(/Choose Preparing if you haven’t applied/);
+  await status.selectOption("preparing");
+  await page.getByRole("button", { name: "Track this application" }).click();
+  await expect(page.getByText("Marked as preparing.")).toBeVisible();
+  await expect(page.getByLabel("Applied on")).toHaveValue("");
+  await page.goto("/applications");
+  await expect(page.getByRole("link", { name: "Service designer" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status for Service designer", exact: true })).toHaveValue("preparing");
+});

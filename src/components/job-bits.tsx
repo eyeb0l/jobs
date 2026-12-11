@@ -1,11 +1,14 @@
-import { Bookmark, BookmarkCheck, MapPin, X } from "lucide-react";
+import { CalendarDays, MapPin, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { triageAction } from "@/app/actions/jobs";
+import { fetchNowAction } from "@/app/actions/jobs";
+import { jobHref, withJobList } from "@/lib/job-search";
 import type { Job } from "@/lib/jobs";
 import { SOURCE_LABELS } from "@/lib/sources";
-import { formatGBP, relativeDays } from "@/lib/text";
+import { formatDate, formatGBP, relativeDays, ukDate } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
-import { Badge, ScoreChip, cx } from "./ui";
+import { ActionForm, SubmitButton } from "./forms";
+import { TriageButtons } from "./triage";
+import { Badge, LinkButton, ScoreChip, cx } from "./ui";
 
 export function salaryLabel(j: Pick<Job, "salaryMin" | "salaryMax" | "salaryText" | "salaryCurrency" | "salaryPeriod">): string | null {
   if (j.salaryText) return j.salaryText;
@@ -27,58 +30,60 @@ export function statusTone(s: string | null) {
   return "neutral" as const;
 }
 
-export function JobRow({ job, rankShift }: { job: Job; rankShift?: number }) {
+export function JobActions({ from }: { from: string }) {
+  return (
+    <>
+      <LinkButton href={withJobList("/jobs/new", from)} className="max-sm:px-3"><Plus size={17} aria-hidden /> Add job</LinkButton>
+      <ActionForm action={fetchNowAction} className="contents">
+        <SubmitButton pendingText="Fetching…" className="max-sm:px-3"><RefreshCw size={16} aria-hidden /> Fetch new jobs</SubmitButton>
+      </ActionForm>
+    </>
+  );
+}
+
+export function ClosingDate({ date }: { date: string }) {
+  const closing = new Date(date);
+  if (Number.isNaN(closing.getTime())) return null;
+  const today = ukDate();
+  const day = ukDate(closing);
+  return (
+    <span className={cx("inline-flex items-center gap-1", day <= today && "font-medium text-warn")}>
+      <CalendarDays size={14} aria-hidden />
+      {day === today ? "Closes today" : `${day < today ? "Closing date passed" : "Closes"} ${formatDate(date, { day: "numeric", month: "short" })}`}
+    </span>
+  );
+}
+
+export function JobRow({ job, rankShift, from }: { job: Job; rankShift?: number; from: string }) {
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
+  const workMode = REMOTE_LABEL[job.remote];
   return (
-    <li className="group relative flex gap-4 border-b border-line py-5 last:border-b-0">
-      <ScoreChip score={score} estimated={job.matchScore === null && score !== null} />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link href={`/jobs/${job.id}`} className="text-[1.02rem] font-semibold leading-snug tracking-[-0.005em] after:absolute after:inset-0 hover:underline">
-            {job.title}
-          </Link>
-          {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}
-          {job.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.88rem] text-muted">
-          {job.company && <span className="text-ink-2">{job.company}</span>}
-          {job.location && (
-            <span className="inline-flex items-center gap-1">
-              <MapPin size={13} aria-hidden />
-              {job.location}
-            </span>
-          )}
-          {REMOTE_LABEL[job.remote] && <span>{REMOTE_LABEL[job.remote]}</span>}
-          {salary && <span>{salary}</span>}
-        </div>
-        <div className="mt-1.5 text-[0.8rem] text-faint">
-          {SOURCE_LABELS[job.source] ?? job.source} · {relativeDays(job.postedAt ?? job.createdAt)}
-          {!!rankShift && <span className="text-ink-2"> · Adaptive {rankShift > 0 ? "+" : ""}{rankShift.toFixed(1)} pts</span>}
-          {job.closingDate && ` · closes ${new Date(job.closingDate).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`}
-        </div>
+    <li className="group relative grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 p-3 hover:bg-accent-soft/35 sm:gap-x-4 sm:px-5 sm:py-4">
+      <div className="sm:row-span-2">
+        <ScoreChip score={score} estimated={job.matchScore === null && score !== null} />
       </div>
-      <div className="relative z-10 flex shrink-0 items-start gap-1">
-        <form action={triageAction}>
-          <input type="hidden" name="id" value={job.id} />
-          <input type="hidden" name="triage" value={job.triage === "saved" ? "new" : "saved"} />
-          <button
-            className={cx("rounded-[6px] p-2 hover:bg-sunken", job.triage === "saved" ? "text-ink" : "text-faint hover:text-ink")}
-            aria-label={job.triage === "saved" ? `Unsave ${job.title}` : `Save ${job.title}`}
-            title={job.triage === "saved" ? "Saved" : "Save"}
-          >
-            {job.triage === "saved" ? <BookmarkCheck size={18} /> : <Bookmark size={18} />}
-          </button>
-        </form>
-        {job.triage !== "dismissed" && !job.applicationStatus && (
-          <form action={triageAction}>
-            <input type="hidden" name="id" value={job.id} />
-            <input type="hidden" name="triage" value="dismissed" />
-            <button className="rounded-[6px] p-2 text-faint hover:bg-sunken hover:text-ink" aria-label={`Dismiss ${job.title}`} title="Not for me">
-              <X size={18} />
-            </button>
-          </form>
-        )}
+      <div className="min-w-0 max-sm:col-span-2">
+        <Link href={jobHref(job.id, from)} className="text-[1.05rem] font-semibold leading-snug tracking-[-0.01em] after:absolute after:inset-0 hover:text-accent hover:underline">
+          <span className="max-sm:line-clamp-3">{job.title}</span>
+        </Link>
+        {job.company && <div className="mt-0.5 text-[0.92rem] text-ink-2">{job.company}</div>}
+      </div>
+      <div className="max-sm:col-start-3 max-sm:row-start-2 sm:row-span-2">
+        <TriageButtons id={job.id} title={job.title} triage={job.triage} updatedAt={job.updatedAt} tracked={!!job.applicationStatus} />
+      </div>
+      <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.855rem] text-muted max-sm:col-start-1 max-sm:row-start-2 max-sm:self-center sm:col-span-1">
+        {job.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{job.location}</span>}
+        {workMode && !job.location?.toLowerCase().includes(workMode.toLowerCase()) && <span>{workMode}</span>}
+        {salary && <span className="font-medium text-ink-2">{salary}</span>}
+        {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}
+        {job.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
+        {job.triage === "dismissed" && <Badge>Dismissed</Badge>}
+        {job.closingDate && <ClosingDate date={job.closingDate} />}
+        {!!rankShift && <span className="text-accent">Adaptive {rankShift > 0 ? "+" : ""}{rankShift.toFixed(1)} pts</span>}
+        <span className="text-[0.8rem] text-faint sm:ml-auto">
+          {SOURCE_LABELS[job.source] ?? job.source} · {relativeDays(job.postedAt ?? job.createdAt)}
+        </span>
       </div>
     </li>
   );

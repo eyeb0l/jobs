@@ -2,6 +2,7 @@ import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
 import { recordSubmittedDocuments, suggestedSelections, type SubmissionSelection } from "./submissions";
+import { ukDate } from "./text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "./types";
 
 import { defaultConversation, recordsApplication, type Conversation } from "./application-defaults";
@@ -124,7 +125,7 @@ export function setStatus(jobId: string, status: ApplicationStatus, opts: { note
       run(
         "UPDATE applications SET next_action = ?, next_action_at = ? WHERE id = ?",
         "Follow up if no reply",
-        new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10),
+        new Date(Date.parse(ukDate()) + 7 * 86400_000).toISOString().slice(0, 10),
         row.id,
       );
     }
@@ -178,19 +179,23 @@ export function listApplications(): ApplicationListItem[] {
   ).map((r) => ({ ...toApp(r), title: r.title, company: r.company, location: r.location, matchScore: r.match_score, closingDate: r.closing_date }));
 }
 
+export function recentApplicationCutoff() {
+  return new Date(Date.now() - 7 * 86400_000).toISOString();
+}
+
 export function applicationStats() {
   const byStatus = Object.fromEntries(
     all<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM applications GROUP BY status").map((r) => [r.status, r.n]),
   ) as Partial<Record<ApplicationStatus, number>>;
-  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const weekAgo = recentApplicationCutoff();
   const appliedThisWeek = get<{ n: number }>("SELECT COUNT(*) AS n FROM applications WHERE applied_at >= ?", weekAgo)?.n ?? 0;
   const totalApplied = get<{ n: number }>("SELECT COUNT(*) AS n FROM applications WHERE applied_at IS NOT NULL")?.n ?? 0;
   return { byStatus, appliedThisWeek, totalApplied };
 }
 
 export function upcomingActions(limit = 6) {
-  return all<{ job_id: string; title: string; company: string | null; next_action: string; next_action_at: string; status: ApplicationStatus }>(
-    `SELECT a.job_id, j.title, j.company, a.next_action, a.next_action_at, a.status
+  return all<{ job_id: string; title: string; company: string | null; next_action: string | null; next_action_at: string; status: ApplicationStatus; total: number }>(
+    `SELECT a.job_id, j.title, j.company, a.next_action, a.next_action_at, a.status, COUNT(*) OVER () AS total
      FROM applications a JOIN jobs j ON j.id = a.job_id
      WHERE a.next_action_at IS NOT NULL ORDER BY a.next_action_at ASC LIMIT ?`,
     limit,

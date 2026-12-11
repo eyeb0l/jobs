@@ -41,5 +41,6 @@ export async function login(page: Page) {
 export async function shot(page: Page, name: string, project: string) {
   const dir = process.env.E2E_ARTIFACT_DIR || "test-results";
   fs.mkdirSync(`${dir}/screens`, { recursive: true });
-  await page.screenshot({ path: `${dir}/screens/${project}-${name}.png`, fullPage: true });
+  // Playwright's default hides carets with inline styles, which can race React hydration.
+  await page.screenshot({ path: `${dir}/screens/${project}-${name}.png`, fullPage: true, caret: "initial" });
 }

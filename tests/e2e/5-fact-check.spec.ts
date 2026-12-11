@@ -62,6 +62,7 @@ test("fact-check: Leicester completion and voluntary experience in document revi
     await page.getByLabel("Profile", { exact: true }).fill("I graduated with a First Class Honours Law with Criminology LLB from the University of Leicester in 2026.");
     await expect(page.getByRole("button", { name: "Mark final" })).toBeEnabled();
     await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
     await expect(page.getByText("Unsaved changes")).toHaveCount(0);
     await page.reload();
     await expect(page.getByLabel("Volunteer bullet 1", { exact: true })).toHaveValue(/Prepared publications.*helped with events/);

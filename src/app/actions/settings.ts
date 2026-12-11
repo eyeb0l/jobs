@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { createApiToken, listApiTokens, revokeApiToken, setTokenAutofill } from "@/lib/api-tokens";
 import { requireAuth } from "@/lib/auth";
 import { TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
+import { isMockAI } from "@/lib/env";
 import { getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
 import { cleanSlug } from "@/lib/sources/ats";
 import type { ActionResult } from "@/components/forms";
@@ -16,14 +17,19 @@ const list = (v: FormDataEntryValue | null) =>
     .split(/[\n,]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-const num = (fd: FormData, k: string, fallback: number) => {
-  const n = Number(String(fd.get(k) ?? "").trim());
-  return Number.isFinite(n) ? n : fallback;
+// ConfigSchema enforces the same ranges as the inputs. An empty value must
+// never become 0, especially when 0 removes the spending limit.
+const num = (fd: FormData, k: string) => {
+  const raw = String(fd.get(k) ?? "").trim();
+  return raw ? Number(raw) : NaN;
 };
 
 export async function saveKeysAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const names: SecretName[] = ["openai_api_key", "anthropic_api_key", "adzuna_app_key", "reed_api_key"];
+  if (names.some(n => fd.get(`clear_${n}`) === "on" && String(fd.get(n) ?? "").trim())) {
+    return r(false, "Choose either a replacement key or removal for each provider.");
+  }
   let changed = 0;
   for (const n of names) {
     const v = String(fd.get(n) ?? "").trim();
@@ -41,26 +47,34 @@ export async function saveKeysAction(_: ActionResult, fd: FormData): Promise<Act
 
 export async function saveAiAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
+  if (!Number.isFinite(num(fd, "monthlyBudgetUsd")) || num(fd, "monthlyBudgetUsd") < 0) {
+    return r(false, "Enter a monthly budget in USD, or enter 0 for no limit.");
+  }
+  for (const t of Object.keys(TASKS) as Task[]) {
+    if (fd.get(`model_${t}`) !== "__custom") continue;
+    const id = String(fd.get(`custom_${t}`) ?? "").trim();
+    if (!id || !modelInfo(id).efforts.length) return r(false, `Choose a writing model for “${TASKS[t].label}”.`);
+  }
   try {
     saveConfig((c) => {
       for (const t of Object.keys(TASKS) as Task[]) {
         const model = String(fd.get(`model_${t}`) ?? "").trim() || c.ai.routes[t].model;
         const custom = String(fd.get(`custom_${t}`) ?? "").trim();
-        const chosen = model === "__custom" ? custom || c.ai.routes[t].model : model;
-        let effort = String(fd.get(`effort_${t}`) ?? c.ai.routes[t].effort) as Effort;
-        if (!modelInfo(chosen).efforts.includes(effort)) effort = modelInfo(chosen).efforts.includes("medium") ? "medium" : modelInfo(chosen).efforts[0]!;
+        const chosen = model === "__custom" ? custom : model;
+        const effort = String(fd.get(`effort_${t}`) ?? c.ai.routes[t].effort) as Effort;
+        if (!modelInfo(chosen).efforts.includes(effort)) throw new Error("Unsupported reasoning effort");
         c.ai.routes[t] = { model: chosen, effort };
       }
       c.ai.autoScore = fd.get("autoScore") === "on";
       c.ai.autoVerify = fd.get("autoVerify") === "on";
-      c.ai.maxAutoScorePerRun = Math.round(Math.max(0, Math.min(200, num(fd, "maxAutoScorePerRun", c.ai.maxAutoScorePerRun))));
-      c.ai.minPrescoreForAI = Math.max(0, Math.min(100, num(fd, "minPrescoreForAI", c.ai.minPrescoreForAI)));
+      c.ai.maxAutoScorePerRun = num(fd, "maxAutoScorePerRun");
+      c.ai.minPrescoreForAI = num(fd, "minPrescoreForAI");
       c.ai.screen.enabled = fd.get("screenEnabled") === "on";
-      c.ai.screen.minScore = Math.max(0, Math.min(100, num(fd, "screenMinScore", c.ai.screen.minScore)));
-      c.ai.monthlyBudgetUsd = Math.max(0, num(fd, "monthlyBudgetUsd", c.ai.monthlyBudgetUsd));
+      c.ai.screen.minScore = num(fd, "screenMinScore");
+      c.ai.monthlyBudgetUsd = num(fd, "monthlyBudgetUsd");
     });
   } catch {
-    return r(false, "Some values weren't valid.");
+    return r(false, "Check your models, reasoning effort, limits and scores.");
   }
   revalidatePath("/settings");
   return r(true, "AI settings saved.");
@@ -68,6 +82,7 @@ export async function saveAiAction(_: ActionResult, fd: FormData): Promise<Actio
 
 export async function testKeysAction(_: ActionResult): Promise<ActionResult> {
   await requireAuth();
+  if (isMockAI()) return r(false, "Key testing is unavailable in test mode.");
   const routes = getConfig().ai.routes;
   const models = [...new Set(Object.values(routes).map((x) => x.model))];
   const results: string[] = [];
@@ -96,12 +111,14 @@ export async function testKeysAction(_: ActionResult): Promise<ActionResult> {
 
 export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
+  const keywords = [...new Set(list(fd.get("keywords")))];
+  if (keywords.length > 8) return r(false, "Enter up to 8 search keywords. Only the first 6 are used per fetch.");
   try {
     saveConfig((c) => {
-      c.search.keywords = list(fd.get("keywords")).slice(0, 8);
+      c.search.keywords = keywords;
       c.search.location = String(fd.get("location") ?? "").trim() || "Belfast";
-      c.search.radiusMiles = Math.round(Math.max(0, Math.min(200, num(fd, "radiusMiles", c.search.radiusMiles))));
-      c.search.maxAgeDays = Math.round(Math.max(1, Math.min(90, num(fd, "maxAgeDays", c.search.maxAgeDays))));
+      c.search.radiusMiles = num(fd, "radiusMiles");
+      c.search.maxAgeDays = num(fd, "maxAgeDays");
       c.search.includeRemote = fd.get("includeRemote") === "on";
       c.search.includeROI = fd.get("includeROI") === "on";
       c.sources.adzuna = { enabled: fd.get("adzuna") === "on", appId: String(fd.get("adzunaAppId") ?? "").trim() };
@@ -113,24 +130,24 @@ export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<
         c.sources[k] = { enabled: fd.get(k) === "on", boards: [...new Set(boards)].slice(0, 50) };
       }
       c.schedule.enabled = fd.get("scheduleEnabled") === "on";
-      c.schedule.intervalHours = Math.round(Math.max(1, Math.min(168, num(fd, "intervalHours", c.schedule.intervalHours))));
+      c.schedule.intervalHours = num(fd, "intervalHours");
     });
   } catch {
-    return r(false, "Some values weren't valid.");
+    return r(false, "Check the search radius, age of listings and schedule interval.");
   }
   revalidatePath("/settings");
   return r(true, "Sources saved.");
 }
 
-export type TokenResult = { ok: boolean; message?: string; token?: string; name?: string; autofill?: boolean; at?: number } | null;
+export type TokenResult = { ok: boolean; message?: string; id?: string; token?: string; name?: string; autofill?: boolean; at?: number } | null;
 
 export async function createExtensionTokenAction(_: TokenResult, fd: FormData): Promise<TokenResult> {
   await requireAuth();
   const name = String(fd.get("name") ?? "").trim() || "Chrome";
   if (listApiTokens().length >= 20) return { ok: false, message: "Disconnect a browser you no longer use first.", at: Date.now() };
-  const { token } = createApiToken(name, { autofill: fd.get("autofill") === "on" });
+  const { id, token } = createApiToken(name, { autofill: fd.get("autofill") === "on" });
   revalidatePath("/settings");
-  return { ok: true, token, name, autofill: fd.get("autofill") === "on", at: Date.now() };
+  return { ok: true, id, token, name, autofill: fd.get("autofill") === "on", at: Date.now() };
 }
 
 export async function setExtensionAutofillAction(fd: FormData) {

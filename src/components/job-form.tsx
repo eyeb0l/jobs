@@ -1,17 +1,18 @@
 import type { Job } from "@/lib/jobs";
+import { dateInput } from "@/lib/text";
 import { Field, Input, Select, Textarea } from "./ui";
 
 export function JobFields({ job }: { job?: Partial<Job> }) {
   return (
     <div className="grid gap-5 sm:grid-cols-2">
       <Field label="Job title" htmlFor="title" className="sm:col-span-2">
-        <Input id="title" name="title" required defaultValue={job?.title} />
+        <Input id="title" name="title" maxLength={300} required defaultValue={job?.title} />
       </Field>
       <Field label="Employer" htmlFor="company">
-        <Input id="company" name="company" defaultValue={job?.company ?? ""} />
+        <Input id="company" name="company" maxLength={200} defaultValue={job?.company ?? ""} />
       </Field>
       <Field label="Location" htmlFor="location">
-        <Input id="location" name="location" defaultValue={job?.location ?? ""} placeholder="Belfast" />
+        <Input id="location" name="location" maxLength={300} defaultValue={job?.location ?? ""} placeholder="Belfast" />
       </Field>
       <Field label="Work mode" htmlFor="remote">
         <Select id="remote" name="remote" defaultValue={job?.remote ?? "unknown"}>
@@ -28,13 +29,13 @@ export function JobFields({ job }: { job?: Partial<Job> }) {
         <Input id="contractType" name="contractType" defaultValue={job?.contractType ?? ""} placeholder="Permanent, full time" />
       </Field>
       <Field label="Closing date" htmlFor="closingDate">
-        <Input id="closingDate" name="closingDate" type="date" defaultValue={job?.closingDate?.slice(0, 10) ?? ""} />
+        <Input id="closingDate" name="closingDate" type="date" defaultValue={dateInput(job?.closingDate)} />
       </Field>
       <Field label="Link to advert" htmlFor="url" className="sm:col-span-2">
         <Input id="url" name="url" type="url" defaultValue={job?.url ?? ""} placeholder="https://" />
       </Field>
       <Field label="Advert text" htmlFor="description" className="sm:col-span-2" hint="The fuller the description, the better the assessment and tailoring.">
-        <Textarea id="description" name="description" rows={12} defaultValue={job?.description ?? ""} />
+        <Textarea id="description" name="description" maxLength={60000} rows={12} defaultValue={job?.description ?? ""} />
       </Field>
     </div>
   );

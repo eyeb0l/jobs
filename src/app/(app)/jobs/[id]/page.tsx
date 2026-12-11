@@ -1,4 +1,5 @@
-import { AlertTriangle, ArrowUpRight, Check, CircleDashed, FileText, Mail, Sparkles } from "lucide-react";
+import { requireAuth } from "@/lib/auth";
+import { AlertTriangle, ArrowLeft, ArrowUpRight, Bookmark, BookmarkCheck, Check, CircleDashed, FileText, Mail, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -11,27 +12,29 @@ import {
   updateAppDetailsAction,
   updateJobAction,
 } from "@/app/actions/jobs";
-import { ActionForm, SubmitButton } from "@/components/forms";
-import { REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
+import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
+import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
 import { isPreparationStage } from "@/lib/preparation";
 import { Preparation } from "@/components/preparation";
 import { submissionRecords, suggestedDocument } from "@/lib/submissions";
 import { JobFields } from "@/components/job-form";
-import { Badge, Button, Card, Field, Input, Notice, ScoreChip, Textarea, buttonClass } from "@/components/ui";
+import { Badge, Card, Field, Input, Notice, ScoreChip, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { defaultConversation } from "@/lib/application-defaults";
 import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
+import { jobBackLink, withJobList } from "@/lib/job-search";
 import { getJob } from "@/lib/jobs";
 import { VERDICT_LABELS, type ScreenResult } from "@/lib/matching/schema";
 import { getCv } from "@/lib/profile";
 import { SOURCE_LABELS } from "@/lib/sources";
-import { formatDate, relativeDays } from "@/lib/text";
+import { dateInput, formatDate, relativeDays } from "@/lib/text";
 import { APPLICATION_STATUSES, cvIsEmpty, type ApplicationStatus } from "@/lib/types";
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  await requireAuth();
   const job = getJob((await params).id);
   return { title: job ? job.title : "Job" };
 }
@@ -46,9 +49,11 @@ function screenSummary(screen: ScreenResult | null, blocker: number | null): str
   return `${likely}${warning}. An AI assessment explains how your CV lines up.`;
 }
 
-export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string }> }) {
+export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string; existing?: string; from?: string }> }) {
+  await requireAuth();
   const { id } = await params;
-  const { added } = await searchParams;
+  const { added, existing, from } = await searchParams;
+  const back = jobBackLink(from);
   const job = getJob(id);
   if (!job) notFound();
   const app = getApplication(id);
@@ -58,17 +63,24 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const m = job.match;
   const canMatch = aiAvailable("job_match");
   const canWrite = aiAvailable("cv_tailor");
+  const canWriteLetter = aiAvailable("cover_letter");
   const hasCv = !cvIsEmpty(getCv().cv);
   const salary = salaryLabel(job);
 
   return (
     <div className="pb-16">
-      <div className="eyebrow mb-3">
-        <Link href="/jobs" className="hover:text-ink">
-          ← Jobs
-        </Link>
-      </div>
-      {added && <Notice tone="good" className="mb-6">Job added. Check the details below, then tailor your CV when you're ready.</Notice>}
+      <Link href={back.href} className="mb-3 inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-accent hover:underline">
+        <ArrowLeft size={16} aria-hidden /> {back.label}
+      </Link>
+      {existing && <Notice className="mb-6">This job is already in your list. Your existing record is shown below.</Notice>}
+      {added && !app && (
+        <Notice tone="good" className="mb-6">
+          Job added. <a href="#advert-h" className="underline">Check the advert</a> or{" "}
+          {canWrite && hasCv
+            ? <a href="#documents" className="underline">tailor your CV</a>
+            : <a href="#application-settings" className="underline">track your progress</a>}.
+        </Notice>
+      )}
       {job.screenReviewOnly && (
         <Notice className="mb-6">
           <Link href="/jobs/skipped" className="underline">Skipped-vacancy review</Link>: suitability scores are AI estimates, not verified qualifications or eligibility.
@@ -82,42 +94,59 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.95rem] text-muted">
             {job.company && <span className="font-medium text-ink-2">{job.company}</span>}
             {job.location && <span>{job.location}</span>}
-            {REMOTE_LABEL[job.remote] && <Badge>{REMOTE_LABEL[job.remote]}</Badge>}
+            {REMOTE_LABEL[job.remote] && !job.location?.toLowerCase().includes(REMOTE_LABEL[job.remote].toLowerCase()) && <Badge>{REMOTE_LABEL[job.remote]}</Badge>}
             {salary && <span>{salary}</span>}
             {job.contractType && <span>{job.contractType}</span>}
           </div>
-          <div className="mt-2 text-[0.82rem] text-faint">
-            {SOURCE_LABELS[job.source] ?? job.source}
-            {job.postedAt && ` · posted ${relativeDays(job.postedAt)}`}
-            {job.closingDate && ` · closes ${formatDate(job.closingDate)}`}
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.85rem] text-muted">
+            <span>{SOURCE_LABELS[job.source] ?? job.source}</span>
+            {job.postedAt && <span>Posted {relativeDays(job.postedAt)}</span>}
+            {job.closingDate && <ClosingDate date={job.closingDate} />}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
           {(job.applyUrl || job.url) && (
-            <a href={job.applyUrl || job.url!} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
+            <a href={job.url || job.applyUrl!} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
               View advert <ArrowUpRight size={15} aria-hidden />
+            </a>
+          )}
+          {job.applyUrl && job.url && job.applyUrl !== job.url && (
+            <a href={job.applyUrl} target="_blank" rel="noopener noreferrer" className={buttonClass("secondary")}>
+              Application page <ArrowUpRight size={15} aria-hidden />
             </a>
           )}
           <form action={triageAction}>
             <input type="hidden" name="id" value={job.id} />
             <input type="hidden" name="triage" value={job.triage === "saved" ? "new" : "saved"} />
-            <Button variant={job.triage === "saved" ? "secondary" : "primary"}>{job.triage === "saved" ? "Saved" : "Save"}</Button>
+            <SubmitButton variant={job.triage === "saved" ? "secondary" : "primary"} title={job.triage === "saved" ? "Remove from saved" : "Save job"}>
+              {job.triage === "saved" ? <><BookmarkCheck size={16} aria-hidden /> Saved</> : <><Bookmark size={16} aria-hidden /> Save</>}
+            </SubmitButton>
           </form>
-          {job.triage !== "dismissed" ? (
+          {job.triage === "dismissed" ? (
+            <form action={triageAction}>
+              <input type="hidden" name="id" value={job.id} />
+              <input type="hidden" name="triage" value="new" />
+              <SubmitButton variant="secondary">Restore</SubmitButton>
+            </form>
+          ) : !app && (
             <form action={triageAction}>
               <input type="hidden" name="id" value={job.id} />
               <input type="hidden" name="triage" value="dismissed" />
-              <Button variant="ghost">Not for me</Button>
+              <SubmitButton variant="ghost">Not for me</SubmitButton>
             </form>
-          ) : (
-            <Badge tone="outline" className="self-center">
-              Dismissed
-            </Badge>
           )}
         </div>
       </header>
 
-      <div className="mt-8 grid gap-10 lg:grid-cols-[1fr_340px]">
+      <nav aria-label="On this job" className="mt-2 flex flex-wrap gap-x-5 text-[0.9rem] font-medium text-accent lg:hidden [&_a]:inline-flex [&_a]:min-h-10 [&_a]:items-center">
+        {isPreparationStage(app?.status) && <a href="#preparation">Briefing</a>}
+        <a href="#fit-h">Fit</a>
+        <a href="#advert-h">Advert</a>
+        <a href="#documents">Documents</a>
+        <a href="#application-settings">Application</a>
+        <a href="#application-notes">Notes</a>
+      </nav>
+      <div className="mt-5 grid grid-cols-1 gap-8 lg:mt-8 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-10">
         <div className="min-w-0">
           {app && <Preparation job={job} app={app} documents={submitted} />}
           {/* Fit assessment */}
@@ -249,26 +278,25 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             </div>
             <details className="mt-6">
               <summary className="cursor-pointer text-[0.9rem] text-muted hover:text-ink">Edit details</summary>
-              <ActionForm action={updateJobAction} className="mt-5 flex flex-col gap-5">
+              <ActionForm action={updateJobAction} protectEdits className="mt-5 flex flex-col gap-5">
                 <input type="hidden" name="id" value={job.id} />
                 <JobFields job={job} />
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <SubmitButton pendingText="Saving…">Save details</SubmitButton>
                 </div>
               </ActionForm>
-              <form action={deleteJobAction} className="mt-6 border-t border-line pt-5">
-                <input type="hidden" name="id" value={job.id} />
-                <Button variant="danger" size="sm">
-                  Delete job and its documents
-                </Button>
-              </form>
+              <div className="mt-6 border-t border-line pt-5">
+                <DeleteAction action={deleteJobAction} id={job.id} from={back.href} label="Delete job and its documents" title="Delete this job?">
+                  This permanently removes “{job.title}”, all its documents, application history, preparation and notes. You can’t undo this.
+                </DeleteAction>
+              </div>
             </details>
           </section>
         </div>
 
-        <aside className="flex flex-col gap-5">
+        <aside className="flex min-w-0 flex-col gap-5">
           {/* Documents */}
-          <Card className="p-5">
+          <Card id="documents" className="p-5">
             <h2 className="font-semibold">Application documents</h2>
             {job.coverLetterRequested && (
               <p className="mt-2 flex items-center gap-1.5 text-[0.85rem] text-warn">
@@ -281,7 +309,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </p>
             )}
             <div className="mt-4 flex flex-col gap-2">
-              <ActionForm action={generateAction} className="flex flex-col gap-2">
+              <ActionForm action={generateAction} leavesPage className="flex flex-col gap-2">
+                <input type="hidden" name="from" value={back.href} />
                 <input type="hidden" name="id" value={job.id} />
                 <SubmitButton name="kind" value="cv" variant="primary" pendingText="Writing… (up to a minute)" disabled={!canWrite || !hasCv}>
                   <FileText size={15} aria-hidden /> Tailor my CV
@@ -291,12 +320,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   value="cover_letter"
                   variant="secondary"
                   pendingText="Writing… (up to a minute)"
-                  disabled={!aiAvailable("cover_letter") || !hasCv}
+                  disabled={!canWriteLetter || !hasCv}
                 >
                   <Mail size={15} aria-hidden /> Write cover letter
                 </SubmitButton>
               </ActionForm>
-              {!canWrite && <p className="text-[0.8rem] text-muted">Needs an API key — see Settings.</p>}
+              {(!canWrite || !canWriteLetter) && <p className="text-sm text-muted">Add the missing API key in <Link href="/settings?tab=ai" className="underline">AI settings</Link> to enable writing.</p>}
             </div>
             {docs.length > 0 && (
               <ul className="mt-5 flex flex-col divide-y divide-line border-t border-line">
@@ -304,7 +333,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                   const flags = unresolvedFlags(d.content);
                   return (
                     <li key={d.id}>
-                      <Link href={`/documents/${d.id}`} className="flex items-center justify-between gap-3 py-3 text-[0.9rem] hover:text-accent">
+                      <Link href={withJobList(`/documents/${d.id}`, back.href)} className="flex items-center justify-between gap-3 py-3 text-[0.9rem] hover:text-accent">
                         <span>
                           {d.content.kind === "cv" ? `Tailored CV${(d.content.draft ?? 1) > 1 ? ` · draft ${d.content.draft}` : ""}` : "Cover letter"}
                           <span className="block text-[0.78rem] text-faint">{formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
@@ -319,12 +348,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </Card>
 
           {/* Application status */}
-          <Card id="application-settings" className="scroll-mt-20 p-5">
+          <Card id="application-settings" className="p-5">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold">Application</h2>
               {app && <Badge tone={statusTone(app.status)}>{APPLICATION_STATUSES[app.status]}</Badge>}
             </div>
-            <ActionForm key={job.id} action={setStatusAction} refreshFieldsOnSuccess className="mt-4 flex flex-col gap-3">
+            <ActionForm key={job.id} action={setStatusAction} protectEdits refreshFieldsOnSuccess className="mt-4 flex flex-col gap-3">
               <input type="hidden" name="id" value={job.id} />
               <ApplicationFields
                 initialStatus={app?.status ?? "applied"} initialConversation={app?.conversation ?? defaultConversation(job.company)}
@@ -339,7 +368,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     suggested: suggested ? `auto|${suggested.id}|${suggested.updatedAt}` : "",
                     options: available.map(d => ({
                       value: `${d.id}|${d.updatedAt}`,
-                      label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}` : "Cover letter", d.status,
+                      label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}${d.status === "final" ? " · final" : ""}` : `Cover letter · ${d.status}`,
                         formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), d.id.slice(-4)].join(" · "),
                     })),
                   };
@@ -348,13 +377,13 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 {app ? "Update status" : "Track this application"}
               </SubmitButton>
             </ActionForm>
-            {isPreparationStage(app?.status) && <a href="#preparation" className="mt-3 inline-block text-sm text-accent underline">Open preparation briefing</a>}
+            {isPreparationStage(app?.status) && <a href="#preparation" className="mt-2 inline-flex min-h-10 items-center text-sm text-accent underline">Open preparation briefing</a>}
             {app && (
-              <ActionForm action={updateAppDetailsAction} className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
+              <ActionForm action={updateAppDetailsAction} protectEdits className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
                 <input type="hidden" name="id" value={job.id} />
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid gap-3 min-[390px]:grid-cols-[1.2fr_1fr]">
                   <Field label="Applied on" htmlFor="appliedAt">
-                    <Input id="appliedAt" name="appliedAt" type="date" defaultValue={app.appliedAt?.slice(0, 10) ?? ""} />
+                    <Input id="appliedAt" name="appliedAt" type="date" defaultValue={dateInput(app.appliedAt)} />
                   </Field>
                   <Field label="Via" htmlFor="method">
                     <Input id="method" name="method" defaultValue={app.method ?? ""} placeholder="Company site" />
@@ -374,11 +403,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           </Card>
 
           {/* Notes & timeline */}
-          <Card id="application-notes" className="scroll-mt-20 p-5">
+          <Card id="application-notes" className="p-5">
             <h2 className="font-semibold">Notes</h2>
-            <ActionForm action={addNoteAction} className="mt-3 flex flex-col gap-2" resetOnSuccess>
+            <ActionForm action={addNoteAction} protectEdits className="mt-3 flex flex-col gap-2">
               <input type="hidden" name="id" value={job.id} />
-              <Textarea name="note" rows={3} placeholder="Paste correspondence or add a conversation note…" aria-label="New note" />
+              <Textarea name="note" maxLength={5000} required rows={3} placeholder="Paste correspondence or add a conversation note…" aria-label="New note" />
+              {!app && <p className="text-[0.82rem] text-muted">Adding a note starts tracking this job as Preparing.</p>}
               <SubmitButton variant="secondary" size="sm" pendingText="Adding…">
                 Add note
               </SubmitButton>

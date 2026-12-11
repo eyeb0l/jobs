@@ -1,34 +1,15 @@
 "use client";
 
-import { AlertCircle, AlertTriangle, Check, ChevronDown, Download, MessageSquarePlus, Quote, RotateCcw, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
-import { reviseCvAction, saveDocumentAction } from "@/app/actions/documents";
-import { statementsOf, unresolvedFlags, type DocContent, type Statement, type TailoredCv } from "@/lib/cv/doc-types";
+import { AlertCircle, AlertTriangle, Check, ChevronDown, Download, MessageSquarePlus, Quote, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { useDeferredValue, useMemo, useRef, useState, useTransition, type ComponentProps } from "react";
+import { deleteDocumentAction, refreshHeaderAction, reviseCvAction, saveDocumentAction } from "@/app/actions/documents";
+import { statementsOf, unresolvedFlags, warningCount, type DocContent, type Statement, type TailoredCv } from "@/lib/cv/doc-types";
 import { renderHtml } from "@/lib/cv/render";
-import { ActionForm, Spinner, SubmitButton } from "./forms";
-import { Badge, Button, Field, Notice, Textarea, buttonClass, cx } from "./ui";
+import { ActionForm, DeleteAction, EditorFields, Spinner, SubmitButton } from "./forms";
+import { Badge, Button, Field, Notice, PageHeader, Textarea, buttonClass, cx } from "./ui";
+import { useUnsavedChanges } from "./use-unsaved-changes";
 
 type Sources = Record<string, string>;
-
-function AutoTextarea({ value, onChange, className, label }: { value: string; onChange: (v: string) => void; className?: string; label: string }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [value]);
-  return (
-    <textarea
-      ref={ref}
-      aria-label={label}
-      rows={1}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className={cx("w-full resize-none overflow-hidden rounded-[5px] border border-transparent bg-transparent px-2 py-1.5 leading-relaxed text-ink hover:border-line focus:border-ink focus:bg-surface focus:outline-none", className)}
-    />
-  );
-}
 
 function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet }: { s: Statement; sources: Sources; quotable: Set<string>; onChange: (s: Statement) => void; onRemove?: () => void; label: string; bullet?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -38,8 +19,9 @@ function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet
   const single = s.sourceIds.filter((id) => sources[id] && quotable.has(id));
   return (
     <div
+      data-flagged={showFlags ? (errors.length ? "error" : "warning") : undefined}
       className={cx(
-        "group rounded-[7px] border-l-2 pl-2",
+        "group rounded-lg border-l-2 pl-1 sm:pl-2",
         showFlags && errors.length ? "border-bad bg-bad-soft/40" : showFlags ? "border-warn bg-warn-soft/40" : "border-transparent",
       )}
     >
@@ -49,19 +31,25 @@ function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet
             •
           </span>
         )}
-        <AutoTextarea label={label} value={s.text} onChange={(text) => onChange({ ...s, text, origin: "user", flags: [] })} />
+        <textarea
+          aria-label={label}
+          value={s.text}
+          rows={Math.max(1, Math.ceil(s.text.length / 62))}
+          onChange={e => onChange({ ...s, text: e.target.value, origin: "user", flags: [] })}
+          className="min-h-10 w-full field-sizing-content resize-y rounded-lg border border-transparent bg-transparent px-2 py-1.5 leading-relaxed text-ink hover:border-line-strong focus:border-accent focus:bg-surface supports-[field-sizing:content]:resize-none"
+        />
         {onRemove && (
-          <button type="button" onClick={onRemove} className="mt-1 rounded p-1.5 text-faint opacity-60 hover:bg-sunken hover:text-bad group-hover:opacity-100" aria-label={`Remove: ${label}`}>
-            <Trash2 size={14} />
+          <button type="button" onClick={onRemove} className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-bad-soft hover:text-bad" aria-label={`Remove: ${label}`}>
+            <Trash2 size={16} />
           </button>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-2 text-[0.78rem]">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 pb-1 text-[0.83rem]">
         {s.origin === "user" && <span className="text-muted">Edited by you</span>}
         {s.origin === "source" && <span className="text-muted">From your CV, unchanged</span>}
         {s.origin === "ai" && s.acknowledged && <span className="inline-flex items-center gap-1 text-good"><Check size={12} /> Confirmed by you</span>}
         {s.sourceIds.length > 0 && (
-          <button type="button" onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 text-muted hover:text-ink" aria-expanded={open}>
+          <button type="button" onClick={() => setOpen((o) => !o)} className="inline-flex min-h-9 items-center gap-1.5 rounded-md text-accent hover:underline" aria-expanded={open}>
             <Quote size={11} /> Based on {s.sourceIds.length} fact{s.sourceIds.length === 1 ? "" : "s"} <ChevronDown size={12} className={cx("transition-transform", open && "rotate-180")} />
           </button>
         )}
@@ -109,7 +97,7 @@ function SaveToProfile({ name }: { name: string }) {
 }
 
 /** Lets the candidate tell the writer about requirements they meet that the fact base doesn't show, then write the next draft. */
-function MissedSomething({ id, doc, dirty }: { id: string; doc: TailoredCv; dirty: boolean }) {
+function MissedSomething({ id, from, doc, dirty, revision }: { id: string; from: string; doc: TailoredCv; dirty: boolean; revision: string }) {
   const gaps = doc.gaps ?? [];
   const told = doc.clarifications ?? [];
   const next = (doc.draft ?? 1) + 1;
@@ -122,8 +110,10 @@ function MissedSomething({ id, doc, dirty }: { id: string; doc: TailoredCv; dirt
         The writer only knows what&apos;s in your CV. If you meet a requirement it couldn&apos;t see, say where and how, and it&apos;ll write draft {next} with it included. Only say
         what&apos;s true: your words are cited and fact-checked like the rest. This draft stays as it is.
       </p>
-      <ActionForm action={reviseCvAction} className="mt-4 flex flex-col gap-4">
+      <ActionForm action={reviseCvAction} protectEdits className="mt-4 flex flex-col gap-4">
         <input type="hidden" name="id" value={id} />
+        <input type="hidden" name="revision" value={revision} />
+        <input type="hidden" name="from" value={from} />
         {gaps.map((gap, i) => (
           <Field key={i} label={gap} htmlFor={`gap-${i}`}>
             <Textarea
@@ -165,31 +155,71 @@ function MissedSomething({ id, doc, dirty }: { id: string; doc: TailoredCv; dirt
   );
 }
 
-export function DocumentEditor({ id, initial, status, sources, quotable: quotableIds }: { id: string; initial: DocContent; status: "draft" | "final"; sources: Sources; quotable: string[] }) {
+export function DocumentEditor({ id, from, initial, initialRevision, status, sources, quotable: quotableIds, heading, deleteDescription }: {
+  id: string;
+  from: string;
+  initial: DocContent;
+  initialRevision: string;
+  status: "draft" | "final";
+  sources: Sources;
+  quotable: string[];
+  heading: Omit<ComponentProps<typeof PageHeader>, "actions">;
+  deleteDescription: string;
+}) {
   const quotable = useMemo(() => new Set(quotableIds), [quotableIds]);
+  const editor = useRef<HTMLFieldSetElement>(null);
   const [doc, setDoc] = useState<DocContent>(initial);
-  const [saved, setSaved] = useState(JSON.stringify(initial));
+  const [saved, setSaved] = useState(initial);
+  const [revision, setRevision] = useState(initialRevision);
   const [docStatus, setDocStatus] = useState(status);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
   const [view, setView] = useState<"edit" | "preview">("edit");
   const [pending, start] = useTransition();
-  const dirty = JSON.stringify(doc) !== saved;
+  const dirty = doc !== saved;
+  useUnsavedChanges(dirty);
   const unresolved = unresolvedFlags(doc);
-  const html = useMemo(() => renderHtml(doc, { screen: true }), [doc]);
-  const total = statementsOf(doc).length;
+  const warnings = warningCount(doc) - unresolved;
+  const preview = useDeferredValue(doc);
+  const html = useMemo(() => renderHtml(preview, { screen: true }), [preview]);
+  const statements = statementsOf(doc);
+  const edited = statements.some(s => s.origin === "user");
 
   function save(nextStatus?: "draft" | "final") {
     start(async () => {
-      const r = await saveDocumentAction(id, JSON.stringify(doc), nextStatus);
-      setMsg(r.message);
-      if (r.ok) {
-        setSaved(JSON.stringify(doc));
+      const result = await saveDocumentAction(id, JSON.stringify(doc), revision, nextStatus);
+      setMsg(result);
+      if (result.ok) {
+        setSaved(doc);
+        setRevision(result.revision);
         if (nextStatus) setDocStatus(nextStatus);
       }
     });
   }
 
+  function refreshHeader() {
+    start(async () => {
+      const result = await refreshHeaderAction(id, revision);
+      setMsg(result);
+      if (!result.ok) return;
+      const updated = { ...saved, header: result.header };
+      setSaved(updated);
+      setRevision(result.revision);
+      // A refresh should never reset edits or the answers for the next draft.
+      setDoc(current => current === saved ? updated : { ...current, header: result.header });
+    });
+  }
+
+  function showIssue() {
+    setView("edit");
+    requestAnimationFrame(() => {
+      const field = editor.current?.querySelector<HTMLTextAreaElement>(`[data-flagged="${unresolved ? "error" : "warning"}"] textarea`);
+      field?.focus({ preventScroll: true });
+      field?.scrollIntoView({ block: "center" });
+    });
+  }
+
   const updStatement = (sid: string, next: Statement | null) => {
+    setMsg(null);
     setDoc((d) => {
       const map = (s: Statement) => (s.id === sid ? next : s);
       if (d.kind === "cover_letter") return { ...d, paragraphs: d.paragraphs.map(map).filter((x): x is Statement => !!x) };
@@ -206,65 +236,84 @@ export function DocumentEditor({ id, initial, status, sources, quotable: quotabl
   const exportHref = (format: string) => `/api/documents/${id}/export?format=${format}`;
 
   return (
-    <div>
-      <div className="sticky top-14 z-20 -mx-5 mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-line bg-paper/95 px-5 py-3 backdrop-blur sm:-mx-8 sm:px-8">
-        <div className="flex items-center gap-3 text-[0.86rem]">
-          {unresolved > 0 ? (
-            <Badge tone="bad">{unresolved} to check</Badge>
-          ) : (
-            <Badge tone="good">
-              <Check size={12} /> All {total} statements checked
-            </Badge>
-          )}
-          {docStatus === "final" && <Badge tone="good">Final</Badge>}
-          <span className="text-muted" aria-live="polite">
-            {pending ? "Saving…" : dirty ? "Unsaved changes" : msg}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="secondary" onClick={() => save()} disabled={!dirty || pending}>
-            {pending && <Spinner />} Save
+    <div className="pb-16">
+      <PageHeader {...heading} actions={
+        <>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={refreshHeader} title="Use the latest name and contact details from your profile">
+            <RefreshCw size={15} aria-hidden /> Refresh contact details
           </Button>
-          {docStatus !== "final" && (
-            <Button size="sm" variant="secondary" onClick={() => save("final")} disabled={pending || unresolved > 0} title={unresolved ? "Resolve the flagged statements first" : undefined}>
-              Mark final
+          <DeleteAction action={deleteDocumentAction} id={id} from={from} label="Delete" title="Delete this document?">
+            {deleteDescription}
+          </DeleteAction>
+        </>
+      } />
+      <div className="document-toolbar sticky top-16 z-20 -mx-4 mt-3 mb-5 border-b border-line bg-paper/95 px-4 py-2 backdrop-blur sm:-mx-8 sm:px-8 sm:py-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[0.85rem]">
+            {unresolved || warnings ? (
+              <button type="button" onClick={showIssue} className={cx(
+                "inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 font-medium hover:underline",
+                unresolved ? "bg-bad-soft text-bad" : "bg-warn-soft text-warn",
+              )}>
+                <AlertTriangle size={14} aria-hidden />
+                Review {unresolved ? `${unresolved} error${unresolved === 1 ? "" : "s"}` : `${warnings} warning${warnings === 1 ? "" : "s"}`}
+              </button>
+            ) : edited ? (
+              <Badge>Includes your edits</Badge>
+            ) : doc.verification.aiError || !doc.verification.aiModel ? (
+              <Badge>Automatic checks only</Badge>
+            ) : (
+              <Badge tone="good"><Check size={13} aria-hidden /> All {statements.length} statements checked</Badge>
+            )}
+            {docStatus === "final" && <Badge tone="good">Final</Badge>}
+            <span className={msg?.ok === false ? "text-bad" : "text-muted"} role="status">
+              {pending ? "Saving…" : msg?.ok === false ? msg.message : dirty ? "Unsaved changes" : msg?.message}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 max-sm:w-full sm:gap-2">
+            <Button size="sm" className="max-sm:flex-1 max-sm:px-1.5" onClick={() => save()} disabled={!dirty || pending}>
+              {pending && <Spinner className="max-sm:hidden" />} Save
             </Button>
-          )}
-          {(["pdf", "docx"] as const).map((f) => (
-            <a
-              key={f}
-              href={dirty ? undefined : exportHref(f)}
-              aria-disabled={dirty}
-              title={dirty ? "Save first" : unresolved ? "There are statements still to check" : undefined}
-              className={buttonClass(f === "pdf" ? "primary" : "secondary", "sm", dirty ? "pointer-events-none opacity-50" : "")}
-            >
-              <Download size={14} aria-hidden /> {f === "pdf" ? "PDF" : "Word"}
-            </a>
+            {docStatus !== "final" && (
+              <Button size="sm" className="shrink-0 max-sm:px-2" onClick={() => save("final")} disabled={pending || unresolved > 0} title={unresolved ? "Resolve the flagged statements first" : undefined}>
+                Mark final
+              </Button>
+            )}
+            {(["pdf", "docx"] as const).map(f => (
+              <a key={f} href={dirty || pending ? undefined : exportHref(f)} aria-disabled={dirty || pending}
+                title={dirty ? "Save first" : unresolved ? "There are statements still to check" : undefined}
+                className={buttonClass(f === "pdf" ? "primary" : "secondary", "sm", cx("max-sm:flex-1 max-sm:px-1.5", (dirty || pending) && "pointer-events-none opacity-50"))}>
+                <Download size={14} aria-hidden className="max-[25rem]:hidden" /> {f === "pdf" ? "PDF" : "Word"}
+              </a>
+            ))}
+          </div>
+        </div>
+        <div className="mt-2 flex gap-1 rounded-lg border border-line bg-surface p-1 lg:hidden" role="group" aria-label="Document view">
+          {(["edit", "preview"] as const).map(v => (
+            <button type="button" key={v} aria-pressed={view === v} onClick={() => setView(v)}
+              className={cx("min-h-9 flex-1 rounded-md text-sm font-medium", view === v ? "bg-accent-soft text-accent" : "text-muted hover:bg-sunken")}>
+              {v === "edit" ? "Edit" : "Preview"}
+            </button>
           ))}
         </div>
       </div>
 
-      {unresolved > 0 && (
-        <Notice tone="warn" className="mb-6">
-          Some statements may say more than your CV supports. For each one, edit it, use your original wording, or confirm it's accurate. Nothing is sent anywhere until you download it.
+      {(unresolved > 0 || warnings > 0) && (
+        <Notice tone="warn" className="mb-5">
+          {unresolved ? "Resolve the highlighted errors before marking this document final. " : ""}
+          {warnings > 0 && `${warnings} warning${warnings === 1 ? "" : "s"} to review. `}
+          Check each statement against its sources. Edit the text, restore the original wording or confirm it is accurate.
         </Notice>
       )}
       {doc.verification.aiError && (
-        <Notice tone="neutral" className="mb-6">
+        <Notice tone="neutral" className="mb-5">
           The AI fact-check couldn't run ({doc.verification.aiError}). Automatic checks for numbers, new terms and overstated verbs still ran.
         </Notice>
       )}
 
-      <div className="mb-4 flex gap-1 rounded-[7px] bg-sunken p-1 lg:hidden" role="tablist">
-        {(["edit", "preview"] as const).map((v) => (
-          <button key={v} role="tab" aria-selected={view === v} onClick={() => setView(v)} className={cx("flex-1 rounded-[5px] py-1.5 text-[0.88rem] capitalize", view === v ? "bg-surface font-medium shadow-sm" : "text-muted")}>
-            {v}
-          </button>
-        ))}
-      </div>
-
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,560px)]">
-        <div className={cx("min-w-0", view !== "edit" && "hidden lg:block")}>
+      <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+        <EditorFields ref={editor} aria-label="Edit document" className={view !== "edit" ? "hidden lg:block" : undefined}>
+          <h2 className="sr-only">Edit document</h2>
           {doc.kind === "cv" ? (
             <div className="flex flex-col gap-7">
               <section>
@@ -340,15 +389,15 @@ export function DocumentEditor({ id, initial, status, sources, quotable: quotabl
               </ul>
             </section>
           )}
-          {doc.kind === "cv" && <MissedSomething id={id} doc={doc} dirty={dirty} />}
-        </div>
+          {doc.kind === "cv" && <MissedSomething id={id} from={from} doc={doc} dirty={dirty || pending} revision={revision} />}
+        </EditorFields>
 
-        <div className={cx("min-w-0", view !== "preview" && "hidden lg:block")}>
-          <div className="sticky top-32">
+        <div className={cx("min-w-0 lg:sticky lg:top-36", view !== "preview" && "hidden lg:block")}>
+          <div>
             <div className="overflow-hidden rounded-[8px] border border-line bg-white shadow-[0_20px_50px_-30px_rgba(0,0,0,0.35)]">
-              <iframe title="Document preview" srcDoc={html} sandbox="" className="h-[78vh] w-full bg-white" />
+              <iframe title="Document preview" srcDoc={html} sandbox="" className="block h-[max(19rem,calc(100dvh-21rem))] w-full bg-white lg:h-[calc(100dvh-13rem)]" />
             </div>
-            <p className="mt-2 text-center text-[0.78rem] text-faint">Preview · A4</p>
+            <p className="mt-2 text-center text-[0.78rem] text-faint">Preview · A4 export</p>
           </div>
         </div>
       </div>

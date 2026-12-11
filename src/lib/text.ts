@@ -52,6 +52,15 @@ export function truncate(s: string, n: number): string {
   return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…";
 }
 
+/** Empty amounts are optional. Invalid entries must not silently clear a saved preference. */
+export function parseSalary(value: string): number | null {
+  if (!value.trim()) return null;
+  const parts = value.trim().match(/^£?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\s*(k)?$/i);
+  if (!parts) return NaN;
+  const amount = parts[1].replaceAll(",", "") + "." + (parts[2] ?? "0");
+  return Number(amount + (parts[3] ? "e3" : ""));
+}
+
 export function formatGBP(n: number): string {
   return new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP", maximumFractionDigits: 0 }).format(n);
 }
@@ -63,11 +72,41 @@ export function formatDate(iso: string | null | undefined, opts: Intl.DateTimeFo
   return d.toLocaleDateString("en-GB", { timeZone: "Europe/London", ...opts });
 }
 
-export function relativeDays(iso: string | null | undefined): string {
+const londonDay = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+});
+
+/** A calendar date in the same time zone as the dates shown by formatDate. */
+export function ukDate(date: Date = new Date()): string {
+  return londonDay.format(date);
+}
+
+/** Midnight on the displayed day can be 23:00 UTC the previous night during British Summer Time. */
+export function ukDayStart(date: Date = new Date()): string {
+  const day = ukDate(date);
+  const midnight = new Date(day);
+  const earlier = new Date(midnight.getTime() - 3_600_000);
+  return (ukDate(earlier) === day ? earlier : midnight).toISOString();
+}
+
+/** HTML date fields use a calendar day, including when their source was a timestamp. */
+export function dateInput(iso: string | null | undefined): string {
   if (!iso) return "";
-  const days = Math.floor((Date.now() - Date.parse(iso)) / 86400_000);
-  if (Number.isNaN(days)) return "";
-  if (days <= 0) return "today";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : ukDate(date);
+}
+
+export function validDateInput(day: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && day.slice(0, 4) !== "0000" && dateInput(day) === day;
+}
+
+export function relativeDays(iso: string | null | undefined, today = new Date()): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const days = (Date.parse(ukDate(today)) - Date.parse(ukDate(date))) / 86400_000;
+  if (days < 0) return formatDate(iso, { day: "numeric", month: "short" });
+  if (days === 0) return "today";
   if (days === 1) return "yesterday";
   if (days < 7) return `${days} days ago`;
   if (days < 30) return `${Math.floor(days / 7)} wk ago`;

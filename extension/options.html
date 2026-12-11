@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="ui.css" />
     <style>
       main { max-width: 560px; margin: 0 auto; padding: 40px 16px 64px; }
-      .card { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 18px; }
+      .card { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 18px; box-shadow: var(--shadow); }
       h2 { margin-top: 28px; font-size: 22px; }
       ol { margin: 0; padding-left: 20px; color: var(--ink-2); display: flex; flex-direction: column; gap: 6px; }
     </style>
@@ -31,7 +31,7 @@
         <li>Create a connection code for this browser and paste it here.</li>
       </ol>
       <form id="connect" class="stack">
-        <label class="field">Connection code<input id="code" autocomplete="off" spellcheck="false" placeholder="https://…#jobs_ext_…" required /></label>
+        <label class="field">Connection code<input id="code" type="password" autocomplete="off" spellcheck="false" placeholder="https://…#jobs_ext_…" required /></label>
         <div><button class="primary" type="submit" id="connect-btn">Connect</button></div>
       </form>
       <div id="message" class="notice" role="status" hidden></div>

@@ -14,6 +14,7 @@ let prepared = null;
 
 function show(view) {
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  window.scrollTo(0, 0);
 }
 
 function showError(message, { settings = false } = {}) {
@@ -207,7 +208,12 @@ async function openFill() {
   select.value = ctx.job?.id ?? "";
 
   const textFields = scan.fields.length;
-  $("fill-summary").textContent = `${plural(textFields, "field")} found on this page.${ctx.job ? "" : " Pick the job you're applying for so answers can speak to it."}`;
+  // The closed native select truncates long titles. Let the value wrap while keeping the native picker.
+  select.onchange = () => {
+    $("fill-choice").textContent = select.selectedOptions[0].textContent;
+    $("fill-summary").textContent = `${plural(textFields, "field")} found on this page.${select.value ? "" : " Pick a job to tailor answers to that advert."}`;
+  };
+  select.onchange();
   const warnings = [];
   if (!ctx.profileReady) warnings.push(["warn", "Your profile has no name yet. Add your details in Jobs → Profile first."]);
   if (!ctx.cvReady) warnings.push(["warn", "Add your CV in Jobs to have open questions answered. Until then only profile fields are filled."]);
@@ -274,7 +280,10 @@ function valueInput(f, a, onChange) {
   const count = () => {
     if (!counter) return;
     counter.textContent = `${input.value.length} / ${f.maxLength}`;
-    counter.classList.toggle("over", input.value.length > f.maxLength);
+    const over = input.value.length > f.maxLength;
+    counter.classList.toggle("over", over);
+    input.setAttribute("aria-invalid", String(over));
+    if (over) counter.textContent += " · Too long for this field";
   };
   count();
   input.oninput = () => {
@@ -313,7 +322,15 @@ function reviewItem(f, a) {
 }
 
 function updateFillButton() {
-  const n = prepared.fields.filter((a) => a.use && a.value !== "").length;
+  const selected = prepared.fields.filter((a) => a.use && a.value !== "");
+  const limits = new Map(scan.fields.map((f) => [f.key, f.maxLength]));
+  const tooLong = selected.some((a) => limits.get(a.key) && a.value.length > limits.get(a.key));
+  if (tooLong) {
+    $("fill-go").textContent = "Shorten or untick long answers";
+    $("fill-go").disabled = true;
+    return;
+  }
+  const n = selected.length;
   $("fill-go").textContent = n ? `Fill ${plural(n, "field")}` : "Nothing ticked to fill";
   $("fill-go").disabled = !n;
 }
@@ -334,7 +351,7 @@ function showReview() {
   ]
     .filter(Boolean)
     .join(" · ");
-  $("review-job").textContent = prepared.job ? `For ${prepared.job.title}` : "";
+  $("review-job").textContent = prepared.job ? `For ${jobLine(prepared.job.title, prepared.job.company)}` : "";
   const notice = $("review-notice");
   notice.hidden = !prepared.aiError;
   notice.className = "notice warn";
@@ -344,6 +361,8 @@ function showReview() {
 }
 
 $("fill-go").onclick = async () => {
+  $("view-review").inert = true;
+  $("fill-go").textContent = "Filling…";
   const byKey = new Map(scan.fields.map((f) => [f.key, f]));
   const chosen = prepared.fields.filter((a) => a.use && a.value !== "" && byKey.has(a.key));
   const perFrame = new Map();
@@ -369,6 +388,8 @@ $("fill-go").onclick = async () => {
   notice.textContent = missing
     ? `Filled ${plural(filled, "field")}. ${plural(missing, "field")} couldn't be found again; the page may have changed. Press Start again to rescan.`
     : `Filled ${plural(filled, "field")}. Check the form, attach your CV, then submit it yourself.`;
+  $("view-review").inert = false;
+  updateFillButton();
   notice.scrollIntoView({ block: "nearest" });
 };
 

@@ -42,7 +42,7 @@ test("first-run setup, CV, details and preferences", async ({ page }, info) => {
   await page.getByText("…or paste the text").click();
   await page.getByLabel("Paste CV text").fill(CV_TEXT);
   await page.getByRole("button", { name: "Upload and read" }).click();
-  await expect(page.getByText(/Read 1 roles, 4 skills/)).toBeVisible();
+  await expect(page.getByText(/Read 1 role, 4 skills/)).toBeVisible();
   await expect(page.getByLabel("Bullet 1", { exact: true })).toHaveValue(/Power BI dashboards/);
 
   // Edit the fact base: fix the employer and add a skill.
@@ -134,8 +134,13 @@ test("professional registrations can be added, edited and removed", async ({ pag
   await first.getByLabel("Status (optional)").fill("Lapsed");
   const employer = page.getByLabel("Employer", { exact: true });
   await employer.fill("Unsaved CV edit");
-  await page.getByRole("button", { name: "Re-read stored CV" }).click();
-  await expect(page.getByText(/Read 1 roles, 4 skills/)).toBeVisible();
+  const reread = page.getByRole("button", { name: "Re-read stored CV" });
+  page.once("dialog", dialog => dialog.dismiss());
+  await reread.click();
+  await expect(employer).toHaveValue("Unsaved CV edit");
+  page.once("dialog", dialog => dialog.accept());
+  await reread.click();
+  await expect(page.getByText(/Read 1 role, 4 skills/)).toBeVisible();
   await expect(employer).not.toHaveValue("Unsaved CV edit");
   await expect(first.getByLabel("Status (optional)")).toHaveValue("Lapsed");
 
@@ -199,6 +204,9 @@ test("export a general CV from the profile", async ({ page }, info) => {
 test("add a job, assess it, tailor CV and write a cover letter", async ({ page }, info) => {
   await login(page);
   await page.getByRole("link", { name: "Jobs", exact: true }).first().click();
+  const all = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: /^All/ });
+  await all.click();
+  await expect(all).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: "Add job" }).first().click();
   await page.getByRole("link", { name: "Paste the advert" }).click();
   await page.getByLabel("Advert text").fill(ADVERT);
@@ -212,6 +220,7 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
 
   await page.getByRole("button", { name: "Tailor my CV" }).click();
   await expect(page).toHaveURL(/\/documents\//);
+  expect(new URL(page.url()).searchParams.get("from")).toBe("/jobs?view=all");
   await expect(page.getByRole("heading", { name: "Tailored CV" })).toBeVisible();
   await expect(page.getByLabel("Data Analyst bullet 1", { exact: true })).toHaveValue(/Power BI dashboards used by 40 branch managers/);
   await expect(page.getByText(/All \d+ statements checked/)).toBeVisible();
@@ -220,15 +229,16 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await page.getByLabel("Data Analyst bullet 2", { exact: true }).fill("Supported the migration of reporting from Excel to SQL Server.");
   await expect(page.getByText("Edited by you")).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
 
-  // Exports.
-  const pdf = await page.request.get(page.url().replace("/documents/", "/api/documents/") + "/export?format=pdf");
+  // Follow the editor's actual export links, including when the page has a return query.
+  const pdf = await page.request.get((await page.getByRole("link", { name: "PDF", exact: true }).getAttribute("href"))!);
   expect(pdf.status()).toBe(200);
   expect(pdf.headers()["content-type"]).toBe("application/pdf");
   expect((await pdf.body()).subarray(0, 4).toString()).toBe("%PDF");
   expect(pdf.headers()["content-disposition"]).toContain("Alex-Example-CV-Acme-Analytics.pdf");
-  const docx = await page.request.get(page.url().replace("/documents/", "/api/documents/") + "/export?format=docx");
+  const docx = await page.request.get((await page.getByRole("link", { name: "Word", exact: true }).getAttribute("href"))!);
   expect(docx.status()).toBe(200);
   expect((await docx.body()).subarray(0, 2).toString()).toBe("PK");
   await page.getByRole("button", { name: "Mark final" }).click();
@@ -241,6 +251,7 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await page.getByLabel("Data Analyst bullet 3", { exact: true }).fill("Automated the monthly KPI pack with Python.");
   await expect(page.getByRole("button", { name: "Write draft 2" })).toBeDisabled(); // unsaved edits first
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
   await expect(page.getByText("Unsaved changes")).toHaveCount(0);
   await page.getByLabel("Tableau (desirable)").fill(answer);
   await page.getByRole("checkbox", { name: "Also add to my CV's additional facts" }).first().check();
@@ -250,6 +261,7 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await page.getByRole("button", { name: "Write draft 2" }).click();
   await expect(page).not.toHaveURL(draft1);
   await expect(page.getByRole("heading", { name: "Tailored CV · draft 2" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("from")).toBe("/jobs?view=all");
   await expect(page.getByLabel("Data Analyst bullet 1", { exact: true })).toHaveValue(answer);
   await expect(page.getByText(/All \d+ statements checked/)).toBeVisible();
   const newBullet = page.locator("div.group", { has: page.getByLabel("Data Analyst bullet 1", { exact: true }) });

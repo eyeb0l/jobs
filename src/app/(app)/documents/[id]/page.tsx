@@ -1,17 +1,22 @@
+import { requireAuth } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { deleteDocumentAction, refreshHeaderAction } from "@/app/actions/documents";
 import { DocumentEditor } from "@/components/document-editor";
-import { Button, PageHeader } from "@/components/ui";
 import { getDocument } from "@/lib/documents";
+import { jobBackLink, jobHref } from "@/lib/job-search";
 import { getJob } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
 
 export const metadata = { title: "Document" };
 
-export default async function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function DocumentPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ from?: string }>;
+}) {
+  await requireAuth();
   const { id } = await params;
+  const back = jobBackLink((await searchParams).from);
   const doc = getDocument(id);
   if (!doc) notFound();
   const job = getJob(doc.jobId);
@@ -49,42 +54,25 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
   ];
 
   return (
-    <div className="pb-16">
-      <PageHeader
-        eyebrow={
-          job ? (
-            <Link href={`/jobs/${job.id}`} className="hover:text-ink">
-              ← {job.title}
-              {job.company ? ` · ${job.company}` : ""}
-            </Link>
-          ) : (
-            "Document"
-          )
-        }
-        title={doc.kind === "cv" ? `Tailored CV${draft > 1 ? ` · draft ${draft}` : ""}` : "Cover letter"}
-        description={`Written by ${doc.model ?? "AI"} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}. Click any text to edit it.`}
-        actions={
-          <>
-            <form action={refreshHeaderAction}>
-              <input type="hidden" name="id" value={doc.id} />
-              <Button size="sm" variant="ghost" title="Use the latest name and contact details from your profile">
-                Refresh contact details
-              </Button>
-            </form>
-            <form action={deleteDocumentAction}>
-              <input type="hidden" name="id" value={doc.id} />
-              <Button size="sm" variant="danger">
-                Delete
-              </Button>
-            </form>
-          </>
-        }
-      />
-      <div className="mt-2">
-        {/* Remount only when the server changed something the editor doesn't track (refreshed contact details).
-            Keying on updatedAt would also remount after the editor's own saves, wiping half-typed answers. */}
-        <DocumentEditor key={`${doc.id}:${JSON.stringify(doc.content.header)}`} id={doc.id} initial={doc.content} status={doc.status} sources={sources} quotable={quotable} />
-      </div>
-    </div>
+    <DocumentEditor
+      key={doc.id}
+      id={doc.id}
+      from={back.href}
+      initial={doc.content}
+      initialRevision={doc.updatedAt}
+      status={doc.status}
+      sources={sources}
+      quotable={quotable}
+      heading={{
+        eyebrow: job ? (
+          <Link href={jobHref(job.id, back.href)} className="inline-flex min-h-9 items-center text-accent hover:underline">
+            ← {job.title}{job.company ? ` · ${job.company}` : ""}
+          </Link>
+        ) : "Document",
+        title: doc.kind === "cv" ? `Tailored CV${draft > 1 ? ` · draft ${draft}` : ""}` : "Cover letter",
+        description: `Written by ${doc.model ?? "AI"} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}.`,
+      }}
+      deleteDescription={`This permanently removes ${doc.kind === "cv" ? `CV draft ${draft}` : "this cover letter"}${job ? ` for ${job.title}` : ""}. You can’t undo this.`}
+    />
   );
 }
