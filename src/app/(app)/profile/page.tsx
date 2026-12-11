@@ -1,31 +1,36 @@
+import { requireAuth } from "@/lib/auth";
 import { Download, FileText, Lock } from "lucide-react";
 import Link from "next/link";
 import { reparseCvAction, saveProfileAction, uploadCvAction } from "@/app/actions/profile";
 import { CvEditor } from "@/components/cv-editor";
 import { ActionForm, SubmitButton } from "@/components/forms";
-import { Tabs } from "@/components/tabs";
+import { SectionIndex, Tabs } from "@/components/tabs";
 import { Card, Field, Input, LinkButton, Notice, PageHeader, Select, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { hasExportableFacts, masterCv, masterCvBlocker } from "@/lib/cv/master";
 import { renderHtml } from "@/lib/cv/render";
-import { getCv, getProfile, registrationRevision } from "@/lib/profile";
+import { cvRevision, getCv, getProfile, registrationRevision } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
-import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES, cvIsEmpty } from "@/lib/types";
+import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES } from "@/lib/types";
 
 export const metadata = { title: "Profile" };
 
 export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ tab?: string; welcome?: string }> }) {
-  const { tab = "cv", welcome } = await searchParams;
+  await requireAuth();
+  const { tab: requested, welcome } = await searchParams;
+  const tab = requested === "details" || requested === "preferences" || requested === "export" ? requested : "cv";
   const profile = getProfile();
   const cvRec = getCv();
   const canParse = aiAvailable("cv_parse");
+  const replace = canParse && (hasExportableFacts(cvRec.cv) || cvRec.cv.facts.length)
+    ? "Replace your current CV facts, including manual edits, with facts from this file? Professional registrations are kept separately."
+    : undefined;
 
   return (
     <div className="pb-16">
       <PageHeader
-        eyebrow="Your details"
         title="Profile"
-        description="Everything here is encrypted at rest. Your CV facts are the only source the AI may draw on when writing for you."
+        description="Your saved facts and preferences guide job matching and writing. Your profile and CV are encrypted at rest."
       />
       {welcome && (
         <Notice tone="accent" className="mt-6">
@@ -45,11 +50,14 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
       </div>
 
       {tab === "details" && (
-        <ActionForm action={saveProfileAction} className="mt-8 grid max-w-3xl gap-5 sm:grid-cols-2">
+        <ActionForm action={saveProfileAction} saveLabel="Save details" className="panel mt-6 grid max-w-4xl gap-5 sm:grid-cols-2 p-4 sm:p-6">
           <input type="hidden" name="section" value="details" />
-          <p className="flex items-center gap-2 text-[0.86rem] text-muted sm:col-span-2">
-            <Lock size={14} aria-hidden /> Contact details go on your documents but are never sent to AI providers.
-          </p>
+          <div className="sm:col-span-2">
+            <h2 className="text-lg font-semibold">Contact details</h2>
+            <p className="mt-1 flex items-start gap-2 text-[0.86rem] text-muted">
+              <Lock className="mt-1" size={14} aria-hidden /> Your name, email and phone are added to documents locally.
+            </p>
+          </div>
           <Field label="Full name" htmlFor="fullName" className="sm:col-span-2">
             <Input id="fullName" name="fullName" defaultValue={profile.fullName} autoComplete="name" />
           </Field>
@@ -68,9 +76,6 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <Field label="Region" htmlFor="region">
             <Input id="region" name="region" defaultValue={profile.region} />
           </Field>
-          <Field label="Notice period" htmlFor="noticePeriod">
-            <Input id="noticePeriod" name="noticePeriod" defaultValue={profile.noticePeriod} placeholder="1 month" />
-          </Field>
           <Field label="LinkedIn" htmlFor="linkedin">
             <Input id="linkedin" name="linkedin" defaultValue={profile.linkedin} placeholder="linkedin.com/in/…" />
           </Field>
@@ -80,8 +85,12 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <Field label="GitHub" htmlFor="github">
             <Input id="github" name="github" defaultValue={profile.github} />
           </Field>
-          <Field label="Minimum salary (£ per year)" htmlFor="salaryMin">
-            <Input id="salaryMin" name="salaryMin" inputMode="numeric" defaultValue={profile.salaryMin ?? ""} placeholder="35,000" />
+          <h2 className="border-t border-line pt-5 text-lg font-semibold sm:col-span-2">Availability and eligibility</h2>
+          <Field label="Notice period" htmlFor="noticePeriod">
+            <Input id="noticePeriod" name="noticePeriod" defaultValue={profile.noticePeriod} placeholder="1 month" />
+          </Field>
+          <Field label="Minimum salary (£ per year)" htmlFor="salaryMin" hint="For example, 35,000 or 35.5k.">
+            <Input id="salaryMin" name="salaryMin" inputMode="decimal" defaultValue={profile.salaryMin ?? ""} placeholder="35,000" />
           </Field>
           <Field label="Right to work in the UK" htmlFor="rightToWork">
             <Select id="rightToWork" name="rightToWork" defaultValue={profile.rightToWork}>
@@ -100,16 +109,14 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
               <option value="none">None</option>
             </Select>
           </Field>
-          <div className="sm:col-span-2">
-            <SubmitButton pendingText="Saving…">Save details</SubmitButton>
-          </div>
         </ActionForm>
       )}
 
       {tab === "preferences" && (
-        <ActionForm action={saveProfileAction} className="mt-8 grid max-w-3xl gap-6">
+        <ActionForm action={saveProfileAction} saveLabel="Save preferences" className="panel mt-6 grid max-w-4xl gap-6 p-4 sm:p-6">
           <input type="hidden" name="section" value="preferences" />
-          <Field label="Roles you're targeting" htmlFor="targetTitles" hint="One per line. Also used as search keywords unless you set custom ones in Settings.">
+          <h2 className="text-lg font-semibold">Target roles and working pattern</h2>
+          <Field label="Roles you're targeting" htmlFor="targetTitles" hint="Up to 12, one per line. The first 6 are search keywords unless you set your own in Settings.">
             <Textarea id="targetTitles" name="targetTitles" rows={3} defaultValue={profile.targetTitles.join("\n")} placeholder={"Software Engineer\nBackend Developer"} />
           </Field>
           <Field label="Seniority" htmlFor="seniority">
@@ -117,9 +124,9 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           </Field>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-[0.86rem] font-medium text-ink-2">Ways of working you'd accept</legend>
-            <div className="flex flex-wrap gap-5">
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
               {Object.entries(WORK_MODES).map(([k, v]) => (
-                <label key={k} className="flex items-center gap-2 text-[0.94rem]">
+                <label key={k} className="flex min-h-9 items-center gap-2 text-[0.94rem]">
                   <input type="checkbox" name="workModes" value={k} defaultChecked={profile.workModes.includes(k as never)} className="h-4 w-4" />
                   {v}
                 </label>
@@ -132,9 +139,9 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
             </Field>
             <div className="flex flex-col gap-5">
               <Field label="Maximum commute (miles)" htmlFor="maxCommuteMiles">
-                <Input id="maxCommuteMiles" name="maxCommuteMiles" inputMode="numeric" defaultValue={profile.maxCommuteMiles ?? ""} />
+                <Input id="maxCommuteMiles" name="maxCommuteMiles" type="number" min={0} step="any" inputMode="decimal" defaultValue={profile.maxCommuteMiles ?? ""} />
               </Field>
-              <label className="flex items-center gap-2 text-[0.94rem]">
+              <label className="flex min-h-9 items-center gap-2 text-[0.94rem]">
                 <input type="checkbox" name="willingToRelocate" defaultChecked={profile.willingToRelocate} className="h-4 w-4" />
                 Open to relocating
               </label>
@@ -142,9 +149,9 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           </div>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-[0.86rem] font-medium text-ink-2">Contract types</legend>
-            <div className="flex flex-wrap gap-5">
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
               {Object.entries(CONTRACT_TYPES).map(([k, v]) => (
-                <label key={k} className="flex items-center gap-2 text-[0.94rem]">
+                <label key={k} className="flex min-h-9 items-center gap-2 text-[0.94rem]">
                   <input type="checkbox" name="contractTypes" value={k} defaultChecked={profile.contractTypes.includes(k as never)} className="h-4 w-4" />
                   {v}
                 </label>
@@ -154,48 +161,48 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <Field label="Exclude jobs mentioning" htmlFor="excludeKeywords" hint="Comma-separated. These are the only automatic exclusions besides location; employer requirements never rule a job out.">
             <Input id="excludeKeywords" name="excludeKeywords" defaultValue={profile.excludeKeywords.join(", ")} placeholder="e.g. commission only, night shifts" />
           </Field>
+          <h2 className="border-t border-line pt-5 text-lg font-semibold">Goals and writing style</h2>
           <Field label="What you're looking for, in your own words" htmlFor="goals" hint="Helps judge fit and gives cover letters genuine motivation to draw on.">
             <Textarea id="goals" name="goals" rows={4} defaultValue={profile.goals} />
           </Field>
           <Field label="Writing preferences" htmlFor="writingNotes" hint="Optional, e.g. “keep it understated”, “avoid the word ‘passionate’”.">
             <Textarea id="writingNotes" name="writingNotes" rows={2} defaultValue={profile.writingNotes} />
           </Field>
-          <div>
-            <SubmitButton pendingText="Saving…">Save preferences</SubmitButton>
-          </div>
         </ActionForm>
       )}
 
       {tab === "export" && <ExportCv />}
 
       {tab === "cv" && (
-        <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[320px_1fr]">
+        <div className="mt-8 grid grid-cols-1 gap-10 lg:grid-cols-[20rem_minmax(0,1fr)]">
           <aside className="flex flex-col gap-4">
             <Card className="p-5">
               <h2 className="font-semibold">Upload your CV</h2>
-              <p className="mt-1 text-[0.86rem] text-muted">PDF, Word (.docx) or text. {canParse ? "It'll be read into the editable facts on the right." : "Add an API key in Settings to read it automatically."}</p>
+              <p className="mt-1 text-[0.86rem] text-muted">PDF, Word (.docx) or text, up to 10 MB. {canParse ? "We’ll turn it into facts you can check and edit." : "Add an API key in Settings to read it automatically."}</p>
               {cvRec.fileName && (
                 <p className="mt-3 flex items-center gap-2 text-[0.86rem] text-ink-2">
                   <FileText size={15} aria-hidden /> {cvRec.fileName} · {formatDate(cvRec.updatedAt)}
                 </p>
               )}
-              <ActionForm action={uploadCvAction} className="mt-4 flex flex-col gap-3">
+              <ActionForm action={uploadCvAction} protectEdits confirmMessage={replace} className="mt-4 flex flex-col gap-3">
+                <input type="hidden" name="storedAt" value={cvRec.updatedAt ?? ""} />
                 <input
                   type="file"
                   name="file"
                   accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
                   aria-label="CV file"
-                  className="text-[0.86rem] file:mr-3 file:rounded-[5px] file:border file:border-line-strong file:bg-surface file:px-3 file:py-1.5 file:text-[0.84rem] file:font-medium file:text-ink"
+                  className="text-[0.86rem] file:mr-3 file:rounded-[5px] file:border file:border-line-strong file:bg-surface file:px-3 file:py-2.5 file:text-[0.84rem] file:font-medium file:text-ink"
                 />
                 <details className="text-[0.86rem]">
-                  <summary className="cursor-pointer text-muted">…or paste the text</summary>
-                  <Textarea name="pasted" rows={6} className="mt-2 text-[0.85rem]" aria-label="Paste CV text" />
+                  <summary className="min-h-10 py-2 font-medium text-accent">…or paste the text</summary>
+                  <Textarea name="pasted" rows={6} className="mt-2" aria-label="Paste CV text" />
                 </details>
-                {!cvIsEmpty(cvRec.cv) && <p className="text-[0.8rem] text-warn">Reading a new CV replaces the facts on the right.</p>}
+                {replace && <p className="text-[0.84rem] text-warn">Reading a CV replaces your current facts and manual edits.</p>}
                 <SubmitButton pendingText={canParse ? "Reading CV…" : "Uploading…"}>{canParse ? "Upload and read" : "Upload"}</SubmitButton>
               </ActionForm>
               {cvRec.rawText && canParse && (
-                <ActionForm action={reparseCvAction} className="mt-3 flex flex-col gap-3">
+                <ActionForm action={reparseCvAction} confirmMessage={replace} className="mt-3 flex flex-col gap-3">
+                  <input type="hidden" name="storedAt" value={cvRec.updatedAt ?? ""} />
                   <SubmitButton variant="ghost" size="sm" pendingText="Reading…">
                     Re-read stored CV
                   </SubmitButton>
@@ -212,11 +219,17 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
                 Last read by {cvRec.parseReport.model} on {formatDate(cvRec.parseReport.parsedAt)}.
               </p>
             )}
+            <SectionIndex links={[
+              ["headline-and-profile", "Headline and profile"], ["experience", "Experience"], ["education", "Education and registrations"],
+              ["skills", "Skills"], ["certifications", "Certifications"], ["projects", "Projects"],
+              ["additional-facts", "Additional facts"], ["languages-and-interests", "Languages and interests"],
+            ]} />
           </aside>
           <div className="min-w-0">
             <CvEditor
               parsedAt={cvRec.parseReport?.parsedAt ?? null}
               initial={cvRec.cv}
+              initialRevision={cvRevision(cvRec.cv)}
               lowOverlap={cvRec.parseReport?.lowOverlap ?? []}
               professionalRegistrations={profile.professionalRegistrations}
               registrationRevision={registrationRevision(profile.professionalRegistrations)}
@@ -251,7 +264,7 @@ function ExportCv() {
   }
   const html = renderHtml(masterCv(cv, profile), { screen: true });
   return (
-    <div className="mt-8 grid gap-10 lg:grid-cols-[320px_1fr]">
+    <div className="mt-8 grid gap-10 lg:grid-cols-[20rem_minmax(0,1fr)]">
       <aside className="flex flex-col gap-4">
         <Card className="p-5">
           <h2 className="font-semibold">Your CV, as it stands</h2>

@@ -18,6 +18,13 @@ test("conversation preparation: screening, interview and unsolicited agency call
   await expect(page.getByRole("heading", { name: "Cover letter" })).toBeVisible();
   await page.goto(jobUrl);
   await expect(page.getByLabel("Conversation with")).toHaveValue("employer");
+  const initialStatus = page.getByLabel("Status", { exact: true });
+  await expect(initialStatus).toHaveAccessibleDescription(/Saving records an application dated today/);
+  await expect(page.getByText(/Check copies/)).toBeVisible();
+  await initialStatus.selectOption("preparing");
+  await expect(page.getByText(/Saving records an application dated today/)).toHaveCount(0);
+  await expect(page.getByText(/Check copies/)).toHaveCount(0);
+  await initialStatus.selectOption("applied");
   await page.getByText("Edit details", { exact: true }).click();
   await page.getByLabel("Employer", { exact: true }).fill("VANRATH Ltd");
   await page.getByRole("button", { name: "Save details" }).click();
@@ -35,6 +42,14 @@ test("conversation preparation: screening, interview and unsolicited agency call
   const form = page.locator("#application-settings");
   await form.screenshot({ path: `${dir}/${info.project.name}-application-defaults.png` });
   await page.setViewportSize({ width: 390, height: 844 });
+  for (const picker of [cv, letter]) {
+    const label = picker.locator("..").locator("span[aria-hidden]");
+    await expect(label).toHaveText(await picker.locator("option:checked").innerText());
+    expect(await label.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await picker.focus();
+    await expect(picker).toBeFocused();
+  }
+  await letter.blur();
   await form.screenshot({ path: `${dir}/${info.project.name}-application-defaults-mobile.png` });
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.getByLabel("Conversation with").selectOption("employer");

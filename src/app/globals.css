@@ -25,79 +25,162 @@
 }
 
 :root {
-  --paper: #f5f3ee;
-  --surface: #fbfaf7;
-  --sunken: #eeebe4;
-  --ink: #1b1a17;
-  --ink-2: #3b3833;
-  --muted: #6c675e;
-  --faint: #9a958b;
-  --line: #e2ded5;
-  --line-strong: #cfcac0;
-  --accent: #6d28d9;
-  --accent-soft: #efe9fb;
-  --good: #1f7a4d;
-  --good-soft: #e3f1e8;
-  --warn: #9a5b00;
-  --warn-soft: #f8eedb;
-  --bad: #b42318;
-  --bad-soft: #f9e5e2;
-  --btn: #1b1a17;
-  --btn-ink: #fbfaf7;
+  --paper: #f6f7fb;
+  --surface: #ffffff;
+  --sunken: #edf0f6;
+  --ink: #191e33;
+  --ink-2: #363f57;
+  --muted: #555f76;
+  --faint: #626c81;
+  --line: #dde2ed;
+  --line-strong: #b8c0d1;
+  --accent: #5a39c5;
+  --accent-soft: #eeeaff;
+  --good: #10664e;
+  --good-soft: #def5eb;
+  --warn: #894600;
+  --warn-soft: #fff0d5;
+  --bad: #ab293f;
+  --bad-soft: #ffeaed;
+  --btn: #603fd2;
+  --btn-ink: #ffffff;
+  --btn-hover: #4d2eb8;
+  --shadow: 0 2px 4px rgb(28 35 65 / 4%);
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --paper: #131211;
-    --surface: #1b1a18;
-    --sunken: #222120;
-    --ink: #f1eee8;
-    --ink-2: #d6d2ca;
-    --muted: #a39e94;
-    --faint: #75716a;
-    --line: #2d2b28;
-    --line-strong: #3d3a36;
-    --accent: #b197fc;
-    --accent-soft: #2a2238;
-    --good: #5cc28d;
-    --good-soft: #17291f;
-    --warn: #e0a647;
-    --warn-soft: #2e2414;
-    --bad: #f0796e;
-    --bad-soft: #341b18;
-    --btn: #f1eee8;
-    --btn-ink: #161514;
+    --paper: #11131d;
+    --surface: #1a1e2c;
+    --sunken: #262b3e;
+    --ink: #f2f4fc;
+    --ink-2: #d4d9eb;
+    --muted: #afb9d2;
+    --faint: #a0abc4;
+    --line: #32384d;
+    --line-strong: #545e79;
+    --accent: #c0afff;
+    --accent-soft: #332958;
+    --good: #72dfb8;
+    --good-soft: #15392f;
+    --warn: #ffcd82;
+    --warn-soft: #422f1c;
+    --bad: #ff9cab;
+    --bad-soft: #482532;
+    --btn: #b6a1ff;
+    --btn-ink: #1b123b;
+    --btn-hover: #c9baff;
+    --shadow: 0 2px 4px rgb(4 6 16 / 12%);
     color-scheme: dark;
   }
 }
 
-html { background: var(--paper); }
-body {
-  background: var(--paper);
-  color: var(--ink);
-  font-feature-settings: "ss01", "cv11";
-  -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
+@layer base {
+  html {
+    background: var(--paper);
+    scroll-padding-block: 5rem calc(5.5rem + env(safe-area-inset-bottom));
+  }
+
+  @media (min-width: 48rem) {
+    html { scroll-padding-bottom: 1rem; }
+  }
+
+  body {
+    color: var(--ink);
+    font-feature-settings: "ss01", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overflow-wrap: anywhere;
+  }
+
+  ::selection { background: var(--accent-soft); color: var(--ink); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+  :is(button, summary, select, input[type="checkbox"], input[type="radio"]):enabled,
+  summary, label:has(input[type="checkbox"]) { cursor: pointer; }
+  summary { min-height: 1.75rem; }
+  input[type="checkbox"], input[type="radio"] {
+    accent-color: var(--btn);
+    flex-shrink: 0;
+    min-width: 1rem;
+    min-height: 1rem;
+  }
+  input, textarea, select { min-width: 0; }
+  h1, h2, h3 { text-wrap: balance; }
+  a { text-underline-offset: 0.2em; }
+  svg { flex-shrink: 0; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    a, button, summary {
+      transition: color 150ms, background-color 150ms, border-color 150ms, box-shadow 150ms, transform 150ms;
+    }
+    button:enabled:active { transform: translateY(1px); }
+  }
 }
 
-::selection { background: var(--accent-soft); color: var(--ink); }
-
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-
 .eyebrow {
-  font-size: 0.72rem;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  font-weight: 500;
+  font-size: 0.875rem;
+  font-weight: 550;
+  line-height: 1.4;
   color: var(--muted);
 }
 
 .prose-job { white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel { border: 1px solid var(--line); border-radius: 0.875rem; background: var(--surface); box-shadow: var(--shadow); }
 
-input[type="checkbox"], input[type="radio"] { accent-color: var(--ink); }
+@layer components {
+  .sticky-save {
+    position: sticky;
+    z-index: 15;
+    bottom: calc(4.75rem + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: 0 4px 16px rgb(28 35 65 / 9%);
+    border-radius: 0.875rem;
+    padding: 0.625rem;
+  }
+  html:has(.document-toolbar) { scroll-padding-top: 15rem; }
+  @media (min-width: 64rem) {
+    html:has(.document-toolbar) { scroll-padding-top: 9rem; }
+  }
+  @media (max-height: 34rem) {
+    html:has(.document-toolbar) { scroll-padding-top: 5rem; }
+    .document-toolbar { position: static !important; }
+    .sticky-save { position: static; }
+  }
+  html:has(.sticky-save) { scroll-padding-bottom: calc(10rem + env(safe-area-inset-bottom)); }
+  @media (min-width: 48rem) {
+    .sticky-save { bottom: 1rem; }
+    html:has(.sticky-save) { scroll-padding-bottom: 6rem; }
+  }
 
+  .control {
+    min-width: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.5rem;
+    background-color: var(--surface);
+    color: var(--ink);
+    font-size: 1rem;
+    padding-inline: 0.8rem;
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  .control::placeholder { color: var(--faint); }
+  .control:enabled:hover { border-color: var(--faint); }
+  .control:focus, .control:enabled:focus {
+    border-color: var(--accent);
+    outline: 2px solid transparent;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+  .control:user-invalid { border-color: var(--bad); }
+  select.control { padding-right: 2rem; }
+  @media (min-width: 48rem) {
+    .control { font-size: 0.9375rem; }
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .fade-in { animation: fade-in 180ms ease-out both; }
   @keyframes fade-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
 }

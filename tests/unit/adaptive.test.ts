@@ -87,6 +87,9 @@ test("ranks the full filtered pool before the limit while preserving best fit, r
   assert.equal(first.id, promoted);
   assert.equal(first.matchScore, 70);
   assert.ok(first.rankShift! > 0);
+  const all = listJobs({ ...filter, limit: 300 }, e);
+  assert.deepEqual(listJobs({ ...filter, offset: 200, limit: 25 }, e), all.slice(200, 225));
+  assert.equal(listJobs({ ...filter, offset: all.length }, e).length, 0);
   assert.equal(listJobs({ ...filter, minScore: 71 }, e)[0].company, "South");
   assert.equal(listJobs({ ...filter, q: "South" }, e)[0].company, "South");
   assert.deepEqual(listJobs({ ...filter, sort: "recent" }, e), listJobs({ ...filter, sort: "recent" }));

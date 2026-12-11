@@ -1,118 +1,184 @@
-import { CalendarClock } from "lucide-react";
+import { CalendarClock, Phone, Search, X } from "lucide-react";
+import Form from "next/form";
 import Link from "next/link";
+import { SubmitButton } from "@/components/forms";
+import { ClosingDate, statusTone } from "@/components/job-bits";
 import { StatusSelect } from "@/components/status-select";
-import { EmptyState, LinkButton, PageHeader, ScoreChip, cx } from "@/components/ui";
-import { listApplications, type ApplicationListItem } from "@/lib/applications";
+import { Badge, EmptyState, Input, LinkButton, PageHeader, ScoreChip, Select, cx } from "@/components/ui";
+import { listApplications, recentApplicationCutoff, type ApplicationListItem } from "@/lib/applications";
+import { requireAuth } from "@/lib/auth";
+import { jobHref, param, withJobList, type SearchParams } from "@/lib/job-search";
 import { isPreparationStage } from "@/lib/preparation";
-import { formatDate, relativeDays } from "@/lib/text";
+import { formatDate, relativeDays, ukDate } from "@/lib/text";
 import { ACTIVE_STATUSES, APPLICATION_STATUSES, CLOSED_STATUSES } from "@/lib/types";
 
 export const metadata = { title: "Applications" };
 
-function AppCard({ a }: { a: ApplicationListItem }) {
-  const overdue = a.nextActionAt && a.nextActionAt < new Date().toISOString().slice(0, 10);
+const filters = {
+  all: "All applications",
+  active: "Active",
+  followups: "Follow-ups",
+  recent: "Applied in the last 7 days",
+  interviews: "Screening and interviewing",
+  closed: "Closed",
+  ...APPLICATION_STATUSES,
+};
+
+function AppCard({ a, from, showStatus }: { a: ApplicationListItem; from: string; showStatus?: boolean }) {
+  const today = ukDate();
+  const due = a.nextActionAt;
+  const href = jobHref(a.jobId, from);
   return (
-    <li className="relative rounded-[8px] border border-line bg-surface p-4 transition-colors hover:border-line-strong">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <Link href={`/jobs/${a.jobId}`} className="block font-semibold leading-snug after:absolute after:inset-0 hover:underline">
+    <li className="panel relative flex min-w-0 flex-col only:max-w-xl gap-3 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <Link href={href} className="text-[1.04rem] font-semibold leading-snug after:absolute after:inset-0 hover:text-accent hover:underline">
             {a.title}
           </Link>
-          <div className="mt-0.5 truncate text-[0.84rem] text-muted">{[a.company, a.location].filter(Boolean).join(" · ")}</div>
+          {a.company && <p className="mt-0.5 text-[0.92rem] text-ink-2">{a.company}</p>}
+          {a.location && <p className="text-[0.86rem] text-muted">{a.location}</p>}
         </div>
-        {a.matchScore !== null && (
-          <div className="scale-[0.8] origin-top-right">
-            <ScoreChip score={a.matchScore} />
-          </div>
-        )}
+        {a.matchScore !== null && <ScoreChip score={a.matchScore} />}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.84rem] text-muted">
+        {showStatus && <Badge tone={statusTone(a.status)}>{APPLICATION_STATUSES[a.status]}</Badge>}
+        {a.appliedAt ? `Applied ${relativeDays(a.appliedAt)}` : `Added ${relativeDays(a.createdAt)}`}
+        {a.status === "preparing" && a.closingDate && <ClosingDate date={a.closingDate} />}
       </div>
       {isPreparationStage(a.status) && (
-        <Link href={`/jobs/${a.jobId}#preparation`} className="relative z-10 mt-3 inline-block text-[0.84rem] font-medium text-accent underline">
+        <Link href={`${href}#preparation`} className="relative z-10 inline-flex min-h-7 w-fit items-center text-sm font-medium text-accent hover:underline">
           {a.status === "screening" ? "Prepare for call" : "Prepare for interview"}
         </Link>
       )}
-      {a.nextAction && a.nextActionAt && (
-        <div className={cx("mt-3 flex items-center gap-1.5 text-[0.8rem]", overdue ? "text-bad" : "text-ink-2")}>
-          <CalendarClock size={13} aria-hidden />
-          {a.nextAction} · {formatDate(a.nextActionAt, { day: "numeric", month: "short" })}
-        </div>
+      {(a.nextAction || due) && (
+        <Link href={`${href}#application-settings`} className={cx(
+          "relative z-10 flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:underline",
+          due && due < today ? "bg-bad-soft text-bad" : due === today ? "bg-warn-soft text-warn" : "bg-sunken text-ink-2",
+        )}>
+          <CalendarClock size={16} aria-hidden />
+          <span>
+            {due && <strong className="mr-1.5 font-semibold">{due < today ? "Overdue · " : ""}{due === today ? "Today" : formatDate(due, { day: "numeric", month: "short" })}</strong>}
+            {a.nextAction || "Follow up"}
+          </span>
+        </Link>
       )}
-      <div className="relative z-10 mt-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[0.76rem] text-faint">{a.appliedAt ? `Applied ${relativeDays(a.appliedAt)}` : `Added ${relativeDays(a.createdAt)}`}</span>
-        <StatusSelect jobId={a.jobId} status={a.status} label={a.title} />
+      <div className="mt-auto border-t border-line pt-3">
+        <StatusSelect key={a.status} jobId={a.jobId} status={a.status} label={a.title} />
       </div>
     </li>
   );
 }
 
-export default function ApplicationsPage() {
+const grid = "grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,19rem),1fr))]";
+
+export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await requireAuth();
+  const params = await searchParams;
+  const q = param(params.q).slice(0, 200);
+  const stage = Object.hasOwn(filters, param(params.stage)) ? param(params.stage) : "all";
   const apps = listApplications();
-  const active = apps.filter((a) => ACTIVE_STATUSES.includes(a.status));
-  const columns = ACTIVE_STATUSES.filter((s) => (s !== "agency_contact" && s !== "employer_contact") || active.some((a) => a.status === s));
-  const closed = apps.filter((a) => CLOSED_STATUSES.includes(a.status));
+  const activeCount = apps.filter(a => ACTIVE_STATUSES.includes(a.status)).length;
+  const since = recentApplicationCutoff();
+  const matched = apps.filter(a => {
+    if (q && ![a.title, a.company, a.location].some(value => value?.toLowerCase().includes(q.toLowerCase()))) return false;
+    switch (stage) {
+      case "all": return true;
+      case "active": return ACTIVE_STATUSES.includes(a.status);
+      case "closed": return CLOSED_STATUSES.includes(a.status);
+      case "followups": return !!a.nextActionAt;
+      case "interviews": return isPreparationStage(a.status);
+      case "recent": return !!a.appliedAt && a.appliedAt >= since;
+      default: return a.status === stage;
+    }
+  });
+  const groups = ACTIVE_STATUSES.map(status => ({ status, items: matched.filter(a => a.status === status) })).filter(g => g.items.length);
+  const closed = matched.filter(a => CLOSED_STATUSES.includes(a.status));
+  const filtered = !!q || stage !== "all";
+  const from = filtered ? `/applications?${new URLSearchParams({ q, stage })}` : "/applications";
 
   return (
     <div className="pb-16">
       <PageHeader
-        eyebrow={`${active.length} active`}
         title="Applications"
-        description="Everything you've applied for or are preparing, and where it's at."
+        description={apps.length ? `${activeCount} active and ${apps.length - activeCount} closed.` : "Track your applications and recruiter conversations."}
         actions={
           <>
-            <LinkButton href="/jobs/new?method=agency">Add recruiter call</LinkButton>
-            <LinkButton href="/jobs?view=saved" variant="secondary">Saved jobs</LinkButton>
+            <LinkButton href="/jobs?view=saved">Saved jobs</LinkButton>
+            <LinkButton href={withJobList("/jobs/new?method=agency", from)} variant="primary"><Phone size={16} aria-hidden /> Add recruiter call</LinkButton>
           </>
         }
       />
       {apps.length === 0 ? (
         <div className="mt-8">
-          <EmptyState
-            title="No applications yet"
+          <EmptyState title="No applications yet"
             description="Open a job and choose “Track this application” when you start preparing or once you've applied."
-            action={<LinkButton href="/jobs">Browse jobs</LinkButton>}
-          />
+            action={<LinkButton href="/jobs">Browse jobs</LinkButton>} />
         </div>
       ) : (
         <>
-          <div className="-mx-5 mt-8 overflow-x-auto px-5 pb-2 sm:-mx-8 sm:px-8">
-            <div className="grid min-w-0 gap-6 md:grid-flow-col md:auto-cols-[minmax(185px,1fr)] md:gap-4">
-              {columns.map((s) => {
-                const items = active.filter((a) => a.status === s);
-                return (
-                  <section key={s} aria-labelledby={`col-${s}`} className={cx(!items.length && "hidden md:block")}>
-                    <h2 id={`col-${s}`} className="mb-3 flex items-center justify-between border-b border-line pb-2">
-                      <span className="eyebrow !text-ink-2">{APPLICATION_STATUSES[s]}</span>
-                      <span className="text-[0.78rem] tabular-nums text-faint">{items.length}</span>
-                    </h2>
-                    <ul className="flex flex-col gap-3">
-                      {items.map((a) => (
-                        <AppCard key={a.id} a={a} />
+          <Form role="search" action="/applications" key={from} className="mt-6 grid grid-cols-[1fr_auto] gap-2 md:grid-cols-[minmax(14rem,28rem)_minmax(13rem,17rem)_auto] md:justify-start">
+            <div className="relative col-span-full md:col-span-1">
+              <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
+              <Input type="search" name="q" defaultValue={q} aria-label="Search applications" maxLength={200} placeholder="Title, company or location" className="pl-10" />
+            </div>
+            <Select name="stage" aria-label="Filter applications" defaultValue={stage}>
+              {Object.entries(filters).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+            <SubmitButton variant="secondary" className="min-w-24">Apply</SubmitButton>
+          </Form>
+          {filtered && matched.length > 0 && (
+            <div className="mt-3 flex items-center gap-4 text-sm">
+              <span role="status">{matched.length} of {apps.length} applications</span>
+              <Link href="/applications" className="inline-flex min-h-9 items-center gap-1 text-accent hover:underline"><X size={15} /> Clear filters</Link>
+            </div>
+          )}
+          <div className="mt-7 space-y-8">
+            {!matched.length ? (
+              <EmptyState title="No matching applications" description="Try a different search or stage." action={<LinkButton href="/applications">Clear filters</LinkButton>} />
+            ) : stage === "followups" ? (
+              <section>
+                <h2 className="mb-4 text-lg font-semibold tracking-tight">Follow-ups</h2>
+                <ul className={grid}>
+                  {matched.sort((a, b) => a.nextActionAt!.localeCompare(b.nextActionAt!)).map(a => <AppCard key={a.id} a={a} from={from} showStatus />)}
+                </ul>
+              </section>
+            ) : (
+              <>
+                {groups.length > 0 && (
+                  <div className={grid}>
+                    {groups.map(({ status, items }) => (
+                      <section key={status} aria-labelledby={`col-${status}`}>
+                        <h2 id={`col-${status}`} className="mb-3 flex items-center gap-2 text-lg font-semibold tracking-tight">
+                          {APPLICATION_STATUSES[status]} <Badge tone={statusTone(status)}>{items.length}</Badge>
+                        </h2>
+                        <ul className={groups.length === 1 ? grid : "flex flex-col gap-4"}>
+                          {items.map(a => <AppCard key={a.id} a={a} from={from} />)}
+                        </ul>
+                      </section>
+                    ))}
+                  </div>
+                )}
+                {closed.length > 0 && (
+                  <section className="border-t border-line pt-6">
+                    <h2 className="mb-4 text-lg font-semibold tracking-tight">Closed</h2>
+                    <ul className="panel divide-y divide-line">
+                      {closed.map(a => (
+                        <li key={a.id} className="grid items-center gap-3 p-4 sm:grid-cols-[1fr_17rem]">
+                          <div>
+                            <Link href={jobHref(a.jobId, from)} className="font-medium hover:text-accent hover:underline">
+                              {a.title}{a.company && <span className="text-muted"> · {a.company}</span>}
+                            </Link>
+                            <p className="mt-1 text-[0.84rem] text-muted">{APPLICATION_STATUSES[a.status]} · {formatDate(a.updatedAt)}</p>
+                          </div>
+                          <StatusSelect key={a.status} jobId={a.jobId} status={a.status} label={a.title} />
+                        </li>
                       ))}
                     </ul>
                   </section>
-                );
-              })}
-            </div>
+                )}
+              </>
+            )}
           </div>
-          {closed.length > 0 && (
-            <section className="mt-12 border-t border-line pt-8">
-              <h2 className="text-[1.15rem] font-semibold">Closed</h2>
-              <ul className="mt-4 divide-y divide-line">
-                {closed.map((a) => (
-                  <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
-                    <Link href={`/jobs/${a.jobId}`} className="min-w-0 hover:underline">
-                      <span className="font-medium">{a.title}</span>
-                      <span className="text-muted"> · {a.company}</span>
-                    </Link>
-                    <div className="flex items-center gap-3">
-                      <span className="text-[0.8rem] text-faint">{formatDate(a.updatedAt)}</span>
-                      <StatusSelect jobId={a.jobId} status={a.status} label={a.title} />
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
         </>
       )}
     </div>

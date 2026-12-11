@@ -1,25 +1,22 @@
-import { quickStatusAction } from "@/app/actions/jobs";
-import { APPLICATION_STATUSES } from "@/lib/types";
+"use client";
 
-export function StatusSelect({ jobId, status, label }: { jobId: string; status: string; label: string }) {
+import { useState } from "react";
+import { quickStatusAction } from "@/app/actions/jobs";
+import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
+import { ActionForm, SubmitButton } from "./forms";
+import { Select } from "./ui";
+
+export function StatusSelect({ jobId, status, label }: { jobId: string; status: ApplicationStatus; label: string }) {
+  const [selection, setSelection] = useState(status);
   return (
-    <form action={quickStatusAction} className="flex flex-wrap items-center gap-1">
+    <ActionForm action={quickStatusAction} className="relative z-10 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
       <input type="hidden" name="id" value={jobId} />
-      <select
-        name="status"
-        defaultValue={status}
-        aria-label={`Status for ${label}`}
-        className="h-7 rounded-[5px] border border-line bg-surface px-1.5 text-[0.78rem] text-ink-2 focus:border-ink focus:outline-none"
-      >
+      <Select name="status" value={selection} onChange={event => setSelection(event.target.value as ApplicationStatus)} aria-label={`Status for ${label}`}>
         {Object.entries(APPLICATION_STATUSES).map(([k, v]) => (
-          <option key={k} value={k}>
-            {v}
-          </option>
+          <option key={k} value={k}>{v}</option>
         ))}
-      </select>
-      <button type="submit" aria-label={`Save status for ${label}`} className="h-7 rounded-[5px] border border-line bg-surface px-2 text-[0.78rem] font-medium hover:bg-sunken">
-        Save
-      </button>
-    </form>
+      </Select>
+      <SubmitButton variant="secondary" disabled={selection === status} aria-label={`Save status for ${label}`} pendingText="Saving…">Save</SubmitButton>
+    </ActionForm>
   );
 }

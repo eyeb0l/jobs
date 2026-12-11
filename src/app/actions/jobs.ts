@@ -3,17 +3,19 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { aiAvailable } from "@/lib/ai/client";
-import { addNote, setStatus, updateApplicationDetails } from "@/lib/applications";
+import { addNote, getApplication, setStatus, updateApplicationDetails } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
 import { saveImportedJob } from "@/lib/capture";
 import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
-import { deleteJob, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
+import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
+import { changeTriage, deleteJob, findByUrl, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
 import { prepareConversation } from "@/lib/preparation";
 import { getConfig } from "@/lib/settings";
 import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
 import { inferRemote } from "@/lib/sources/http";
+import { dateInput, validDateInput } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus, type NormalisedJob, type RemoteType, type Triage } from "@/lib/types";
 import type { ActionResult } from "@/components/forms";
 
@@ -50,6 +52,23 @@ export async function triageAction(fd: FormData) {
   revalidatePath("/");
 }
 
+export type TriageResult = { message: string; undo?: string; error?: boolean } | null;
+
+export async function changeTriageAction(_: TriageResult, fd: FormData): Promise<TriageResult> {
+  await requireAuth();
+  const [id, from, to, updatedAt] = String(fd.get("change") ?? fd.get("undo") ?? "").split("|");
+  const valid = (s: string): s is Triage => ["new", "saved", "dismissed"].includes(s);
+  if (!id || !updatedAt || !valid(from) || !valid(to)) return { message: "Invalid job change.", error: true };
+  const changed = changeTriage(id, from, to, updatedAt);
+  revalidatePath("/jobs");
+  revalidatePath(`/jobs/${id}`);
+  revalidatePath("/");
+  if (!changed) return { message: "This job changed elsewhere. Check its latest status.", error: true };
+  if (fd.has("undo")) return { message: "Change undone." };
+  const verb = to === "saved" ? "Saved" : to === "dismissed" ? "Dismissed" : from === "dismissed" ? "Restored" : "Unsaved";
+  return { message: `${verb} “${changed.title}”`, undo: [id, to, from, changed.updated_at].join("|") };
+}
+
 export async function assessAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const id = String(fd.get("id"));
@@ -64,35 +83,37 @@ export async function assessBatchAction(_: ActionResult): Promise<ActionResult> 
   if (!aiAvailable("job_match")) return r(false, "Add an API key for the matching model in Settings first.");
   const cfg = getConfig();
   const ids = unscoredCandidates(0, Math.max(5, cfg.ai.maxAutoScorePerRun)).map((j) => j.id);
-  if (!ids.length) return r(true, "Everything is already assessed.");
+  if (!ids.length) return r(true, "There are no jobs ready for bulk assessment.");
   const res = await assessMany(ids);
   revalidatePath("/", "layout");
   return r(res.failed === 0, `${res.scored} assessed${res.failed ? `, ${res.failed} failed (${res.errors[0]})` : ""}.`);
 }
 
-const createJob = (j: NormalisedJob) => saveImportedJob(j).id;
+function advertUrl(url: string) {
+  return URL.canParse(url) && ["http:", "https:"].includes(new URL(url).protocol);
+}
 
-async function afterCreate(id: string): Promise<never> {
+async function afterCreate({ id, duplicate }: ReturnType<typeof saveImportedJob>, fd: FormData): Promise<never> {
+  const from = String(fd.get("from") ?? "");
+  if (duplicate) redirect(withJobList(`/jobs/${id}?existing=1`, from));
   revalidatePath("/", "layout");
-  if (aiAvailable("job_match") && !getJob(id)?.matchScore) await assessJob(id);
-  redirect(`/jobs/${id}?added=1`);
+  if (aiAvailable("job_match")) await assessJob(id);
+  redirect(withJobList(`/jobs/${id}?added=1`, from));
 }
 
 export async function importUrlAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const url = String(fd.get("url") ?? "").trim();
+  if (!advertUrl(url)) return r(false, "Enter a full link starting with http:// or https://");
+  const existing = findByUrl(url);
+  if (existing) return afterCreate({ id: existing.id, duplicate: true }, fd);
+  let result: ReturnType<typeof saveImportedJob>;
   try {
-    new URL(url);
-  } catch {
-    return r(false, "Enter a full link, starting with https://");
-  }
-  let id: string;
-  try {
-    id = createJob(await importFromUrl(url));
+    result = saveImportedJob(await importFromUrl(url));
   } catch (err) {
     return r(false, err instanceof Error ? err.message : "Import failed.");
   }
-  return afterCreate(id);
+  return afterCreate(result, fd);
 }
 
 export async function importTextAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -100,26 +121,29 @@ export async function importTextAction(_: ActionResult, fd: FormData): Promise<A
   const text = String(fd.get("text") ?? "").trim();
   const url = String(fd.get("url") ?? "").trim() || null;
   if (text.length < 80) return r(false, "Paste the full advert text.");
-  let id: string;
+  if (url && !advertUrl(url)) return r(false, "Enter a full link starting with http:// or https://");
+  const existing = url && findByUrl(url);
+  if (existing) return afterCreate({ id: existing.id, duplicate: true }, fd);
+  let result: ReturnType<typeof saveImportedJob>;
   try {
-    id = createJob(await extractJobFromText(text.slice(0, 60_000), url));
+    result = saveImportedJob(await extractJobFromText(text.slice(0, 60_000), url));
   } catch (err) {
     return r(false, err instanceof Error ? err.message : "Couldn't read that advert.");
   }
-  return afterCreate(id);
+  return afterCreate(result, fd);
 }
 
-function jobFromForm(fd: FormData): Partial<NormalisedJob> {
+function jobFromForm(fd: FormData): Partial<NormalisedJob> | null {
   const s = (k: string) => String(fd.get(k) ?? "").trim();
   const remote = s("remote") as RemoteType;
   const closing = s("closingDate");
+  if (closing && !validDateInput(closing)) return null;
   return {
     title: s("title"),
     company: s("company") || null,
     location: s("location") || null,
     remote: ["remote", "hybrid", "onsite"].includes(remote) ? remote : "unknown",
     url: s("url") || null,
-    applyUrl: s("url") || null,
     salaryText: s("salaryText") || null,
     contractType: s("contractType") || null,
     description: s("description"),
@@ -130,7 +154,9 @@ function jobFromForm(fd: FormData): Partial<NormalisedJob> {
 export async function addManualAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const f = jobFromForm(fd);
+  if (!f) return r(false, "Enter a valid closing date.");
   if (!f.title) return r(false, "A job title is required.");
+  if (f.url && !advertUrl(f.url)) return r(false, "Enter a full link starting with http:// or https://");
   const j: NormalisedJob = {
     source: "manual",
     externalId: null,
@@ -145,16 +171,23 @@ export async function addManualAction(_: ActionResult, fd: FormData): Promise<Ac
     description: f.description ?? "",
     closingDate: f.closingDate,
   };
-  return afterCreate(createJob(j));
+  return afterCreate(saveImportedJob(j), fd);
 }
 
 export async function updateJobAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const id = String(fd.get("id"));
   const f = jobFromForm(fd);
+  if (!f) return r(false, "Enter a valid closing date.");
   if (!f.title) return r(false, "A job title is required.");
+  if (f.url && !advertUrl(f.url)) return r(false, "Enter a full link starting with http:// or https://");
+  const other = f.url && findByUrl(f.url);
+  if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
+  const job = getJob(id);
+  if (!job) return r(false, "This job has been deleted.");
+  if (dateInput(f.closingDate) === dateInput(job.closingDate)) delete f.closingDate;
   updateJobDetails(id, f);
-  revalidatePath(`/jobs/${id}`);
+  revalidatePath("/", "layout");
   return r(true, "Job details saved. Re-run the assessment if the description changed.");
 }
 
@@ -162,7 +195,7 @@ export async function deleteJobAction(fd: FormData) {
   await requireAuth();
   deleteJob(String(fd.get("id")));
   revalidatePath("/", "layout");
-  redirect("/jobs");
+  redirect(jobBackLink(String(fd.get("from") ?? "")).href);
 }
 
 export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -188,15 +221,19 @@ export async function setStatusAction(_: ActionResult, fd: FormData): Promise<Ac
   return r(true, `Marked as ${APPLICATION_STATUSES[status].toLowerCase()}.`);
 }
 
-export async function quickStatusAction(fd: FormData) {
+export async function quickStatusAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
-  if (Object.hasOwn(APPLICATION_STATUSES, status)) {
+  if (!Object.hasOwn(APPLICATION_STATUSES, status)) return r(false, "Unknown status.");
+  try {
     setStatus(id, status);
-    await prepareConversation(id);
+  } catch (err) {
+    return r(false, err instanceof Error ? err.message : "Could not save the application.");
   }
+  await prepareConversation(id);
   revalidatePath("/", "layout");
+  return r(true, `Marked as ${APPLICATION_STATUSES[status].toLowerCase()}.`);
 }
 
 export async function addNoteAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -212,10 +249,17 @@ export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Pro
   await requireAuth();
   const s = (k: string) => String(fd.get(k) ?? "").trim() || null;
   const applied = s("appliedAt");
-  updateApplicationDetails(String(fd.get("id")), {
+  const nextActionAt = s("nextActionAt");
+  if ((applied && !validDateInput(applied)) || (nextActionAt && !validDateInput(nextActionAt))) {
+    return r(false, "Check the application and follow-up dates.");
+  }
+  const id = String(fd.get("id"));
+  const app = getApplication(id);
+  if (!app) return r(false, "This application no longer exists.");
+  updateApplicationDetails(id, {
     nextAction: s("nextAction"),
-    nextActionAt: s("nextActionAt"),
-    appliedAt: applied ? new Date(applied).toISOString() : null,
+    nextActionAt,
+    appliedAt: applied === dateInput(app.appliedAt) ? app.appliedAt : applied ? new Date(applied).toISOString() : null,
     method: s("method"),
   });
   revalidatePath("/", "layout");
@@ -233,7 +277,7 @@ export async function generateAction(_: ActionResult, fd: FormData): Promise<Act
     return r(false, err instanceof Error ? err.message : "Generation failed.");
   }
   revalidatePath(`/jobs/${id}`);
-  redirect(`/documents/${docId}`);
+  redirect(withJobList(`/documents/${docId}`, String(fd.get("from") ?? "")));
 }
 
 export async function refreshPreparationAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -249,10 +293,10 @@ export async function startRecruiterCallAction(_: ActionResult, fd: FormData): P
   const agency = String(fd.get("agency") ?? "").trim();
   if (!agency) return r(false, "Enter the agency name.");
   const title = String(fd.get("opportunity") ?? "").trim() || "Recruiter call";
-  const id = createJob({ source: "recruiter", externalId: null, url: null, title, company: agency,
+  const { id } = saveImportedJob({ source: "recruiter", externalId: null, url: null, title, company: agency,
     location: null, remote: "unknown", description: "" });
   setStatus(id, "screening", { conversation: "agency", note: String(fd.get("note") ?? "").trim().slice(0, 5000) });
   await prepareConversation(id);
   revalidatePath("/", "layout");
-  redirect(`/jobs/${id}#preparation`);
+  redirect(`${jobHref(id, String(fd.get("from") ?? ""))}#preparation`);
 }

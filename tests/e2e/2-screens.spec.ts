@@ -8,8 +8,12 @@ for (const [name, path, heading] of [
   ["add-job", "/jobs/new", "Add a job"],
   ["applications", "/applications", "Applications"],
   ["profile", "/profile?tab=preferences", "Profile"],
+  ["profile-cv", "/profile?tab=cv", "Profile"],
+  ["profile-details", "/profile?tab=details", "Profile"],
   ["profile-export", "/profile?tab=export", "Profile"],
   ["settings", "/settings", "Settings"],
+  ["settings-sources", "/settings?tab=sources", "Settings"],
+  ["settings-security", "/settings?tab=security", "Settings"],
   ["settings-extension", "/settings?tab=extension", "Settings"],
 ] as const) {
   test(`screen: ${name}`, async ({ page }, info) => {

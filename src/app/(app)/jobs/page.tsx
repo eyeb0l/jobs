@@ -1,127 +1,146 @@
-import { Plus } from "lucide-react";
-import { assessBatchAction, fetchNowAction } from "@/app/actions/jobs";
-import { ActionForm, SubmitButton } from "@/components/forms";
+import { ChevronLeft, ChevronRight, Plus, Search, X } from "lucide-react";
+import Form from "next/form";
+import Link from "next/link";
+import { assessBatchAction } from "@/app/actions/jobs";
 import { AdaptiveSummary } from "@/components/adaptive-evidence";
-import { JobRow } from "@/components/job-bits";
+import { ActionForm, SubmitButton } from "@/components/forms";
+import { JobActions, JobRow } from "@/components/job-bits";
 import { Tabs } from "@/components/tabs";
-import { EmptyState, Input, LinkButton, PageHeader, Select, buttonClass } from "@/components/ui";
+import { TriageList } from "@/components/triage";
+import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
-import { jobCounts, listJobs } from "@/lib/jobs";
+import { requireAuth } from "@/lib/auth";
+import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
+import { countJobs, jobCounts, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
+import { getConfig } from "@/lib/settings";
 import { SOURCE_LABELS, lastRun } from "@/lib/sources";
 import { relativeDays } from "@/lib/text";
 
 export const metadata = { title: "Jobs" };
 
-type SP = { view?: string; q?: string; source?: string; min?: string; sort?: string };
+function Filters({ search }: { search: JobSearch }) {
+  const { view, q, minScore, source, sort } = search;
+  const scores = [50, 70, 85];
+  if (minScore && !scores.includes(minScore)) scores.push(minScore);
+  return (
+    <Form key={jobsHref(search)} role="search" action="/jobs" className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1fr_auto] lg:grid-cols-[1fr_9rem_12rem_10rem_auto]">
+      <input type="hidden" name="view" value={view} />
+      <div className="relative col-span-full lg:col-span-1">
+        <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
+        <Input type="search" name="q" defaultValue={q} maxLength={200} placeholder="Title, company or location" aria-label="Search jobs" className="pl-10" />
+      </div>
+      <Select name="min" defaultValue={minScore ?? ""} aria-label="Minimum fit">
+        <option value="">Any fit</option>
+        {scores.map(score => <option key={score} value={score}>{score}+ fit</option>)}
+      </Select>
+      <Select name="source" defaultValue={source} aria-label="Source">
+        <option value="">All sources</option>
+        {source && !Object.hasOwn(SOURCE_LABELS, source) && <option value={source}>{source}</option>}
+        {Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+      </Select>
+      <Select name="sort" defaultValue={sort} aria-label="Sort">
+        <option value="score">Best fit</option>
+        <option value="adaptive">Adaptive fit</option>
+        <option value="recent">Newest</option>
+      </Select>
+      <SubmitButton variant="secondary" className="min-w-24">Apply</SubmitButton>
+    </Form>
+  );
+}
 
-export default async function JobsPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const sp = await searchParams;
-  const view = (["new", "saved", "dismissed", "all"].includes(sp.view ?? "") ? sp.view : "new") as "new" | "saved" | "dismissed" | "all";
-  const evidence = sp.sort === "adaptive" ? adaptiveEvidence() : undefined;
-  const jobs = listJobs({ view, q: sp.q, source: sp.source, minScore: sp.min ? Number(sp.min) : undefined, sort: sp.sort === "recent" ? "recent" : "score" }, evidence);
+function Pages({ search, pages }: { search: JobSearch; pages: number }) {
+  const { page } = search;
+  return (
+    <nav aria-label="Job pages" className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm tabular-nums">
+      {page > 1 && <LinkButton size="sm" href={jobsHref({ ...search, page: page - 1 })}><ChevronLeft size={15} /> Previous</LinkButton>}
+      <span className="text-muted">Page {page} of {pages}</span>
+      {page < pages && <LinkButton size="sm" href={jobsHref({ ...search, page: page + 1 })}>Next <ChevronRight size={15} /></LinkButton>}
+    </nav>
+  );
+}
+
+const empty = {
+  new: ["Nothing new to review", "Fetch from your sources or add a job you’ve found elsewhere."],
+  saved: ["No saved jobs yet", "Use the bookmark beside a job to keep it here for later."],
+  dismissed: ["No dismissed jobs", "Jobs you dismiss will appear here. You can restore them at any time."],
+  all: ["No jobs yet", "Fetch from your sources or add an advert to get started."],
+};
+
+export default async function JobsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
+  await requireAuth();
+  const requested = jobSearch(await searchParams);
+  const { view, sort } = requested;
+  const filter = searchFilter(requested);
+  const evidence = sort === "adaptive" ? adaptiveEvidence() : undefined;
   const counts = jobCounts();
+  const filtered = !!(filter.q || filter.source || filter.minScore);
+  const total = filtered ? countJobs(filter) : counts[view];
+  const pages = Math.max(1, Math.ceil(total / JOBS_PER_PAGE));
+  const page = Math.min(pages, requested.page);
+  const search = { ...requested, page };
+  const offset = (page - 1) * JOBS_PER_PAGE;
+  const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
   const last = lastRun();
   const canScore = aiAvailable("job_match");
-  const qs = (v: string) => {
-    const p = new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.source ? { source: sp.source } : {}), ...(sp.min ? { min: sp.min } : {}), ...(sp.sort ? { sort: sp.sort } : {}), view: v });
-    return `/jobs?${p}`;
-  };
+  const clear = jobsHref({ view, sort });
+  const [title, description] = empty[view];
 
   return (
     <div className="pb-16">
       <PageHeader
-        eyebrow={`${counts.new} to review`}
         title="Jobs"
-        description={
-          last
-            ? `Last checked ${relativeDays(last.started_at)}${last.summary ? ` · ${last.summary.added} new` : ""}${last.status === "error" ? " · failed" : ""}.`
-            : "Pull in listings from your sources, or add one you found elsewhere."
-        }
-        actions={
-          <>
-            <LinkButton href="/jobs/skipped" variant="ghost">Review skipped vacancies</LinkButton>
-            <LinkButton href="/jobs/new" variant="secondary">
-              <Plus size={16} aria-hidden /> Add job
-            </LinkButton>
-            <ActionForm action={fetchNowAction} className="contents">
-              <SubmitButton pendingText="Fetching…">Fetch new jobs</SubmitButton>
-            </ActionForm>
-          </>
-        }
+        description={last
+          ? `Last checked ${relativeDays(last.started_at)}${last.summary ? ` with ${last.summary.added} new` : ""}${last.status === "error" ? " · fetch failed" : ""}.`
+          : undefined}
+        actions={<JobActions from={jobsHref(search)} />}
       />
 
       <div className="mt-6">
-        <Tabs
-          active={view}
-          items={[
-            { key: "new", label: "To review", href: qs("new"), count: counts.new },
-            { key: "saved", label: "Saved", href: qs("saved"), count: counts.saved },
-            { key: "dismissed", label: "Dismissed", href: qs("dismissed"), count: counts.dismissed },
-            { key: "all", label: "All", href: qs("all"), count: counts.all },
-          ]}
-        />
+        <Tabs active={view} items={(Object.keys(VIEW_LABELS) as JobSearch["view"][]).map(key => ({
+          key, label: VIEW_LABELS[key], href: jobsHref({ ...search, view: key, page: 1 }), count: counts[key],
+        }))} />
       </div>
-
-      <form className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center" action="/jobs">
-        <input type="hidden" name="view" value={view} />
-        <Input name="q" defaultValue={sp.q} placeholder="Search title, company, location" aria-label="Search jobs" className="col-span-2 sm:w-72" />
-        <Select name="min" defaultValue={sp.min ?? ""} aria-label="Minimum fit" className="sm:w-40">
-          <option value="">Any fit</option>
-          <option value="50">50+ fit</option>
-          <option value="70">70+ fit</option>
-          <option value="85">85+ fit</option>
-        </Select>
-        <Select name="source" defaultValue={sp.source ?? ""} aria-label="Source" className="sm:w-40">
-          <option value="">All sources</option>
-          {Object.entries(SOURCE_LABELS).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </Select>
-        <Select name="sort" defaultValue={sp.sort ?? "score"} aria-label="Sort" className="sm:w-36">
-          <option value="score">Best fit</option>
-          <option value="adaptive">Adaptive fit</option>
-          <option value="recent">Newest</option>
-        </Select>
-        <button className={buttonClass("secondary")}>Apply</button>
-      </form>
-
+      <Filters search={search} />
       {evidence && <AdaptiveSummary evidence={evidence} />}
 
-      {canScore && counts.unscored > 0 && (
-        <ActionForm action={assessBatchAction} className="mt-4 flex flex-wrap items-center gap-3 text-[0.88rem] text-muted">
-          <span>{counts.unscored} job{counts.unscored === 1 ? " hasn't" : "s haven't"} had a full AI assessment yet (scores marked “est” are keyword or quick-screen estimates).</span>
-          <SubmitButton variant="ghost" size="sm" pendingText="Assessing…">
-            Assess now
-          </SubmitButton>
-        </ActionForm>
-      )}
-
-      <div className="mt-4">
-        {jobs.length ? (
-          <ul>
-            {jobs.map((j) => (
-              <JobRow key={j.id} job={j} rankShift={j.rankShift} />
-            ))}
-          </ul>
-        ) : (
-          <EmptyState
-            title={view === "new" ? "Nothing new to review" : view === "saved" ? "No saved jobs yet" : "No jobs here"}
-            description={
-              view === "new"
-                ? "Fetch from your sources, or add a job you found elsewhere. Make sure your target roles are set on your profile."
-                : "Save jobs you're interested in to keep them here."
-            }
-            action={
-              <LinkButton href="/jobs/new" variant="secondary">
-                <Plus size={16} aria-hidden /> Add job
-              </LinkButton>
-            }
-          />
+      <div className="my-2 flex flex-wrap items-center justify-between gap-x-3 text-sm sm:my-3 sm:justify-start sm:gap-x-6">
+        <div className="flex flex-wrap items-center gap-x-3 sm:mr-auto">
+          <p role="status" className="font-medium tabular-nums text-ink-2">
+            {pages > 1 && `${offset + 1}${jobs.length === 1 ? "" : `–${offset + jobs.length}`} of `}{total.toLocaleString("en-GB")} {total === 1 ? "job" : "jobs"}
+          </p>
+          {filtered && total > 0 && <Link href={clear} className="flex min-h-10 items-center gap-1 text-accent hover:underline"><X size={14} /> Clear filters</Link>}
+        </div>
+        <Link href="/jobs/skipped" aria-label="Review skipped vacancies" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
+          <span className="sm:hidden">Skipped vacancies</span><span className="hidden sm:inline">Review skipped vacancies</span>
+        </Link>
+        {canScore && counts.unscored > 0 && (
+          <details className="text-muted open:basis-full">
+            <summary className="min-h-10 w-fit py-2.5 font-medium text-ink-2">Assess in bulk ({counts.unscored} ready)</summary>
+            <ActionForm action={assessBatchAction} className="panel mb-2 flex max-w-2xl flex-wrap items-center gap-3 p-4">
+              <p>Scores marked “est” are estimates. Assess up to {Math.max(5, getConfig().ai.maxAutoScorePerRun)} jobs across all views, excluding dismissed jobs. These filters do not apply. This uses your AI budget. Failed assessments can be retried on the job.</p>
+              <SubmitButton variant="secondary" size="sm" pendingText="Assessing…">Assess now</SubmitButton>
+            </ActionForm>
+          </details>
         )}
       </div>
+
+      <TriageList key={jobsHref(requested)} empty={!jobs.length}>
+        {jobs.length ? (
+          <ul className="panel divide-y divide-line">
+            {jobs.map(job => <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)} />)}
+          </ul>
+        ) : filtered ? (
+          <EmptyState title="No jobs match these filters" description={`Try a different search or clear the filters in “${VIEW_LABELS[view]}”.`}
+            action={<LinkButton href={clear}>Clear filters</LinkButton>} />
+        ) : (
+          <EmptyState title={title} description={description} action={
+            view === "saved" || view === "dismissed" ? <LinkButton href="/jobs">Browse jobs</LinkButton> :
+            <LinkButton href={withJobList("/jobs/new", jobsHref(search))}><Plus size={16} aria-hidden /> Add job</LinkButton>
+          } />
+        )}
+      </TriageList>
+      {pages > 1 && <Pages search={search} pages={pages} />}
     </div>
   );
 }

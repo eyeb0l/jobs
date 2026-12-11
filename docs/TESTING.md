@@ -21,7 +21,7 @@ pnpm build       # writes .next/ — does not touch the production .next-prod/
 E2E_ARTIFACT_DIR=artifacts/e2e pnpm test:e2e
 ```
 
-- Playwright starts its own `next dev` on `127.0.0.1:3247` (override with `E2E_PORT`) with a fresh `.data/e2e-<port>` directory, `JOBS_AI_PROVIDER=mock` (no API spend), `JOBS_SCHEDULER=off`, and all real keys cleared. It never touches production data.
+- Playwright sets `JOBS_DEV_CACHE=off` to avoid reusing Turbopack development caches across isolated servers. It starts its own `next dev` on `127.0.0.1:3247` (override with `E2E_PORT`) with a fresh `.data/e2e-<port>` directory, `JOBS_AI_PROVIDER=mock` (no API spend), `JOBS_SCHEDULER=off`, and all real keys cleared. It never touches production data.
 - Projects: `desktop-chromium` (1440×1000) runs the full flow (`1-flow.spec.ts`: setup → CV → profile → general CV export from the profile (preview, PDF/DOCX/TXT) → add job → assess → tailor CV → PDF/DOCX export → answer a gap and write draft 2 → cover letter → application pipeline → settings → sign-out/in) and the screen pass. `mobile-chromium` (Pixel 7) runs the screen pass (`2-screens.spec.ts`, including the tailored CV page, which also asserts no horizontal overflow).
 - `3-extension.spec.ts` (desktop) downloads the extension zip from `/api/extension/download`, unzips it, and loads it into a separate headless persistent context with `channel: "chromium"` (the full Chromium build; the headless shell can't load extensions). Before loading, it patches the manifest with a generated `key` (for a predictable extension ID) and `host_permissions: ["<all_urls>"]`, standing in for the `activeTab` grant a real toolbar click gives. It opens `popup.html?tab=<id>` against fake job sites served with `context.route`, and covers connect, structured data, selection capture, duplicate detection, application-form filling and revocation. Popup and options screenshots are saved as `desktop-chromium-extension-*.png`.
 - Form filling uses `tests/e2e/fixtures/application-form.html`, served at the saved advert's `/apply` URL. The test checks that the job is matched and that profile fields, an open question (mock answer) and a right-to-work radio are prepared. Gender, consent, cover letter and "how did you hear" must be left for the user. It unticks one answer, fills, and then asserts the page values. The page's own script must have seen every value through `input`/`change` events, and the form must not have been submitted. It also checks that reopening the popup reuses the prepared answers and that turning form filling off in Settings removes the option. Screenshots: `desktop-chromium-extension-popup-fill.png`, `-popup-review.png`, `-application-filled.png`. Unit coverage of the field matcher, sensitive-field rules, grounding and token scope is in `tests/unit/autofill.test.ts`.
@@ -37,6 +37,26 @@ E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --proje
 ```
 
 Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
+
+### Search, editing and mobile usability (no spend)
+
+Use a free port and the matching isolated data directory. The first-run test supplies the profile used by the editor checks. The focused suite runs at desktop, 393px and 320px widths in headless Chromium, including a dark-mode check.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/job-browsing.test.ts tests/unit/adaptive.test.ts
+JOBS_DATA_DIR=.data/build JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3766 E2E_ARTIFACT_DIR=artifacts/usability pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|usability:|fact-check:|browser extension:'
+```
+
+Playwright starts the built app on loopback, waits for the health endpoint and stops it afterwards. It clears only the test directory for the selected port. The browsing fixture requires the managed test database and mock AI. It seeds 201 matching jobs to test the last page, filter restoration and Undo, and a document with a warning to test review and editing. The checks also cover confirmation, tracker links, form errors, budget validation, clipboard failure, delayed editor scripts and two tabs editing the same CV or document.
+
+Inspect `artifacts/usability/screens/` for narrow dark job results, the mobile security page, warning review, document preview and the extension. Check each test’s `browser-health.json` and inspect the trace and screenshot on failure. For the full suite, including the Pixel 7 project, use the same command without `--project` or `--grep` and its pattern.
+
+Use the same build to check the first-run experience when no provider is available. This separate Pixel 7 run clears all keys, skips the mock provider and uses a fresh local database. It exercises manual CV entry, saving a pasted advert and tracking a job as Preparing without recording an application date. It refuses an external server or live-source mode.
+
+```sh
+E2E_NO_KEYS=1 E2E_BUILT=1 E2E_PORT=3767 E2E_ARTIFACT_DIR=artifacts/no-keys pnpm test:e2e
+```
 
 ### Shared CV, cover-letter and form-answer fact-checking (no spend)
 

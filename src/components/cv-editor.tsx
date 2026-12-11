@@ -4,9 +4,10 @@ import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
 import { useMemo, useState, useTransition, type ReactNode } from "react";
 import { saveCvAction } from "@/app/actions/profile";
 import type { Cv, ProfessionalRegistration } from "@/lib/types";
-import { Spinner } from "./forms";
+import { EditorFields, Spinner } from "./forms";
 import { ProfessionalRegistrations } from "./professional-registrations";
 import { Button, Input, Notice, Textarea, cx } from "./ui";
+import { useUnsavedChanges } from "./use-unsaved-changes";
 
 const rid = () => Math.random().toString(36).slice(2, 10);
 
@@ -20,14 +21,14 @@ function move<T>(arr: T[], i: number, d: -1 | 1): T[] {
 
 function Group({ title, hint, children, onAdd, addLabel }: { title: string; hint?: string; children: ReactNode; onAdd?: () => void; addLabel?: string }) {
   return (
-    <section className="border-t border-line py-7 first:border-t-0 first:pt-0">
-      <div className="mb-4 flex items-end justify-between gap-3">
-        <div>
-          <h3 className="text-[1.05rem] font-semibold">{title}</h3>
+    <section id={title.toLowerCase().replaceAll(" ", "-")} className="border-t border-line py-7 first:border-t-0 first:pt-0">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className="min-w-0 flex-[1_1_13rem]">
+          <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
           {hint && <p className="mt-0.5 text-[0.85rem] text-muted">{hint}</p>}
         </div>
         {onAdd && (
-          <Button type="button" size="sm" variant="ghost" onClick={onAdd}>
+          <Button type="button" size="sm" variant="secondary" onClick={onAdd}>
             <Plus size={15} aria-hidden /> {addLabel ?? `Add ${title.toLowerCase()}`}
           </Button>
         )}
@@ -39,19 +40,19 @@ function Group({ title, hint, children, onAdd, addLabel }: { title: string; hint
 
 function ItemCard({ children, onRemove, onUp, onDown, label }: { children: ReactNode; onRemove: () => void; onUp?: () => void; onDown?: () => void; label: string }) {
   return (
-    <div className="rounded-[8px] border border-line bg-surface p-4">
+    <div className="panel p-4 sm:p-5">
       <div className="mb-3 flex items-center justify-end gap-1">
         {onUp && (
-          <button type="button" onClick={onUp} className="rounded p-1.5 text-faint hover:bg-sunken hover:text-ink" aria-label={`Move ${label} up`}>
+          <button type="button" onClick={onUp} className="inline-flex size-10 items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink" aria-label={`Move ${label} up`}>
             <ArrowUp size={15} />
           </button>
         )}
         {onDown && (
-          <button type="button" onClick={onDown} className="rounded p-1.5 text-faint hover:bg-sunken hover:text-ink" aria-label={`Move ${label} down`}>
+          <button type="button" onClick={onDown} className="inline-flex size-10 items-center justify-center rounded-lg text-muted hover:bg-sunken hover:text-ink" aria-label={`Move ${label} down`}>
             <ArrowDown size={15} />
           </button>
         )}
-        <button type="button" onClick={onRemove} className="rounded p-1.5 text-faint hover:bg-bad-soft hover:text-bad" aria-label={`Remove ${label}`}>
+        <button type="button" onClick={onRemove} className="inline-flex size-10 items-center justify-center rounded-lg text-muted hover:bg-bad-soft hover:text-bad" aria-label={`Remove ${label}`}>
           <Trash2 size={15} />
         </button>
       </div>
@@ -63,7 +64,7 @@ function ItemCard({ children, onRemove, onUp, onDown, label }: { children: React
 function Mini({ label, value, onChange, placeholder, className }: { label: string; value: string; onChange: (v: string) => void; placeholder?: string; className?: string }) {
   return (
     <label className={cx("flex flex-col gap-1", className)}>
-      <span className="text-[0.78rem] font-medium text-muted">{label}</span>
+      <span className="text-[0.86rem] font-medium text-ink-2">{label}</span>
       <Input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
@@ -82,14 +83,14 @@ function Bullets({ items, onChange, label }: { items: { id: string; text: string
             rows={Math.max(1, Math.ceil(b.text.length / 90))}
             value={b.text}
             onChange={(e) => onChange(items.map((x) => (x.id === b.id ? { ...x, text: e.target.value } : x)))}
-            className="min-h-10 resize-y"
+            className="min-h-11 field-sizing-content resize-y"
           />
-          <button type="button" className="mt-2 rounded p-1 text-faint hover:text-bad" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(items.filter((x) => x.id !== b.id))}>
+          <button type="button" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-bad-soft hover:text-bad" aria-label={`Remove ${label.toLowerCase()} ${i + 1}`} onClick={() => onChange(items.filter((x) => x.id !== b.id))}>
             <X size={16} />
           </button>
         </div>
       ))}
-      <button type="button" className="self-start rounded px-2 py-1 text-[0.85rem] text-muted hover:bg-sunken hover:text-ink" onClick={() => onChange([...items, { id: rid(), text: "" }])}>
+      <button type="button" className="min-h-10 self-start rounded-lg px-2 py-1 text-sm font-medium text-accent hover:bg-sunken hover:text-ink" onClick={() => onChange([...items, { id: rid(), text: "" }])}>
         + Add {label.toLowerCase()}
       </button>
     </div>
@@ -98,12 +99,14 @@ function Bullets({ items, onChange, label }: { items: { id: string; text: string
 
 export function CvEditor({
   initial,
+  initialRevision,
   parsedAt,
   lowOverlap,
   professionalRegistrations,
   registrationRevision,
 }: {
   initial: Cv;
+  initialRevision: string;
   parsedAt: string | null;
   lowOverlap: { path: string; text: string }[];
   professionalRegistrations: ProfessionalRegistration[];
@@ -111,42 +114,61 @@ export function CvEditor({
 }) {
   const [parsed, setParsed] = useState(parsedAt);
   const [cv, setCv] = useState<Cv>(initial);
+  const [revision, setRevision] = useState(initialRevision);
   const [saved, setSaved] = useState(JSON.stringify(initial));
   const [msg, setMsg] = useState<{ ok: boolean; message: string } | null>(null);
   const [pending, start] = useTransition();
   const [skillDraft, setSkillDraft] = useState("");
   if (parsed !== parsedAt) {
     setParsed(parsedAt);
+    setRevision(initialRevision);
     setCv(initial);
     setSaved(JSON.stringify(initial));
     setMsg(null);
     setSkillDraft("");
   }
-  const dirty = useMemo(() => JSON.stringify(cv) !== saved, [cv, saved]);
-  const set = <K extends keyof Cv>(k: K, v: Cv[K]) => setCv((c) => ({ ...c, [k]: v }));
+  const dirty = useMemo(() => JSON.stringify(cv) !== saved, [cv, saved]) || !!skillDraft.trim();
+  useUnsavedChanges(dirty);
+  const set = <K extends keyof Cv>(k: K, v: Cv[K]) => {
+    setMsg(null);
+    setCv(c => ({ ...c, [k]: v }));
+  };
   const flagged = new Set(lowOverlap.map((l) => l.text));
 
+  function addSkills(raw: string) {
+    const existing = new Set(cv.skills.map(s => s.name.toLowerCase()));
+    const skills = [...cv.skills];
+    for (const name of raw.split(/[,\n]/).map(s => s.trim())) {
+      if (!name || existing.has(name.toLowerCase())) continue;
+      existing.add(name.toLowerCase());
+      skills.push({ id: rid(), name, category: "" });
+    }
+    setSkillDraft("");
+    const next = { ...cv, skills };
+    setCv(next);
+    setMsg(null);
+    return next;
+  }
+
   function save() {
+    const submitted = skillDraft.trim() ? addSkills(skillDraft) : cv;
     start(async () => {
-      const r = await saveCvAction(JSON.stringify(cv));
-      setMsg(r);
-      if (r.ok) setSaved(JSON.stringify(cv));
+      const result = await saveCvAction(JSON.stringify(submitted), revision);
+      setMsg(result);
+      if (result.ok) {
+        setRevision(result.revision);
+        setSaved(JSON.stringify(result.cv));
+        // Keep any typing that happened while the save was in flight.
+        setCv(current => current === submitted ? result.cv : current);
+      }
     });
   }
 
-  function addSkills(raw: string) {
-    const names = raw.split(/[,\n]/).map((s) => s.trim()).filter(Boolean);
-    const existing = new Set(cv.skills.map((s) => s.name.toLowerCase()));
-    const add = names.filter((n) => !existing.has(n.toLowerCase())).map((name) => ({ id: rid(), name, category: "" }));
-    if (add.length) set("skills", [...cv.skills, ...add]);
-    setSkillDraft("");
-  }
-
   return (
-    <div>
+    <EditorFields aria-label="CV facts">
       {lowOverlap.length > 0 && (
         <Notice tone="warn" className="mb-6">
-          <p className="font-medium">Please review {lowOverlap.length} item(s)</p>
+          <p className="font-medium">Please review {lowOverlap.length} {lowOverlap.length === 1 ? "item" : "items"}</p>
           <p className="mt-1">These are worded differently from your uploaded file. Check they say only what your CV says:</p>
           <ul className="mt-2 list-disc pl-5">
             {lowOverlap.slice(0, 6).map((l, i) => (
@@ -161,8 +183,8 @@ export function CvEditor({
       <Group title="Headline and profile" hint="Your professional headline and personal profile paragraph.">
         <Mini label="Headline" value={cv.headline} onChange={(v) => set("headline", v)} placeholder="e.g. Software Engineer" />
         <label className="flex flex-col gap-1">
-          <span className="text-[0.78rem] font-medium text-muted">Profile</span>
-          <Textarea rows={4} value={cv.summary} onChange={(e) => set("summary", e.target.value)} />
+          <span className="text-[0.86rem] font-medium text-ink-2">Profile</span>
+          <Textarea rows={4} className="min-h-28 field-sizing-content" value={cv.summary} onChange={(e) => set("summary", e.target.value)} />
         </label>
       </Group>
 
@@ -193,7 +215,7 @@ export function CvEditor({
                 </div>
               </div>
               <div className={cx("mt-4", e.bullets.some((b) => flagged.has(b.text)) && "rounded-[6px] ring-2 ring-warn/40 ring-offset-4 ring-offset-surface")}>
-                <div className="mb-2 text-[0.78rem] font-medium text-muted">Achievements and responsibilities</div>
+                <div className="mb-2 text-[0.86rem] font-medium text-ink-2">Achievements and responsibilities</div>
                 <Bullets items={e.bullets} onChange={(b) => upd({ bullets: b })} label="Bullet" />
               </div>
             </ItemCard>
@@ -228,9 +250,9 @@ export function CvEditor({
       <Group title="Skills" hint="Tools, technologies and abilities. The AI can only list skills from here.">
         <div className="flex flex-wrap gap-2">
           {cv.skills.map((s) => (
-            <span key={s.id} className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface py-1 pl-3 pr-1.5 text-[0.86rem]">
+            <span key={s.id} className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-surface py-0.5 pl-3 pr-0.5 text-[0.86rem]">
               {s.name}
-              <button type="button" aria-label={`Remove ${s.name}`} className="rounded-full p-0.5 text-faint hover:bg-sunken hover:text-bad" onClick={() => set("skills", cv.skills.filter((x) => x.id !== s.id))}>
+              <button type="button" aria-label={`Remove ${s.name}`} className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-sunken hover:text-bad" onClick={() => set("skills", cv.skills.filter((x) => x.id !== s.id))}>
                 <X size={13} />
               </button>
             </span>
@@ -241,7 +263,7 @@ export function CvEditor({
             aria-label="Add skills"
             placeholder="Add skills, separated by commas"
             value={skillDraft}
-            onChange={(e) => setSkillDraft(e.target.value)}
+            onChange={e => { setMsg(null); setSkillDraft(e.target.value); }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
@@ -249,7 +271,7 @@ export function CvEditor({
               }
             }}
           />
-          <Button type="button" onClick={() => addSkills(skillDraft)}>
+          <Button type="button" className="shrink-0" disabled={!skillDraft.trim()} onClick={() => addSkills(skillDraft)}>
             Add skill
           </Button>
         </div>
@@ -296,26 +318,26 @@ export function CvEditor({
           <div key={l.id} className="flex items-end gap-2">
             <Mini label="Language" value={l.name} onChange={(v) => set("languages", cv.languages.map((x) => (x.id === l.id ? { ...x, name: v } : x)))} className="flex-1" />
             <Mini label="Level" value={l.level} onChange={(v) => set("languages", cv.languages.map((x) => (x.id === l.id ? { ...x, level: v } : x)))} className="flex-1" />
-            <button type="button" className="mb-2.5 rounded p-1 text-faint hover:text-bad" aria-label="Remove language" onClick={() => set("languages", cv.languages.filter((x) => x.id !== l.id))}>
+            <button type="button" className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-bad-soft hover:text-bad" aria-label="Remove language" onClick={() => set("languages", cv.languages.filter((x) => x.id !== l.id))}>
               <X size={16} />
             </button>
           </div>
         ))}
         <label className="flex flex-col gap-1">
-          <span className="text-[0.78rem] font-medium text-muted">Interests</span>
+          <span className="text-[0.86rem] font-medium text-ink-2">Interests</span>
           <Input value={cv.interests} onChange={(e) => set("interests", e.target.value)} />
         </label>
       </Group>
 
-      <div className="sticky bottom-20 z-20 mt-4 flex items-center justify-between gap-3 rounded-[8px] border border-line bg-surface/95 px-4 py-3 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.25)] backdrop-blur md:bottom-4">
-        <span className="text-[0.86rem] text-muted" aria-live="polite">
-          {pending ? "Saving…" : dirty ? "Unsaved CV facts" : msg?.message ?? "All CV facts saved"}
+      <div className="sticky-save mt-4 flex items-center justify-between gap-3">
+        <span className={cx("text-[0.86rem]", msg?.ok === false ? "text-bad" : msg && !dirty ? "text-good" : "text-muted")} role="status">
+          {pending ? "Saving…" : msg?.ok === false ? msg.message : dirty ? "Unsaved CV facts" : msg?.message ?? "All CV facts saved"}
         </span>
-        <Button type="button" variant="primary" onClick={save} disabled={!dirty || pending}>
+        <Button type="button" variant="primary" className="shrink-0" onClick={save} disabled={!dirty || pending}>
           {pending && <Spinner />}
           Save facts
         </Button>
       </div>
-    </div>
+    </EditorFields>
   );
 }

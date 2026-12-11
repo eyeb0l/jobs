@@ -5,10 +5,11 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
 import type { ActionResult } from "@/components/forms";
-import type { DocContent } from "@/lib/cv/doc-types";
+import { unresolvedFlags, type DocContent } from "@/lib/cv/doc-types";
 import { reviseCv } from "@/lib/cv/generate";
 import { headerFrom } from "@/lib/cv/master";
 import { deleteDocument, getDocument, updateDocument } from "@/lib/documents";
+import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
 import { getProfile } from "@/lib/profile";
 
 const flag = z.object({ kind: z.string(), severity: z.enum(["error", "warning"]), message: z.string() });
@@ -59,35 +60,49 @@ const DocSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export async function saveDocumentAction(id: string, json: string, status?: "draft" | "final"): Promise<{ ok: boolean; message: string }> {
+const conflict = { ok: false, message: "Document changed elsewhere. Copy your edits before reloading the latest version." } as const;
+
+export async function saveDocumentAction(id: string, json: string, revision: string, status?: "draft" | "final") {
   await requireAuth();
   const existing = getDocument(id);
-  if (!existing) return { ok: false, message: "Document not found." };
-  const parsed = DocSchema.safeParse(JSON.parse(json));
-  if (!parsed.success || parsed.data.kind !== existing.kind) return { ok: false, message: "Couldn't save — the document looks malformed." };
-  updateDocument(id, parsed.data as DocContent, status);
+  if (!existing) return { ok: false as const, message: "Document not found." };
+  let content: DocContent;
+  try {
+    content = DocSchema.parse(JSON.parse(json)) as DocContent;
+  } catch {
+    return { ok: false as const, message: "Check your edits. Each statement can have up to 5,000 characters." };
+  }
+  if (content.kind !== existing.kind || (status !== undefined && status !== "draft" && status !== "final")) {
+    return { ok: false as const, message: "Invalid document or status." };
+  }
+  if (status === "final" && unresolvedFlags(content)) return { ok: false as const, message: "Resolve all errors before marking this document final." };
+  const updated = updateDocument(id, content, status, revision);
+  if (!updated) return conflict;
   revalidatePath(`/documents/${id}`);
   revalidatePath(`/jobs/${existing.jobId}`);
-  return { ok: true, message: status === "final" ? "Marked as final." : "Saved." };
+  return { ok: true as const, revision: updated, message: status === "final" ? "Marked as final." : "Saved." };
 }
 
-export async function refreshHeaderAction(fd: FormData) {
+export async function refreshHeaderAction(id: string, revision: string) {
   await requireAuth();
-  const id = String(fd.get("id"));
   const doc = getDocument(id);
-  if (!doc) return;
-  updateDocument(id, { ...doc.content, header: headerFrom(getProfile()) });
+  if (!doc || doc.updatedAt !== revision) return conflict;
+  const header = headerFrom(getProfile());
+  const updated = updateDocument(id, { ...doc.content, header }, undefined, revision);
+  if (!updated) return conflict;
   revalidatePath(`/documents/${id}`);
+  return { ok: true as const, header, revision: updated, message: "Contact details refreshed." };
 }
 
 export async function deleteDocumentAction(fd: FormData) {
   await requireAuth();
   const id = String(fd.get("id"));
   const doc = getDocument(id);
-  if (!doc) redirect("/jobs");
+  const from = jobBackLink(String(fd.get("from") ?? "")).href;
+  if (!doc) redirect(from);
   deleteDocument(id);
   revalidatePath(`/jobs/${doc.jobId}`);
-  redirect(`/jobs/${doc.jobId}`);
+  redirect(jobHref(doc.jobId, from));
 }
 
 const MAX_ANSWER = 2000;
@@ -98,6 +113,7 @@ export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<Act
   const id = String(fd.get("id"));
   const doc = getDocument(id);
   if (!doc || doc.content.kind !== "cv") return { ok: false, message: "Document not found.", at: Date.now() };
+  if (doc.updatedAt !== fd.get("revision")) return { ...conflict, at: Date.now() };
   const answer = (k: string) => String(fd.get(k) ?? "").trim().slice(0, MAX_ANSWER);
   const save = (k: string) => fd.get(k) === "on";
   const answers = [
@@ -113,5 +129,5 @@ export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<Act
   }
   revalidatePath(`/jobs/${doc.jobId}`);
   if (answers.some((a) => a.saveToProfile)) revalidatePath("/profile");
-  redirect(`/documents/${next}`);
+  redirect(withJobList(`/documents/${next}`, String(fd.get("from") ?? "")));
 }

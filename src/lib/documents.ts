@@ -57,11 +57,13 @@ export function getDocument(id: string): DocumentRecord | null {
   return r ? toDoc(r) : null;
 }
 
-export function updateDocument(id: string, content: DocContent, status?: "draft" | "final") {
-  run(
-    `UPDATE documents SET content = ?, ${status ? "status = ?, " : ""}updated_at = ? WHERE id = ?`,
-    ...([sealJSON(content, `doc:${id}`), ...(status ? [status] : []), now(), id] as string[]),
-  );
+/** Atomically reject a save from an editor that opened an older version. */
+export function updateDocument(id: string, content: DocContent, status?: "draft" | "final", expected?: string) {
+  return get<{ updated_at: string }>(
+    `UPDATE documents SET content = ?, status = COALESCE(?, status), updated_at = ?
+     WHERE id = ? AND (? IS NULL OR updated_at = ?) RETURNING updated_at`,
+    sealJSON(content, `doc:${id}`), status ?? null, now(), id, expected ?? null, expected ?? null,
+  )?.updated_at;
 }
 
 export function listDocuments(jobId: string): DocumentRecord[] {

@@ -250,14 +250,20 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     closing_date: j.closingDate,
   };
   tx(() => {
+    const current = get<Pick<JobRow, "title" | "company" | "url" | "apply_url" | "external_id" | "source">>(
+      "SELECT title, company, url, apply_url, external_id, source FROM jobs WHERE id = ?", id,
+    );
+    if (!current) throw new Error("Job not found.");
     if (j.title !== undefined || j.company !== undefined) {
-      const current = get<{ title: string; company: string | null }>(
-        "SELECT title, company FROM jobs WHERE id = ? AND source = 'recruiter'", id,
-      );
-      if (current) map.fingerprint = fingerprintOf({
+      map.fingerprint = fingerprintOf({
         title: j.title ?? current.title,
         company: j.company === undefined ? current.company : j.company,
       });
+    }
+    if (j.url !== undefined && j.url !== current.url) {
+      // Keep a distinct application link supplied by the source. Only the advert link was edited.
+      if (j.applyUrl === undefined && (!current.apply_url || current.apply_url === current.url)) map.apply_url = j.url;
+      if (!current.external_id) map.dedupe_key = j.url ? urlDedupeKey(j.url) : `manual:${newId()}`;
     }
     const entries = Object.entries(map).filter(([, v]) => v !== undefined);
     if (!entries.length) return;
@@ -290,9 +296,11 @@ export interface JobFilter {
   minScore?: number;
   sort?: "score" | "recent";
   limit?: number;
+  offset?: number;
+  closingFrom?: string;
 }
 
-export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job & { rankShift?: number })[] {
+function filteredJobs(f: JobFilter) {
   const where: string[] = ["j.location_ok = 1"];
   const params: (string | number)[] = [];
   if (f.view && f.view !== "all") {
@@ -300,9 +308,14 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job &
     params.push(f.view);
   }
   if (f.view === "new") where.push("a.id IS NULL");
+  if (f.closingFrom) {
+    // An unknown deadline is still worth reviewing.
+    where.push("(julianday(j.closing_date) IS NULL OR julianday(j.closing_date) >= julianday(?))");
+    params.push(f.closingFrom);
+  }
   if (f.q) {
-    where.push("(j.title LIKE ? OR j.company LIKE ? OR j.location LIKE ?)");
-    const like = `%${f.q}%`;
+    where.push("(j.title LIKE ? ESCAPE '!' OR j.company LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')");
+    const like = `%${f.q.replace(/[!%_]/g, "!$&")}%`;
     params.push(like, like, like);
   }
   if (f.source) {
@@ -313,13 +326,23 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job &
     where.push("COALESCE(j.match_score, j.screen_score, j.prescore, 0) >= ?");
     params.push(f.minScore);
   }
-  const from = `${tables} WHERE ${where.join(" AND ")}`;
+  return { from: `${tables} WHERE ${where.join(" AND ")}`, params };
+}
+
+export function countJobs(f: JobFilter): number {
+  const { from, params } = filteredJobs(f);
+  return get<{ n: number }>(`SELECT COUNT(*) AS n ${from}`, ...params)!.n;
+}
+
+export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job & { rankShift?: number })[] {
+  const { from, params } = filteredJobs(f);
   const baseScore = "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0)";
-  const recent = "COALESCE(j.posted_at, j.created_at) DESC";
+  const recent = "COALESCE(j.posted_at, j.created_at) DESC, j.id";
   const order = f.sort === "recent" ? recent : `${baseScore} DESC, ${recent}`;
   const limit = f.limit ?? 200;
+  const offset = Math.max(0, f.offset ?? 0);
   if (!evidence || f.sort === "recent" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
-    return all<JobRow>(`SELECT j.*, a.status AS application_status ${from} ORDER BY ${order} LIMIT ?`, ...params, limit).map(toJob);
+    return all<JobRow>(`SELECT j.*, a.status AS application_status ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
   }
 
   // Rank the complete filtered pool before limiting. Read the large advert and
@@ -332,7 +355,7 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job &
   const ranked = candidates.map((job) => {
     const shift = job.prospective ? adaptiveShift(job, evidence) : 0;
     return { id: job.id, score: job.base + shift, shift };
-  }).sort((a, b) => b.score - a.score).slice(0, limit < 0 ? undefined : limit);
+  }).sort((a, b) => b.score - a.score).slice(offset, limit < 0 ? undefined : offset + limit);
   const shifts = new Map(ranked.map((j) => [j.id, j.shift]));
   const selected = all<JobRow>(
     `${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`,
@@ -348,7 +371,7 @@ export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "uns
       SUM(CASE WHEN j.triage = 'saved' THEN 1 ELSE 0 END) AS saved,
       SUM(CASE WHEN j.triage = 'dismissed' THEN 1 ELSE 0 END) AS dismissed,
       COUNT(*) AS "all",
-      SUM(CASE WHEN ${HAS_VACANCY} AND j.match_score IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
+      SUM(CASE WHEN ${HAS_VACANCY} AND j.match_score IS NULL AND j.match_error IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
      FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.location_ok = 1`,
   );
   return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0 };
@@ -356,6 +379,14 @@ export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "uns
 
 export function setTriage(id: string, triage: Triage) {
   run("UPDATE jobs SET triage = ?, updated_at = ? WHERE id = ?", triage, now(), id);
+}
+
+/** A stale list or Undo must not overwrite a subsequent change to this job. */
+export function changeTriage(id: string, from: Triage, to: Triage, updatedAt: string) {
+  return get<{ title: string; updated_at: string }>(
+    "UPDATE jobs SET triage = ?, updated_at = ? WHERE id = ? AND triage = ? AND updated_at = ? RETURNING title, updated_at",
+    to, now(), id, from, updatedAt,
+  );
 }
 
 export function deleteJob(id: string) {

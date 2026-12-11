@@ -312,10 +312,20 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await popup.getByRole("button", { name: "Fill this application" }).click();
     await expect(popup.getByRole("heading", { name: "Fill this application" })).toBeVisible();
     await expect(popup.locator("#fill-job option:checked")).toHaveText("Senior Data Analyst — Acme Analytics (this page)");
+    const choice = popup.getByRole("combobox", { name: "Job you're applying for" });
+    const selectedJob = await choice.inputValue();
+    await expect(popup.locator("#fill-choice")).toHaveText("Senior Data Analyst — Acme Analytics (this page)");
+    await choice.focus();
+    await choice.press("Home");
+    await expect(popup.locator("#fill-choice")).toHaveText("No particular job (general answers)");
+    await choice.selectOption(selectedJob);
+    await expect(popup.locator("#fill-choice")).toHaveText("Senior Data Analyst — Acme Analytics (this page)");
+    await choice.blur();
     await expect(popup.getByText("13 fields found on this page.")).toBeVisible();
     await shot(popup, "extension-popup-fill", project);
     await popup.getByRole("button", { name: "Prepare answers" }).click();
     await expect(popup.getByRole("heading", { name: "Check before filling" })).toBeVisible();
+    await expect(popup.locator("#review-job")).toContainText("Acme Analytics");
     // Ready answers are listed before "Left for you", so the first match is the applicant's own field.
     const item = (label: string) => popup.locator(".item", { has: popup.locator(".q", { hasText: label }) }).first();
     const answer = (label: string) => item(label).locator("input:not([type=checkbox]), textarea, select");
@@ -333,6 +343,13 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(item("Gender")).toContainText("Equal-opportunities and personal questions are left for you");
     await expect(item("I agree to the privacy policy")).toContainText("Consent and declaration boxes are left for you");
     await expect(item("Cover letter")).toContainText("Write a cover letter for this job in Jobs first");
+    // Editing a prepared answer must respect the page’s own character limit.
+    const question = answer("Tell us about a time");
+    await question.fill("a".repeat(1501));
+    await expect(question).toHaveAttribute("aria-invalid", "true");
+    await expect(popup.getByRole("button", { name: "Shorten or untick long answers" })).toBeDisabled();
+    await question.fill(written);
+    await expect(question).toHaveAttribute("aria-invalid", "false");
     // Untick the phone number: unticked answers aren't filled.
     await item("Phone").locator("input[type=checkbox]").uncheck();
     await expect(popup.getByRole("button", { name: "Fill 6 fields" })).toBeVisible();

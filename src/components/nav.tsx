@@ -13,55 +13,35 @@ const ITEMS = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-function isActive(path: string, href: string) {
-  return href === "/" ? path === "/" : path === href || path.startsWith(href + "/") || (href === "/jobs" && path.startsWith("/documents"));
+function NavLinks({ mobile = false }: { mobile?: boolean }) {
+  const path = usePathname();
+  return ITEMS.map(({ href, label, icon: Icon }) => {
+    const active = path === href || path.startsWith(href + "/") || (href === "/jobs" && path.startsWith("/documents/"));
+    return (
+      <Link key={href} href={href} aria-label={mobile && label === "Applications" ? "Applications tracker" : undefined} aria-current={active ? "page" : undefined}
+        className={cx(
+          "relative flex items-center justify-center font-medium focus-visible:-outline-offset-4",
+          mobile
+            ? "flex-col gap-1 py-2.5 text-[0.71rem]"
+            : "h-full gap-2 px-2.5 text-[0.92rem] lg:px-4",
+          active ? "text-accent" : "text-muted hover:bg-sunken hover:text-ink",
+        )}>
+        <Icon size={mobile ? 21 : 17} strokeWidth={active ? 2.25 : 1.8} aria-hidden className={mobile ? "" : "hidden lg:block"} />
+        {mobile && label === "Applications" ? "Tracker" : label}
+        {active && <span className={cx("absolute inset-x-3 h-[3px] rounded-full bg-accent", mobile ? "top-0" : "bottom-0")} />}
+      </Link>
+    );
+  });
 }
 
 export function TopNav() {
-  const path = usePathname();
-  return (
-    <nav aria-label="Main" className="hidden items-center gap-1 md:flex">
-      {ITEMS.map((i) => (
-        <Link
-          key={i.href}
-          href={i.href}
-          aria-current={isActive(path, i.href) ? "page" : undefined}
-          className={cx(
-            "rounded-[6px] px-3 py-1.5 text-[0.9rem] transition-colors",
-            isActive(path, i.href) ? "bg-sunken font-medium text-ink" : "text-muted hover:text-ink",
-          )}
-        >
-          {i.label}
-        </Link>
-      ))}
-    </nav>
-  );
+  return <nav aria-label="Main" className="hidden h-full items-center gap-1 md:flex"><NavLinks /></nav>;
 }
 
 export function BottomNav() {
-  const path = usePathname();
   return (
-    <nav
-      aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
-    >
-      <ul className="grid grid-cols-5">
-        {ITEMS.map((i) => {
-          const active = isActive(path, i.href);
-          return (
-            <li key={i.href}>
-              <Link
-                href={i.href}
-                aria-current={active ? "page" : undefined}
-                className={cx("flex flex-col items-center gap-1 py-2.5 text-[0.68rem]", active ? "font-medium text-ink" : "text-muted")}
-              >
-                <i.icon size={20} strokeWidth={active ? 2.1 : 1.7} aria-hidden />
-                {i.label === "Applications" ? "Applied" : i.label}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
+      <NavLinks mobile />
     </nav>
   );
 }

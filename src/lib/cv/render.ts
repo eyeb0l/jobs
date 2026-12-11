@@ -10,7 +10,10 @@ const CSS = `
 html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; color: #1c1b19; font-size: 10.2pt; line-height: 1.42; background: #fff; }
 .page { max-width: 176mm; margin: 0 auto; }
-.screen .page { padding: 14mm 13mm; max-width: 210mm; }
+.screen .page { padding: clamp(16px, 8vw, 14mm) clamp(16px, 7vw, 13mm); max-width: 210mm; overflow-wrap: anywhere; }
+.screen .role-head { flex-wrap: wrap; row-gap: 1pt; }
+.screen .role-dates { white-space: normal; }
+.screen .contact > *, .screen .role-head > * { min-width: 0; }
 h1 { font-size: 21pt; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
 .headline { font-size: 11pt; color: #514d46; margin-top: 2pt; }
 .contact { margin-top: 6pt; color: #514d46; font-size: 9.2pt; display: flex; flex-wrap: wrap; gap: 0 10pt; }

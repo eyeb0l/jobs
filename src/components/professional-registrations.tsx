@@ -21,6 +21,7 @@ export function ProfessionalRegistrations({ initial, initialRevision }: {
         if (result.ok) setSaved({ registrations: result.registrations, revision: result.revision });
         return result;
       }}
+      protectEdits
       refreshFieldsOnSuccess
       className="mt-2 grid gap-4 border-t border-line pt-4"
     >
@@ -65,6 +66,7 @@ function RegistrationFields({ initial }: { initial: ProfessionalRegistration[] }
             </Field>
             <Button
               type="button"
+              data-edit=""
               size="sm"
               variant="ghost"
               className="justify-self-start sm:col-span-2"
@@ -77,7 +79,7 @@ function RegistrationFields({ initial }: { initial: ProfessionalRegistration[] }
         );
       })}
       <div className="flex flex-wrap gap-3">
-        <Button type="button" variant="secondary" onClick={addRegistration}>
+        <Button type="button" variant="secondary" data-edit="" onClick={addRegistration}>
           <Plus size={16} aria-hidden /> Add registration
         </Button>
         <SubmitButton pendingText="Saving…">Save registrations</SubmitButton>

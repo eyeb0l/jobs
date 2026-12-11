@@ -26,7 +26,9 @@ export function ApplicationFields({ initialStatus, initialConversation, defaults
   const conversation = override ?? initialConversation;
   const suggest = !defaultsUsed && recordsApplication(status, conversation, source);
   return <>
-    <Field label="Status" htmlFor="status">
+    <Field label="Status" htmlFor="status" hint={suggest
+      ? "Saving records an application dated today. Choose Preparing if you haven’t applied yet. Nothing is sent to the employer."
+      : undefined}>
       <Select id="status" name="status" value={status} onChange={e => setStatus(e.target.value as ApplicationStatus)}>
         {Object.entries(APPLICATION_STATUSES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </Select>
@@ -39,7 +41,10 @@ export function ApplicationFields({ initialStatus, initialConversation, defaults
       </Select>
     </Field>
     <details className="text-sm">
-      <summary className="cursor-pointer">Submitted documents</summary>
+      <summary className="cursor-pointer py-2 font-medium">
+        <span>Submitted documents</span>
+        {suggest && pickers.some(p => p.suggested) && <span className="ml-1.5 text-accent">· Check copies</span>}
+      </summary>
       <p className="my-3 text-muted">Check the selected versions or paste what you sent. Saving keeps a copy for preparation.</p>
       {pickers.map(picker => <SubmissionPicker key={picker.kind + picker.revision} {...picker}
         suggested={suggest ? picker.suggested : ""} />)}
@@ -55,7 +60,8 @@ function SubmissionPicker({ kind, recorded, omitted, suggested, options }: Picke
   return (
     <Field className="mb-3" label={kind === "cv" ? "Submitted CV" : "Submitted cover letter"} htmlFor={field}>
       <input type="hidden" name={field} value={choice} />
-      <Select id={field} value={displayedChoice} onChange={e => setOverride(e.target.value)}>
+      <Select id={field} value={displayedChoice} wrappedLabel={options.find(o => o.value === displayedChoice)?.label}
+        onChange={e => setOverride(e.target.value)}>
         {(!omitted && !suggested) && <option value="">{recorded ? "Keep recorded copy" : "No copy recorded"}</option>}
         {options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         <option value="paste">Paste the wording I sent</option>
