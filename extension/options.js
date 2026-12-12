@@ -1,7 +1,6 @@
-import { call, clearConnection, loadConnection, parseCode, saveConnection } from "./api.js";
+import { access, activeBoards, boards, call, clearConnection, loadConnection, parseCode, runKeys, saveConnection } from "./api.js";
 
 const $ = (id) => document.getElementById(id);
-const niJobsAccess = { origins: ["https://www.nijobs.com/*"] };
 
 function message(text, tone = "") {
   $("message").textContent = text;
@@ -16,12 +15,16 @@ async function render() {
   $("connect-heading").textContent = c ? "Connect with a new code" : "Connect to your Jobs app";
   if (c) {
     $("ni-settings").href = c.baseUrl + "/settings?tab=auto-apply";
-    const { niJobsRun } = await chrome.storage.local.get("niJobsRun");
-    const enabled = niJobsRun && await chrome.permissions.contains(niJobsAccess);
-    $("ni-state").textContent = enabled ? "Running" : "Stopped";
-    $("ni-state").classList.toggle("accent", !!enabled);
-    $("ni-start").hidden = !!enabled;
-    $("ni-stop").hidden = $("ni-now").hidden = !enabled;
+    const active = await activeBoards();
+    const enabled = active.length > 0;
+    $("ni-state").textContent = enabled ? "Running · " + active.map(b => b.site).join(" and ") : "Stopped";
+    $("ni-state").classList.toggle("accent", enabled);
+    $("ni-starts").hidden = active.length === boards.length;
+    for (const board of boards) {
+      $(board.start).hidden = active.some(b => b.site === board.site);
+      $(board.start).classList.toggle("primary", !enabled);
+    }
+    $("ni-actions").hidden = $("ni-stop").hidden = $("ni-now").hidden = !enabled;
     const { niJobsLast } = await chrome.storage.session.get("niJobsLast");
     $("ni-message").textContent = enabled && niJobsLast ? new Date(niJobsLast.at).toLocaleTimeString("en-GB") + " · " + niJobsLast.message : "";
     $("connected-url").textContent = c.baseUrl;
@@ -29,11 +32,11 @@ async function render() {
   }
 }
 
-async function checkNow() {
+async function checkNow(site) {
   $("ni-now").disabled = true;
   $("ni-message").textContent = "Checking Jobs…";
   try {
-    const message = await chrome.runtime.sendMessage("check-nijobs");
+    const message = await chrome.runtime.sendMessage({ action: "check", site });
     if (!$("ni-now").hidden) $("ni-message").textContent = message;
   } catch {
     $("ni-message").textContent = "Check recent activity in Jobs before trying again.";
@@ -42,23 +45,31 @@ async function checkNow() {
   }
 }
 
-$("ni-start").onclick = async () => {
-  if (!await chrome.permissions.request(niJobsAccess).catch(() => false)) {
-    $("ni-message").textContent = "Access to www.nijobs.com is needed to check its forms.";
-    return;
-  }
-  await chrome.storage.local.set({ niJobsRun: crypto.randomUUID() });
-  await render();
-  await checkNow();
-};
-$("ni-now").onclick = checkNow;
+for (const board of boards) {
+  $(board.start).onclick = async () => {
+    if (!await chrome.permissions.request(access(board)).catch(() => false)) {
+      $("ni-message").textContent = "Access to " + board.origin + " is needed to check its forms.";
+      return;
+    }
+    await chrome.storage.local.set({ [board.run]: crypto.randomUUID() });
+    await render();
+    await checkNow(board.site);
+  };
+}
+async function dropAccess() {
+  for (const board of boards) await chrome.permissions.remove(access(board)).catch(() => {});
+}
+$("ni-now").onclick = () => checkNow();
 $("ni-stop").onclick = async () => {
-  await chrome.storage.local.remove("niJobsRun");
-  await chrome.permissions.remove(niJobsAccess).catch(() => {});
+  await chrome.storage.local.remove(runKeys);
+  await dropAccess();
   await render();
 };
 chrome.storage.session.onChanged.addListener(changes => {
   if (changes.niJobsLast) render();
+});
+chrome.storage.local.onChanged.addListener(changes => {
+  if (runKeys.some(key => changes[key])) render();
 });
 
 $("connect").addEventListener("submit", async (e) => {
@@ -100,7 +111,7 @@ $("test").onclick = async () => {
 $("disconnect").onclick = async () => {
   const c = await loadConnection();
   await clearConnection();
-  await chrome.permissions.remove(niJobsAccess).catch(() => {});
+  await dropAccess();
   await chrome.storage.session.clear().catch(() => {});
   if (c) await chrome.permissions.remove({ origins: [`${c.baseUrl}/*`] }).catch(() => {});
   message("Disconnected. To stop the code working everywhere, also remove it in Jobs → Settings → Browser extension.");

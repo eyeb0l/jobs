@@ -1,38 +1,45 @@
-import { call, loadConnection } from "./api.js";
+import { access, activeBoards, boards, call, loadConnection, runKeys } from "./api.js";
+import { niJobFinderStep } from "./nijobfinder.js";
 import { niJobsStep } from "./nijobs.js";
 import { niJobsApplication, smartApplyFileIssue } from "./nijobs-application.js";
 
 const alarm = "nijobs";
-const access = { origins: ["https://www.nijobs.com/*"] };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function schedule() {
-  const { niJobsRun } = await chrome.storage.local.get("niJobsRun");
-  if (niJobsRun && await chrome.permissions.contains(access)) {
+  if ((await activeBoards()).length) {
     if (!await chrome.alarms.get(alarm)) await chrome.alarms.create(alarm, { periodInMinutes: 2 });
   } else {
     await chrome.alarms.clear(alarm);
   }
 }
 
-async function processOne() {
-  const { niJobsRun } = await chrome.storage.local.get("niJobsRun");
+async function processOne(requestedSite) {
   const connection = await loadConnection();
-  if (!niJobsRun || !connection) return "Stopped.";
-  const enabled = async () => {
-    const current = await chrome.storage.local.get(["niJobsRun", "connection"]);
-    return current.niJobsRun === niJobsRun && current.connection?.token === connection.token &&
-      current.connection?.baseUrl === connection.baseUrl && await chrome.permissions.contains(access);
-  };
+  const active = await activeBoards();
+  if (!active.length || !connection) return "Stopped.";
   const request = body => call(connection, "/api/extension/auto-apply", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(25000), body: JSON.stringify(body),
   });
-  if (!await enabled()) return "Stopped. Allow access to NIJobs in extension options.";
-  const { autoApply } = await call(connection, "/api/extension/status", { redirect: "error", signal: AbortSignal.timeout(25000) });
+  const { autoApply, autoApplySites = ["NIJobs"] } = await call(connection, "/api/extension/status", { redirect: "error", signal: AbortSignal.timeout(25000) });
   if (autoApply !== "check" && autoApply !== "send") return "Paused. Choose this browser in Jobs → Settings → Auto-apply.";
-  const { task, message } = await request({ op: "next" });
+  const running = async board => {
+    if (!board) return false;
+    const current = await chrome.storage.local.get([board.run, "connection"]);
+    return current[board.run] === board.key && current.connection?.token === connection.token &&
+      current.connection?.baseUrl === connection.baseUrl && await chrome.permissions.contains(access(board));
+  };
+  const sites = [];
+  for (const b of active) {
+    if (autoApplySites.includes(b.site) && await running(b)) sites.push(b.site);
+  }
+  if (!sites.length || (requestedSite && !sites.includes(requestedSite))) return "Paused. Select the same site here and in Jobs → Settings → Auto-apply.";
+  const { task, message } = await request({ op: "next", sites, requestedSite });
   if (!task) return message;
   const { id } = task;
+  const board = active.find(b => b.site === (task.site ?? "NIJobs") && sites.includes(b.site) && (!requestedSite || b.site === requestedSite));
+  const finder = board?.site === "NIJobFinder";
+  const enabled = () => running(board);
   let replacingCv = false;
   const stop = async reason => {
     await request({ op: "stop", id, reason: replacingCv ? "replacement" : reason });
@@ -44,8 +51,10 @@ async function processOne() {
   chrome.tabs.onActivated.addListener(activated);
   try {
     // Restrict navigation even if the app returned a malformed URL.
-    const match = /^https:\/\/www\.nijobs\.com\/job\/(?:[a-z0-9-]+\/[a-z0-9-]+-job)?([1-9]\d{5,11})\/?$/i.exec(task.url);
-    if (!match || match[1] !== task.listing || task.mode !== autoApply || !await enabled()) return await stop("mismatch");
+    const match = finder
+      ? /^https:\/\/www\.nijobfinder\.co\.uk\/job\/([1-9]\d{5,11})(?:\/[a-z0-9-]+)?\/?$/i.exec(task.url)
+      : /^https:\/\/www\.nijobs\.com\/job\/(?:[a-z0-9-]+\/[a-z0-9-]+-job)?([1-9]\d{5,11})\/?$/i.exec(task.url);
+    if (!match || (finder ? "nijobfinder:" : "") + match[1] !== task.listing || task.mode !== autoApply || !await enabled()) return await stop("mismatch");
     const tab = await chrome.tabs.create({ url: "about:blank", active: false });
     tabId = tab.id;
     if (tab.active || !await enabled()) return await stop("interrupted");
@@ -54,7 +63,7 @@ async function processOne() {
     let continued = false;
     async function execute(step, documentId, files = null) {
       const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
-      const func = continued ? niJobsApplication : niJobsStep;
+      const func = finder ? niJobFinderStep : continued ? niJobsApplication : niJobsStep;
       const [frame] = await chrome.scripting.executeScript({ target, func, args: [task, step, files] });
       if (!frame || frame.frameId !== 0 || !frame.result) throw new Error("Form not available.");
       return { ...frame.result, documentId: frame.documentId };
@@ -70,7 +79,7 @@ async function processOne() {
       const current = await chrome.tabs.get(tabId);
       if (takenOver || current.active || !await enabled()) return await stop("interrupted");
       if (current.status !== "complete") continue;
-      if (!current.url?.startsWith("https://www.nijobs.com/")) return await stop("external");
+      if (!current.url?.startsWith(board.origin + "/")) return await stop("external");
       if (continued && current.url === task.url) continue;
       const result = await execute(opened ? "form" : "inspect");
       if (result.reason) return await stop(result.reason);
@@ -189,8 +198,11 @@ async function processOne() {
     const { granted } = await request({ op: "submit", id });
     if (!granted || !await stillOurs()) return await stop("interrupted");
     // Never call submit twice, including when a navigation destroys the
-    // injection context. Only a positive NIJobs receipt counts as success.
+    // injection context. Only a positive site receipt counts as success.
     const submitted = await execute("submit", documentId).catch(() => null);
+    // On the guest flow a new document at the same URL is not evidence
+    // that this attempt clicked Send. A lost acknowledgement stays uncertain.
+    if (finder && !submitted?.clicked) return await stop("interrupted");
     if (submitted && !submitted.clicked) return await stop("form");
     const receiptDeadline = Date.now() + 12_000;
     do {
@@ -199,7 +211,7 @@ async function processOne() {
       const receipt = await execute("receipt").catch(() => null);
       if (receipt?.confirmed) {
         const { recorded } = await request({ op: "confirmed", id });
-        return recorded ? "NIJobs confirmed submission. Recorded in Jobs." : "Check the application in Jobs.";
+        return recorded ? board.site + " confirmed submission. Recorded in Jobs." : "Check the application in Jobs.";
       }
     } while (Date.now() < receiptDeadline);
     return await stop("interrupted");
@@ -214,10 +226,10 @@ async function processOne() {
   }
 }
 
-async function run() {
+async function run(site) {
   return navigator.locks.request(alarm, { ifAvailable: true }, async lock => {
-    if (!lock) return "An NIJobs check is already running.";
-    const message = await processOne().catch(() => "Couldn’t finish the check. Check your connection and recent activity in Jobs.");
+    if (!lock) return "A check is already running.";
+    const message = await processOne(site).catch(() => "Couldn’t finish the check. Check your connection and recent activity in Jobs.");
     await chrome.storage.session.set({ niJobsLast: { message, at: Date.now() } });
     return message;
   });
@@ -226,18 +238,19 @@ async function run() {
 chrome.runtime.onInstalled.addListener(schedule);
 chrome.runtime.onStartup.addListener(schedule);
 chrome.permissions.onRemoved.addListener(async permissions => {
-  if (permissions.origins && !await chrome.permissions.contains(access)) {
-    await chrome.storage.local.remove("niJobsRun");
+  if (!permissions.origins) return;
+  for (const board of boards) {
+    if (!await chrome.permissions.contains(access(board))) await chrome.storage.local.remove(board.run);
   }
 });
 chrome.storage.local.onChanged.addListener(changes => {
-  if (changes.niJobsRun) schedule();
+  if (runKeys.some(key => changes[key])) schedule();
 });
 chrome.alarms.onAlarm.addListener(event => {
   if (event.name === alarm) run();
 });
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (message !== "check-nijobs" || sender.url !== chrome.runtime.getURL("options.html")) return;
-  run().then(respond, () => respond("Couldn’t start the NIJobs check."));
+  if (message?.action !== "check" || sender.url !== chrome.runtime.getURL("options.html")) return;
+  run(message.site).then(respond, () => respond("Couldn’t start the check."));
   return true;
 });

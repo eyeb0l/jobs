@@ -100,6 +100,9 @@ for (const flow of ["cv", "cover_letter", "form_answer"] as const) {
               assert.match(req.instructions, /start date is not a graduation date/);
               assert.match(req.instructions, /not a claim of paid employment/);
               assert.ok(req.input.includes(scenario.text));
+              if (flow === "cover_letter") {
+                assert.ok(req.input.includes(`<job_advert>\n${job.title}\n${job.company}\n${job.description}\n</job_advert>`));
+              }
               for (const id of scenario.sourceIds) assert.ok(req.input.includes(`[${id}] ${sourceMap(candidateCv).get(id)}`));
               const ids = [...String(req.input).matchAll(/<statement id="([^"]+)">/g)].map((m) => m[1]);
               assert.equal(ids.length, 1);

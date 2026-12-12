@@ -22,7 +22,7 @@ const sections: Record<string, [string, string][]> = {
   ai: [["keys", "API keys"], ["models", "Models by task"], ["limits", "Automation and budget"], ["spend", "Spend this month"]],
   sources: [["search", "What to search for"], ["uk", "UK job boards"], ["company", "Company career boards"], ["remote", "Remote job boards"], ["schedule", "Schedule"], ["board-keys", "Board API keys"], ["fetches", "Recent fetches"]],
   extension: [["install", "Save jobs from any site"], ["connect", "Connect a browser"], ["browsers", "Connected browsers"]],
-  "auto-apply": [["rules", "NIJobs rules"], ["activity", "Recent activity"], ["saved", "Saved listings"]],
+  "auto-apply": [["rules", "Direct applications"], ["activity", "Recent activity"], ["saved", "Saved listings"]],
   security: [["privacy", "How your data is protected"], ["passphrase", "Change passphrase"], ["data", "Your data"]],
 };
 
@@ -384,7 +384,7 @@ function ExtensionTab() {
           </li>
         </ol>
         <p className="mt-4 text-[0.84rem] text-muted">
-          Saving and filling work when you click the extension. Optional <a href="/settings?tab=auto-apply" className="font-medium text-accent underline">NIJobs auto-apply</a> opens its own tabs and needs separate permission. Your device must be on your tailnet to reach this app.
+          Saving and filling work when you click the extension. Optional <a href="/settings?tab=auto-apply" className="font-medium text-accent underline">auto-apply on NIJobs and NIJobFinder</a> opens its own tabs and needs separate permission. Your device must be on your tailnet to reach this app.
         </p>
       </Section>
 
@@ -392,7 +392,7 @@ function ExtensionTab() {
         <ExtensionConnect connections={tokens.map(({ id, autofill }) => ({ id, autofill }))} />
       </Section>
 
-      <Section id="browsers" title="Connected browsers" description="Every code can add jobs. Form filling allows contact details and answers from your CV. Only the browser you select for automatic submissions can also collect the generated files for a qualifying NIJobs application." className="border-t border-line">
+      <Section id="browsers" title="Connected browsers" description="Every code can add jobs. Form filling allows contact details and answers from your CV. Only the browser you select for automatic submissions can also collect the generated files for a qualifying application." className="border-t border-line">
         {tokens.length ? (
           <ul className="divide-y divide-line rounded-[8px] border border-line bg-surface">
             {tokens.map((t) => (
@@ -403,7 +403,7 @@ function ExtensionTab() {
                     Connected {formatDate(t.createdAt)} · {t.lastUsedAt ? `last used ${relativeDays(t.lastUsedAt)}` : "not used yet"}
                   </div>
                   <div className="mt-1">{t.autofill ? <Badge tone="accent">Saves jobs · fills forms</Badge> : <Badge tone="outline">Saves jobs only</Badge>}</div>
-                  {autoApply.mode !== "off" && autoApply.browserId === t.id && <Badge tone="warn">{autoApply.mode === "check" ? "Checks NIJobs forms" : "Submits NIJobs applications"}</Badge>}
+                  {autoApply.mode !== "off" && autoApply.browserId === t.id && <Badge tone="warn">{autoApply.mode === "check" ? "Checks forms on " : "Submits applications on "}{autoApply.sites.join(" and ")}</Badge>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                 <form action={setExtensionAutofillAction}>

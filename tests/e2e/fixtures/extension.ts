@@ -5,6 +5,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+// Playwright emulates focus even in worker-created inactive tabs.
+export async function useTabFocus(page: Page) {
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await session.detach();
+}
+
 /** Chrome derives an unpacked extension's ID from the manifest "key", so the test can predict it. */
 function extensionKey() {
   const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });

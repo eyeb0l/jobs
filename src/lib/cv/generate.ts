@@ -338,7 +338,10 @@ ${UNTRUSTED_NOTE}`,
     ...(answers.length ? { clarifications: answers } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
-  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: job.description, goals: profile.goals }), true);
+  // Direct listings can name the employer and role only in their heading.
+  // Give the checker the same identity as the writer, as advert evidence.
+  const advert = [job.title, job.company, job.description].filter(Boolean).join("\n");
+  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: advert, goals: profile.goals }), true);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, "Cover letter created");
   return id;

@@ -165,6 +165,9 @@ async function start() {
   $("tip").hidden = capture.source !== "page";
   $("no-ai").hidden = status.aiExtraction || capture.source === "structured";
   $("auto-apply").hidden = !status.autoApplyOnSave;
+  if (status.autoApplyOnSave) {
+    $("auto-apply").textContent = (status.site || "NIJobs") + " auto-apply is on. Saving this job lets Jobs apply for you without another prompt if it qualifies.";
+  }
   show("form");
   $("f-title").focus();
 }

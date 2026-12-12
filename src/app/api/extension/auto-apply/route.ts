@@ -5,6 +5,7 @@ import { collectDocuments, prepareDocuments } from "@/lib/auto-apply/documents";
 import { applicationAnswers, beginEditing, canAttach, confirmSubmission, continueApplication, formChecked, grantSubmit, nextTask, stopAttempt, stopReasons } from "@/lib/auto-apply/queue";
 import { get } from "@/lib/db";
 import { json, preflight, requireToken } from "@/lib/extension-api";
+import { APPLY_SITES } from "@/lib/job-url";
 import { getConfig } from "@/lib/settings";
 
 export const OPTIONS = preflight;
@@ -12,7 +13,8 @@ export const OPTIONS = preflight;
 const id = z.string().min(1).max(60);
 const field = z.enum(["absent", "optional", "required"]);
 const operations = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("next") }),
+  // Workers predating site selection only have NIJobs access.
+  z.object({ op: z.literal("next"), sites: z.array(z.enum(APPLY_SITES)).min(1).max(2).optional(), requestedSite: z.enum(APPLY_SITES).optional() }),
   z.object({ op: z.literal("continue"), id, ready: z.boolean() }),
   z.object({ op: z.literal("questions"), id, ready: z.boolean(), keys: z.array(z.enum(["ukWork", "sponsorship", "fullLicence"])).min(1).max(2) }),
   z.object({ op: z.literal("inspect"), id, field, replaceCv: z.boolean() }),
@@ -48,7 +50,7 @@ export async function POST(req: Request) {
   const reply = (data: Record<string, unknown>) => json(req, { ok: true, ...data });
   switch (input.op) {
     case "next": {
-      const result = nextTask(browser);
+      const result = nextTask(browser, input.sites, input.requestedSite);
       return reply(result ?? { message: "Paused." });
     }
     case "continue":

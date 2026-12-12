@@ -169,10 +169,11 @@ export async function saveAutoApplyAction(_: ActionResult, fd: FormData): Promis
   await requireAuth();
   const parsed = AutoApplySchema.safeParse({
     mode: fd.get("mode"), above: num(fd, "above"), dailyLimit: num(fd, "dailyLimit"),
-    allowCvDeletion: fd.get("mode") === "send" && fd.get("allowCvDeletion") === "on",
+    sites: fd.getAll("sites"),
+    allowCvDeletion: fd.get("mode") === "send" && fd.getAll("sites").includes("NIJobs") && fd.get("allowCvDeletion") === "on",
     browserId: fd.get("browserId") ?? "", revision: fd.get("revision"),
   });
-  if (!parsed.success) return r(false, "Choose a mode, a fit score from 0 to 100 and a daily limit from 1 to 20.");
+  if (!parsed.success) return r(false, "Choose at least one site, a mode, a fit score from 0 to 100 and a daily limit from 1 to 20.");
   if (parsed.data.mode === "send" && fd.get("confirm") !== "on") return r(false, "Confirm that Jobs may send applications for you.");
   try {
     changeRule(parsed.data);

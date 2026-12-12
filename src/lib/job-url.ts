@@ -16,6 +16,32 @@ export function niJobsListing(raw: string | null) {
   return { listing, url: "https://www.nijobs.com" + u.pathname };
 }
 
+export const APPLY_SITES = ["NIJobs", "NIJobFinder"] as const;
+export type ApplySite = (typeof APPLY_SITES)[number];
+const finderOrigins = ["https://www.nijobfinder.co.uk", "https://nijobfinder.co.uk"];
+const finderPath = /^\/job\/([1-9]\d{5,11})(?:\/[a-z0-9-]+)?\/?$/i;
+
+// Existing NIJobs keys are bare numbers. Keep them intact, including records
+// retained after deletion, and namespace NIJobFinder's independent numbers.
+export function listingSite(listing: string): ApplySite {
+  return listing.startsWith("nijobfinder:") ? "NIJobFinder" : "NIJobs";
+}
+
+export function directListing(raw: string | null) {
+  const niJobs = niJobsListing(raw);
+  if (niJobs) return { ...niJobs, site: "NIJobs" as const };
+  if (!raw || !URL.canParse(raw)) return null;
+  const u = new URL(raw);
+  if (!finderOrigins.includes(u.origin) || u.username || u.password) return null;
+  const match = finderPath.exec(u.pathname);
+  if (!match) return null;
+  for (const [name, value] of u.searchParams) {
+    if (/^(?:(?:job|listing|vacancy)[_-]?id|job|id)$/i.test(name) && value !== match[1]) return null;
+    if (/url|redirect|return|destination|target/i.test(name) || /https?:|\/\//i.test(value)) return null;
+  }
+  return { site: "NIJobFinder" as const, listing: "nijobfinder:" + match[1], url: "https://www.nijobfinder.co.uk" + u.pathname };
+}
+
 /**
  * A stable URL for a job advert: drops the fragment and tracking parameters, and maps the
  * two-pane search views of LinkedIn and Indeed to the advert's own page.
@@ -29,10 +55,11 @@ export function canonicalJobUrl(input: string): string {
   }
   u.hash = "";
   const host = u.hostname.toLowerCase();
-  if (host === "www.nijobs.com" || host === "nijobs.com") {
-    const advert = niJobsListing(u.href);
-    if (advert) return advert.url;
-  }
+  const advert = directListing(u.href);
+  if (advert) return advert.url;
+  // Preserve a rejected listing's query. Generic tracking cleanup could
+  // otherwise erase a redirect and make the saved URL eligible to send.
+  if (finderOrigins.includes(u.origin) && finderPath.test(u.pathname)) return u.href;
   if (/(^|\.)linkedin\.com$/.test(host)) {
     const id = u.searchParams.get("currentJobId") ?? u.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d+)/)?.[1];
     if (id && /^\d+$/.test(id)) return `https://www.linkedin.com/jobs/view/${id}/`;

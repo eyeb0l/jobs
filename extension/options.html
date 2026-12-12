@@ -28,12 +28,15 @@
       </section>
 
       <section id="nijobs" class="card stack" hidden>
-        <div class="row"><h2>NIJobs auto-apply</h2><span class="badge" id="ni-state">Stopped</span></div>
-        <p class="small">Choose this browser and a mode in <a id="ni-settings" target="_blank" rel="noopener">Jobs → Settings → Auto-apply</a>. Sign in to NIJobs in this browser.</p>
-        <p class="small muted">Jobs checks one saved listing every two minutes in a background tab. Only automatic mode opens Smart Apply, which may save a draft. It can send applications without asking again. Deleting an attached CV needs separate permission in Jobs.</p>
-        <div class="row">
+        <div class="row"><h2>Auto-apply</h2><span class="badge" id="ni-state">Stopped</span></div>
+        <p class="small">Choose this browser, job sites and a mode in <a id="ni-settings" target="_blank" rel="noopener">Jobs → Settings → Auto-apply</a>. Start checks here for each selected site.</p>
+        <p class="small muted">Jobs checks one saved listing every two minutes. Automatic mode can send applications without asking again. Sign in for NIJobs Smart Apply, which may save drafts. NIJobFinder uses the guest form and leaves sharing and email offers off.</p>
+        <div class="row" id="ni-starts">
           <button id="ni-start" type="button" class="primary">Start NIJobs checks</button>
-          <button id="ni-now" type="button" hidden>Check now</button>
+          <button id="finder-start" type="button" class="primary">Start NIJobFinder checks</button>
+        </div>
+        <div class="row" id="ni-actions" hidden>
+          <button id="ni-now" type="button" class="primary" hidden>Check now</button>
           <button id="ni-stop" type="button" hidden>Stop checks</button>
         </div>
         <p class="small muted" id="ni-message" role="status"></p>
@@ -57,7 +60,7 @@
         <li>Check the title, employer and location, then press <strong>Save to Jobs</strong>. On cluttered pages, highlight the advert text first.</li>
         <li>On an application form, click the extension and choose <strong>Fill this application</strong>. Pick the job, check each answer, then press <strong>Fill</strong>. Attach your CV and submit the form yourself.</li>
       </ol>
-      <p class="small muted">Ordinary form filling never submits a form. Only NIJobs auto-apply can submit, when separately enabled. It can use your profile for supported Yes/No questions. Other questions and consent boxes stay with you.</p>
+      <p class="small muted">Ordinary form filling never submits a form. Only auto-apply can submit, when separately enabled. It can use your profile for supported NIJobs Yes/No questions. Other questions and consent boxes stay with you.</p>
     </main>
     <script type="module" src="options.js"></script>
   </body>

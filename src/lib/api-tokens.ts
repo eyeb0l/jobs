@@ -7,7 +7,7 @@ import { all, get, now, run } from "./db";
  * shown once and stored only as a SHA-256 hash. Every token can call the /api/extension/* import
  * endpoints. Only a token with form filling turned on can also call /api/extension/autofill, which
  * returns your contact details and answers written from your CV. A separate opt-in selects one
- * such browser to collect only the generated files for its current NIJobs application.
+ * such browser to collect only the generated files for its current automatic application.
  */
 export const TOKEN_PREFIX = "jobs_ext_";
 
