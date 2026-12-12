@@ -12,6 +12,7 @@ A private, single-user job search assistant, built around job hunting in Norther
 - **Browser extension**: a Chrome extension (`extension/`) that saves the job advert you're viewing on any site, including LinkedIn and Indeed, which block the link importer. Install and connect it under **Settings → Browser extension**.
 - **Fit assessment**: employer requirements are treated as a **wishlist, not a checklist**. A missing "essential" lowers the score but never disqualifies on its own; only genuine legal or licensing blockers are called out.
 - **Application tracking**: statuses from Preparing to Offer/Accepted/Rejected, timeline, notes, next steps, and automatic follow-up reminders.
+- **NIJobs auto-apply** is opt-in for saved NIJobs adverts. Choose a connected browser and a fit threshold in **Settings → Auto-apply**. Start with **Check forms only** and follow the [extension instructions](extension/README.md#nijobs-auto-apply). Automatic mode supports direct forms and signed-in Smart Apply, including simple profile-based Yes/No questions, a tailored CV and any required letter. Confirming deletion of an attached CV needs separate permission. Upload and submission tests use simulated forms.
 - **Tailored CVs and cover letters** that never invent details. Every generated statement cites the facts it came from. Each document is checked for invented numbers, new terms, overstated verbs and unknown citations, then fact-checked by a second AI pass. You review the flags, then export to A4 PDF or Word.
 
 ## Models

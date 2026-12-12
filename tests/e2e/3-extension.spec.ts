@@ -1,9 +1,6 @@
-import { chromium, type BrowserContext, type Page } from "@playwright/test";
-import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
+import type { Page } from "@playwright/test";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { launchExtension, watch } from "./fixtures/extension";
 import type { Capture } from "../../src/lib/capture";
 import { expect, login, shot, test } from "./helpers";
 
@@ -117,28 +114,6 @@ test("selection identity comes only from highlighted elements", async ({ page })
   expect(structured.fields).toEqual({ title: "Senior Data Analyst", company: "Acme Analytics", location: "Belfast, Northern Ireland" });
 });
 
-/** Chrome derives an unpacked extension's ID from the manifest "key", so the test can predict it. */
-function extensionKey() {
-  const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const der = publicKey.export({ type: "spki", format: "der" });
-  const id = [...crypto.createHash("sha256").update(der).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
-  return { key: der.toString("base64"), id };
-}
-
-function watch(p: Page, errors: string[], allow: RegExp[] = []) {
-  p.on("console", (m) => {
-    if (m.type() === "error" && !allow.some((a) => a.test(m.text()))) errors.push(`console: ${m.text()}`);
-  });
-  p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  p.on("requestfailed", (r) => {
-    const failure = r.failure()?.errorText ?? "";
-    if (!failure.includes("ERR_ABORTED")) errors.push(`requestfailed: ${r.method()} ${r.url()} ${failure}`);
-  });
-  p.on("response", (r) => {
-    if (r.status() >= 500) errors.push(`HTTP ${r.status()}: ${r.url()}`);
-  });
-}
-
 test("browser extension: connect, capture from any site, revoke", async ({ page, baseURL }, info) => {
   test.setTimeout(150_000);
   const project = info.project.name;
@@ -174,25 +149,9 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
   const download = await page.request.get("/api/extension/download");
   expect(download.status()).toBe(200);
   expect(download.headers()["content-disposition"]).toMatch(/jobs-extension-\d+\.\d+\.\d+\.zip/);
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-ext-e2e-"));
-  fs.writeFileSync(path.join(tmp, "ext.zip"), await download.body());
-  execFileSync("unzip", ["-q", path.join(tmp, "ext.zip"), "-d", tmp]);
-  const extDir = path.join(tmp, "jobs-extension");
-  // Test-only manifest changes: a fixed ID, and up-front host access standing in for the
-  // activeTab grant a real toolbar click gives (headless tests can't click the toolbar).
-  const manifest = JSON.parse(fs.readFileSync(path.join(extDir, "manifest.json"), "utf8"));
-  const { key, id } = extensionKey();
-  fs.writeFileSync(path.join(extDir, "manifest.json"), JSON.stringify({ ...manifest, key, host_permissions: ["<all_urls>"] }));
-
-  let ctx: BrowserContext | undefined;
+  const { ctx, ext, close } = await launchExtension(await download.body());
   const errors: string[] = [];
   try {
-    ctx = await chromium.launchPersistentContext(path.join(tmp, "profile"), {
-      channel: "chromium",
-      headless: true,
-      viewport: { width: 1280, height: 900 },
-      args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`],
-    });
     await ctx.route("https://careers.acme.test/**", (r) =>
       r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.endsWith("/apply") ? APPLY_PAGE : new URL(r.request().url()).pathname.endsWith("/embedded") ? EMBED_PAGE : STRUCTURED_PAGE }),
     );
@@ -200,7 +159,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await ctx.route("https://forms.ats.test/**", (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><p>Loading application…</p>" }));
     await ctx.route("https://jobs.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: BOARD_PAGE }));
     await ctx.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
-    const ext = `chrome-extension://${id}`;
 
     // Before connecting, the popup asks you to connect.
     const popup = await ctx.newPage();
@@ -429,8 +387,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await shot(popup, "extension-popup-revoked", project);
   } finally {
     fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
-    await ctx?.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    await close();
   }
   expect(errors, "extension console errors").toEqual([]);
 });

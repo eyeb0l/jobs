@@ -155,6 +155,17 @@ function currentRole(cv: Cv) {
 
 const CAN_WORK = new Set(["british_irish", "settled", "pre_settled", "visa"]);
 
+/** The same explicit profile choices back manual fill and NIJobs. Never
+ * infer eligibility from a person's address, employment history or CV. */
+export function eligibilityAnswers(profile: Profile) {
+  const ukWork = CAN_WORK.has(profile.rightToWork) ? true : profile.rightToWork === "sponsorship" ? false : null;
+  return {
+    ukWork,
+    sponsorship: ukWork === null ? null : !ukWork,
+    fullLicence: profile.drivingLicence === "unspecified" ? null : profile.drivingLicence === "full",
+  };
+}
+
 /**
  * Fills a field from the profile (or the CV's role metadata) by code, or says why it's left alone.
  * Returns null when the field is something else, e.g. an open question for the model.
@@ -228,18 +239,18 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   // conditions (or phrased in the negative) could flip the meaning of yes/no, so it goes to the question path.
   if (is(eligibility) && /restrict|limit|condition|\bnot\b|n't\b|\bno longer\b|expir|time.?limited/.test(label)) return null;
   if (is(/sponsor/) && !/without[^?]{0,40}sponsor/.test(label)) {
-    const yes = profile.rightToWork === "sponsorship" ? true : CAN_WORK.has(profile.rightToWork) ? false : null;
+    const yes = eligibilityAnswers(profile).sponsorship;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
   }
   if (is(/right to work|eligib\w* to work|entitled to work|authori[sz]ed to work|permitted to work|permission to work|legally (able|allowed) to work|work permit|without[^?]{0,40}sponsor/)) {
-    const yes = CAN_WORK.has(profile.rightToWork) ? true : profile.rightToWork === "sponsorship" ? false : null;
+    const yes = eligibilityAnswers(profile).ukWork;
     return yesNo(field, yes, "From your profile: right to work") ?? (yes === null ? { skip: "Set your right to work on your profile to answer this." } : null);
   }
   if (is(/driv(ing|er'?s?) licen[cs]e|full (uk )?licen[cs]e/)) {
     // Your profile says whether you hold a full licence, nothing about points, endorsements, categories or how long.
     if (/clean|points?\b|endorse|penalt|\bban|disqualif|categor|class|hgv|lgv|pcv|\bc1\b|\bd1\b|minibus|motor ?(cycle|bike)|how long|years?|since when|vehicle|access to/.test(label))
       return { skip: "Your profile only records whether you hold a full licence, so this one is left for you." };
-    const yes = profile.drivingLicence === "full" ? true : profile.drivingLicence === "unspecified" ? null : false;
+    const yes = eligibilityAnswers(profile).fullLicence;
     return yesNo(field, yes, "From your profile: driving licence") ?? (yes === null ? { skip: "Set your driving licence on your profile to answer this." } : null);
   }
   if (is(/relocat/) && /assist|support|package|allowance|cost|expens|help|fund|pay/.test(label)) return { skip: "Your profile says whether you'd relocate, not whether you'd need help to, so this is left for you." };

@@ -15,6 +15,7 @@ for (const [name, path, heading] of [
   ["settings-sources", "/settings?tab=sources", "Settings"],
   ["settings-security", "/settings?tab=security", "Settings"],
   ["settings-extension", "/settings?tab=extension", "Settings"],
+  ["settings-auto-apply", "/settings?tab=auto-apply", "Settings"],
 ] as const) {
   test(`screen: ${name}`, async ({ page }, info) => {
     await login(page);

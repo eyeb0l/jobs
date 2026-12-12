@@ -49,6 +49,8 @@ export default defineConfig({
           JOBS_DATA_DIR: dataDir,
           JOBS_KEY_FILE: "",
           JOBS_AI_PROVIDER: noKeys ? "" : "mock",
+          // Only the managed, isolated suite may exercise the send path with synthetic documents.
+          JOBS_AUTO_APPLY_FIXTURE: noKeys || process.env.E2E_LIVE ? "" : "1",
           JOBS_SCHEDULER: "off",
           JOBS_TAILSCALE_USERS: "",
           OPENAI_API_KEY: "",

@@ -104,6 +104,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
         actions={
           <>
             <LinkButton href="/jobs?view=saved">Saved jobs</LinkButton>
+            <LinkButton href="/settings?tab=auto-apply">Auto-apply</LinkButton>
             <LinkButton href={withJobList("/jobs/new?method=agency", from)} variant="primary"><Phone size={16} aria-hidden /> Add recruiter call</LinkButton>
           </>
         }

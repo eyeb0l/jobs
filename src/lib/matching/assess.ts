@@ -1,9 +1,10 @@
 import "server-only";
 import { aiAvailable, generateStructured } from "../ai/client";
 import { MATCH_SYSTEM, factBase, jobBlock, preferencesBlock } from "../ai/prompts";
+import { sha256 } from "../crypto";
 import { getJob, saveMatch, saveMatchError, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
-import type { NormalisedJob } from "../types";
+import type { Cv, NormalisedJob, Profile } from "../types";
 import { detectsCoverLetterRequest, prescore } from "./heuristic";
 import { MatchSchema, type MatchResult } from "./schema";
 
@@ -13,6 +14,12 @@ function verdictFor(score: number): MatchResult["verdict"] {
 
 function asNormalised(job: Job): NormalisedJob {
   return { ...job, externalId: job.externalId, remoteRegions: [] };
+}
+
+/** Bind the assessment to the inputs read before the model call. Editing a link
+ * or changing CV facts must not redirect a previous high score to a new job. */
+export function matchBasis(job: Job, profile: Profile, cv: Cv) {
+  return sha256(JSON.stringify([job.url, job.applyUrl, jobBlock(job), job.description, preferencesBlock(profile), factBase(cv)]));
 }
 
 export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: false; error: string }> {
@@ -52,7 +59,7 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
         };
       },
     });
-    saveMatch(jobId, data, model, data.coverLetterRequested || heuristicCL);
+    saveMatch(jobId, data, model, data.coverLetterRequested || heuristicCL, matchBasis(job, profile, cv));
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

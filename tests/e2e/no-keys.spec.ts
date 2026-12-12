@@ -43,4 +43,28 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await page.goto("/applications");
   await expect(page.getByRole("link", { name: "Service designer" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Status for Service designer", exact: true })).toHaveValue("preparing");
+
+  // Even with profile facts and a connected browser, no writing/checking
+  // credentials means the server must decline automatic submissions.
+  await page.goto("/profile?tab=details");
+  await page.getByLabel("Full name").fill("Alex Example");
+  await page.getByLabel("Email").fill("alex@example.com");
+  await page.getByRole("button", { name: "Save details" }).click();
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+  await page.goto("/settings?tab=extension");
+  await page.getByLabel("Name this browser").fill("No keys");
+  await page.getByRole("button", { name: "Create connection code" }).click();
+  await expect(page.getByLabel("Connection code")).toBeVisible();
+  await page.goto("/settings?tab=auto-apply");
+  await page.getByLabel("Connected browser", { exact: true }).selectOption({ label: "No keys" });
+  await page.getByRole("radio", { name: /Apply automatically/ }).check();
+  await page.getByRole("checkbox", { name: /I authorise/ }).check();
+  await page.getByRole("button", { name: "Save auto-apply settings" }).click();
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(alert).toContainText("Set up CV tailoring");
+  await expect(page.getByRole("radio", { name: /Apply automatically/ })).toBeChecked();
+  expect((await (await page.request.get("/api/export")).json()).config.autoApply.mode).toBe("off");
+  await alert.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect(alert).toBeInViewport();
+  await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-auto-apply-no-keys.png", scale: "css" });
 });

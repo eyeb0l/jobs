@@ -210,6 +210,38 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     db.exec(`ALTER TABLE applications ADD COLUMN submission_defaults_used INTEGER NOT NULL DEFAULT 0;
       UPDATE applications SET submission_defaults_used = 1;`);
   },
+  /* 9: NIJobs direct applications. Keep the listing number after deletion so an
+     uncertain or confirmed submission cannot be retried by importing another URL. */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "match_basis")) db.exec("ALTER TABLE jobs ADD COLUMN match_basis TEXT");
+    db.exec(`CREATE TABLE IF NOT EXISTS auto_apply_attempts (
+    id TEXT PRIMARY KEY,
+    job_id TEXT REFERENCES jobs(id) ON DELETE SET NULL,
+    listing TEXT NOT NULL,
+    browser_id TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    basis TEXT NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT,
+    letter INTEGER NOT NULL DEFAULT 0,
+    cv_id TEXT,
+    letter_id TEXT,
+    documents_hash TEXT,
+    pending TEXT,
+    started_at TEXT NOT NULL,
+    writing_at TEXT,
+    sending_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS auto_apply_job ON auto_apply_attempts(job_id, updated_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS auto_apply_once ON auto_apply_attempts(listing)
+    WHERE state NOT IN ('checked', 'archived');
+  CREATE TRIGGER IF NOT EXISTS forget_auto_apply_documents BEFORE DELETE ON jobs BEGIN
+    UPDATE auto_apply_attempts SET pending = NULL,
+      state = CASE WHEN state IN ('sent','sending','unknown') THEN state ELSE 'archived' END
+    WHERE job_id = OLD.id;
+  END;`);
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

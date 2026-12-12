@@ -1,6 +1,21 @@
 /** Query parameters that only track where a click came from. Anything else is kept, since some sites identify the job in the query (e.g. Indeed `jk`, Greenhouse `gh_jid`). */
 const TRACKING = /^(utm_.*|gclid|gbraid|wbraid|fbclid|msclkid|mc_[ce]id|_ga|_gl|ref|refid|referrer|trk|trkinfo|trackingid|src|source|from|origin|campaign|cmp|sid|lipi|ebp|lever-(source|origin)|gh_src)$/i;
 
+/** NIJobs serves the same advert at /job/<id> and /job/<title>/<employer>-job<id>.
+ * Only the advert path may be used for unattended navigation. */
+export function niJobsListing(raw: string | null) {
+  if (!raw || !URL.canParse(raw)) return null;
+  const u = new URL(raw);
+  if (!["https://www.nijobs.com", "https://nijobs.com"].includes(u.origin) || u.username || u.password) return null;
+  const match = /^\/job\/(?:[a-z0-9-]+\/[a-z0-9-]+-job)?([1-9]\d{5,11})\/?$/i.exec(u.pathname);
+  if (!match) return null;
+  const listing = match[1]!;
+  for (const [name, value] of u.searchParams) {
+    if (/^(?:(?:job|listing|vacancy)[_-]?id|job)$/i.test(name) && value !== listing) return null;
+  }
+  return { listing, url: "https://www.nijobs.com" + u.pathname };
+}
+
 /**
  * A stable URL for a job advert: drops the fragment and tracking parameters, and maps the
  * two-pane search views of LinkedIn and Indeed to the advert's own page.
@@ -14,6 +29,10 @@ export function canonicalJobUrl(input: string): string {
   }
   u.hash = "";
   const host = u.hostname.toLowerCase();
+  if (host === "www.nijobs.com" || host === "nijobs.com") {
+    const advert = niJobsListing(u.href);
+    if (advert) return advert.url;
+  }
   if (/(^|\.)linkedin\.com$/.test(host)) {
     const id = u.searchParams.get("currentJobId") ?? u.pathname.match(/\/jobs\/view\/(?:[^/]*-)?(\d+)/)?.[1];
     if (id && /^\d+$/.test(id)) return `https://www.linkedin.com/jobs/view/${id}/`;

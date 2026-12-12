@@ -87,53 +87,58 @@ function addEvent(appId: string, kind: AppEvent["kind"], status: ApplicationStat
   );
 }
 
-export function setStatus(jobId: string, status: ApplicationStatus, opts: { note?: string; appliedAt?: string; method?: string; conversation?: Conversation; submissions?: SubmissionSelection } = {}) {
+type StatusOptions = { note?: string; appliedAt?: string; method?: string; conversation?: Conversation; submissions?: SubmissionSelection };
+
+export function setStatus(jobId: string, status: ApplicationStatus, opts: StatusOptions = {}) {
+  tx(() => setStatusInTransaction(jobId, status, opts));
+}
+
+/** Also used to commit a confirmed auto-application and its exact copies atomically. */
+export function setStatusInTransaction(jobId: string, status: ApplicationStatus, opts: StatusOptions) {
   if (!Object.hasOwn(APPLICATION_STATUSES, status)) throw new Error("Unknown status");
-  tx(() => {
-    const ts = now();
-    let row = get<AppRow>("SELECT * FROM applications WHERE job_id = ?", jobId);
-    const job = get<{ company: string | null; source: string }>("SELECT company, source FROM jobs WHERE id = ?", jobId);
-    if (!job) throw new Error("Job not found.");
-    const conversation = opts.conversation ?? row?.conversation ?? defaultConversation(job.company);
-    if (!row) {
-      const id = newId();
-      run(
-        "INSERT INTO applications (id, job_id, status, conversation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        id,
-        jobId,
-        status,
-        conversation,
-        ts,
-        ts,
-      );
-      addEvent(id, "created", status, null);
-      row = get<AppRow>("SELECT * FROM applications WHERE id = ?", id)!;
-    } else if (row.status !== status) {
-      run("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?", status, ts, row.id);
-      addEvent(row.id, "status", status, null);
-    }
-    if (conversation !== row.conversation) run("UPDATE applications SET conversation = ? WHERE id = ?", conversation, row.id);
-    const appliedAt = opts.appliedAt ?? (!row.applied_at && recordsApplication(status, conversation, job.source) ? ts : null);
-    const firstApplication = !row.submission_defaults_used && !!appliedAt;
-    const selections = opts.submissions ?? (firstApplication ? suggestedSelections(jobId) : undefined);
-    if (selections) recordSubmittedDocuments(jobId, selections, firstApplication);
-    if (appliedAt) run("UPDATE applications SET applied_at = ?, submission_defaults_used = 1 WHERE id = ?", appliedAt, row.id);
-    if (opts.method) run("UPDATE applications SET method = ? WHERE id = ?", opts.method, row.id);
-    if (opts.note?.trim()) addEvent(row.id, "note", null, opts.note.trim());
-    // Default follow-up reminder: a week after applying.
-    if (status === "applied" && !row.next_action_at) {
-      run(
-        "UPDATE applications SET next_action = ?, next_action_at = ? WHERE id = ?",
-        "Follow up if no reply",
-        new Date(Date.parse(ukDate()) + 7 * 86400_000).toISOString().slice(0, 10),
-        row.id,
-      );
-    }
-    if (["accepted", "rejected", "withdrawn", "no_response"].includes(status)) {
-      run("UPDATE applications SET next_action = NULL, next_action_at = NULL WHERE id = ?", row.id);
-    }
-    run("UPDATE jobs SET triage = 'saved', updated_at = ? WHERE id = ? AND triage = 'new'", ts, jobId);
-  });
+  const ts = now();
+  let row = get<AppRow>("SELECT * FROM applications WHERE job_id = ?", jobId);
+  const job = get<{ company: string | null; source: string }>("SELECT company, source FROM jobs WHERE id = ?", jobId);
+  if (!job) throw new Error("Job not found.");
+  const conversation = opts.conversation ?? row?.conversation ?? defaultConversation(job.company);
+  if (!row) {
+    const id = newId();
+    run(
+      "INSERT INTO applications (id, job_id, status, conversation, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id,
+      jobId,
+      status,
+      conversation,
+      ts,
+      ts,
+    );
+    addEvent(id, "created", status, null);
+    row = get<AppRow>("SELECT * FROM applications WHERE id = ?", id)!;
+  } else if (row.status !== status) {
+    run("UPDATE applications SET status = ?, updated_at = ? WHERE id = ?", status, ts, row.id);
+    addEvent(row.id, "status", status, null);
+  }
+  if (conversation !== row.conversation) run("UPDATE applications SET conversation = ? WHERE id = ?", conversation, row.id);
+  const appliedAt = opts.appliedAt ?? (!row.applied_at && recordsApplication(status, conversation, job.source) ? ts : null);
+  const firstApplication = !row.submission_defaults_used && !!appliedAt;
+  const selections = opts.submissions ?? (firstApplication ? suggestedSelections(jobId) : undefined);
+  if (selections) recordSubmittedDocuments(jobId, selections, firstApplication);
+  if (appliedAt) run("UPDATE applications SET applied_at = ?, submission_defaults_used = 1 WHERE id = ?", appliedAt, row.id);
+  if (opts.method) run("UPDATE applications SET method = ? WHERE id = ?", opts.method, row.id);
+  if (opts.note?.trim()) addEvent(row.id, "note", null, opts.note.trim());
+  // Default follow-up reminder: a week after applying.
+  if (status === "applied" && !row.next_action_at) {
+    run(
+      "UPDATE applications SET next_action = ?, next_action_at = ? WHERE id = ?",
+      "Follow up if no reply",
+      new Date(Date.parse(ukDate()) + 7 * 86400_000).toISOString().slice(0, 10),
+      row.id,
+    );
+  }
+  if (["accepted", "rejected", "withdrawn", "no_response"].includes(status)) {
+    run("UPDATE applications SET next_action = NULL, next_action_at = NULL WHERE id = ?", row.id);
+  }
+  run("UPDATE jobs SET triage = 'saved', updated_at = ? WHERE id = ? AND triage = 'new'", ts, jobId);
 }
 
 export function addNote(jobId: string, note: string) {

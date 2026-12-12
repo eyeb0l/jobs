@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 const PUBLIC = ["/login", "/setup", "/api/health"];
 // Browser-extension endpoints authenticate with a bearer token in the route handler, not the session cookie.
-const TOKEN_AUTH = ["/api/extension/status", "/api/extension/capture", "/api/extension/autofill"];
+const TOKEN_AUTH = ["/api/extension/status", "/api/extension/capture", "/api/extension/autofill", "/api/extension/auto-apply"];
 
 /**
  * First line of defence. Full session validation happens in pages/actions (requireAuth).
