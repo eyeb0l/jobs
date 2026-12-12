@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Jobs: save adverts, fill applications",
   "short_name": "Jobs",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Save adverts, fill forms from your Jobs profile and optionally apply to matching jobs directly on NIJobs.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "scripting", "storage", "alarms"],

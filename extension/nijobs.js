@@ -67,17 +67,38 @@ export async function niJobsStep(task, step, data) {
     for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
       try { collect(JSON.parse(script.textContent)); } catch { /* unrelated structured data */ }
     }
-    // Decode HTML in inert template content, never the live document.
+    // executeScript serialises this function without imports. Mirror the
+    // importer's str() then htmlToText() on JSON-LD, including its limited
+    // entity set. Do not parse untrusted markup into the live document.
+    const entities = {
+      amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", pound: "£", euro: "€", ndash: "–", mdash: "—",
+      hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™",
+    };
+    function decode(value) {
+      return value.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+        const key = entity.toLowerCase();
+        if (key[0] !== "#") return Object.hasOwn(entities, key) ? entities[key] : match;
+        const code = key[1] === "x" ? parseInt(key.slice(2), 16) : parseInt(key.slice(1), 10);
+        return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : match;
+      });
+    }
     function plain(html) {
-      const template = document.createElement("template");
-      template.innerHTML = html;
-      template.content.querySelectorAll("script,style,noscript,template").forEach(n => n.remove());
-      return template.content.textContent;
+      if (typeof html !== "string") return "";
+      let s = decode(html.trim());
+      if (/&lt;\/?[a-z]/i.test(s) && !/<\/?[a-z]/i.test(s)) s = decode(s);
+      // Both comparisons collapse whitespace, and the hash ignores bullets.
+      return decode(s.replace(/<(script|style|noscript|template)[\s\S]*?<\/\1>/gi, "")
+        .replace(/<!--[\s\S]*?-->/g, "")
+        .replace(/<li[^>]*>/gi, "\n• ").replace(/<\/li>/gi, "")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/?(p|div|section|article|h[1-6]|ul|ol|tr|table|header|footer|blockquote)[^>]*>/gi, "\n")
+        .replace(/<[^>]+>/g, "")).trim();
     }
     const post = postings[0];
     const title = post?.title ? plain(post.title) : find("h1")[0]?.innerText;
     const org = post?.hiringOrganization;
-    const company = org?.name || (typeof org === "string" ? org : find('[data-at="metadata-company-name"],[data-testid=company-name],[itemprop=hiringOrganization]')[0]?.innerText);
+    const company = typeof org?.name === "string" ? decode(org.name) :
+      typeof org === "string" ? org : find('[data-at="metadata-company-name"],[data-testid=company-name],[itemprop=hiringOrganization]')[0]?.innerText;
     if (postings.length > 1 || normal(title) !== normal(task.title) || normal(company) !== normal(task.company)) return fail("mismatch");
     if (post?.directApply === false || post?.directApply === "false") return fail("external");
     direct = post?.directApply === true;

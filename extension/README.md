@@ -27,7 +27,7 @@ Equal-opportunities and monitoring questions, date and place of birth, convictio
 
 ## NIJobs auto-apply
 
-Version 1.4.0 supports direct NIJobs adverts, including numeric partner links and signed-in Smart Apply. Use it with the matching Jobs app update. Auto-apply starts off. File replacement and submission have been tested on simulated forms only.
+Version 1.4.1 supports direct NIJobs adverts, including numeric partner links and signed-in Smart Apply. Use it with the matching Jobs app update. Auto-apply starts off. File replacement and submission have been tested on simulated forms only.
 
 1. Download the updated extension in **Settings → Browser extension**. If you already use it, replace the files in your unpacked folder and press **Reload** on its card in `chrome://extensions`. Connect a browser with form filling enabled and sign in to NIJobs there.
 2. Save an NIJobs advert to Jobs. Prefer the full advert to a text selection. Get a full fit assessment, reassessing older jobs if prompted. Jobs looks at saved vacancies only. It does not search NIJobs or apply to jobs already in your tracker.

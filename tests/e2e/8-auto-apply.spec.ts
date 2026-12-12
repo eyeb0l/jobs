@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { decodeEntities, htmlToText } from "../../src/lib/text";
 import { expect, login, shot, test } from "./helpers";
 import { launchExtension, watch } from "./fixtures/extension";
 import { signedInApplication, signedInReceipt } from "./fixtures/nijobs";
@@ -29,7 +30,7 @@ const posting = (i: number) => JSON.stringify({
        <li>This permanent role involves preparing dashboards with colleagues across the organisation. Strong communication skills are desirable.</li></ul>`
     : `${companies[i]} is hiring a BI Analyst in Belfast. Write SQL and use Power BI, Excel and Python to automate reports.
        This permanent role involves preparing dashboards with colleagues across the organisation. Strong communication skills are desirable.` +
-      (i === 10 ? " Please attach a covering letter." : ""),
+      (i === 10 ? " &lt;p&gt;Please attach a covering letter.&lt;/p&gt;" : ""),
 });
 // A footer login link is present in both states. The real page exposes
 // Apply or Continue application as buttons, without a link to a form.
@@ -156,9 +157,13 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
   try {
     ctx.on("page", p => {
       watch(p, errors);
-      p.on("domcontentloaded", () => {
+      // A worker-created tab can finish its first navigation before
+      // Playwright emits "page". Cover that document as well as later ones.
+      const restoreFocus = () => {
         if (p.url().startsWith(host + "/")) void useTabFocus(p).catch(e => errors.push(String(e)));
-      });
+      };
+      p.on("domcontentloaded", restoreFocus);
+      restoreFocus();
     });
     ctx.on("console", m => {
       if (m.type() === "error" && !m.page()) errors.push("Worker error: " + m.text());
@@ -463,6 +468,21 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
       await useTabFocus(target);
       return run("inspect");
     };
+    // Compare the packaged script against the importer's two decoding steps.
+    // Equivalent markup must pass, but editing a word must still stop the job.
+    for (const description of [
+      "&lt;p&gt;Write SQL &amp;amp; Python&lt;/p&gt;",
+      "&amp;lt;ul&amp;gt;&amp;lt;li&amp;gt;Write SQL &amp;#38; Python&amp;lt;/li&amp;gt;&amp;lt;/ul&amp;gt;",
+      "<p>Write SQL</p>&lt;p&gt;Salary &#163;30,000 &amp; benefits&lt;/p&gt;",
+    ]) {
+      const imported = htmlToText(decodeEntities(description));
+      const initialHash = task.descriptionHash;
+      task.descriptionHash = createHash("sha256").update(imported.toLowerCase().replace(/[\s•]/g, "")).digest("hex");
+      const markup = base.replace(posting(1), JSON.stringify({ ...post, description }));
+      expect((await visit(markup)).spec, description).toBeDefined();
+      expect((await visit(markup.replace("Write SQL", "Write Java"))).reason).toBe("advert");
+      task.descriptionHash = initialHash;
+    }
     for (const [markup, reason] of [
       [buttonAdvert(1, false, "Apply"), "login"],
       [buttonAdvert(1, true, "Apply"), "open"],
