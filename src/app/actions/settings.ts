@@ -5,9 +5,10 @@ import OpenAI from "openai";
 import { revalidatePath } from "next/cache";
 import { createApiToken, listApiTokens, revokeApiToken, setTokenAutofill } from "@/lib/api-tokens";
 import { requireAuth } from "@/lib/auth";
+import { changeRule, confirmSubmission, retryCheck, stopForBrowser } from "@/lib/auto-apply/queue";
 import { TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
 import { isMockAI } from "@/lib/env";
-import { getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
+import { AutoApplySchema, getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
 import { cleanSlug } from "@/lib/sources/ats";
 import type { ActionResult } from "@/components/forms";
 
@@ -152,12 +153,48 @@ export async function createExtensionTokenAction(_: TokenResult, fd: FormData): 
 
 export async function setExtensionAutofillAction(fd: FormData) {
   await requireAuth();
+  if (fd.get("on") !== "1") stopForBrowser(String(fd.get("id") ?? ""));
   setTokenAutofill(String(fd.get("id") ?? ""), fd.get("on") === "1");
   revalidatePath("/settings");
 }
 
 export async function revokeExtensionTokenAction(fd: FormData) {
   await requireAuth();
+  stopForBrowser(String(fd.get("id") ?? ""));
   revokeApiToken(String(fd.get("id") ?? ""));
   revalidatePath("/settings");
+}
+
+export async function saveAutoApplyAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  const parsed = AutoApplySchema.safeParse({
+    mode: fd.get("mode"), above: num(fd, "above"), dailyLimit: num(fd, "dailyLimit"),
+    allowCvDeletion: fd.get("mode") === "send" && fd.get("allowCvDeletion") === "on",
+    browserId: fd.get("browserId") ?? "", revision: fd.get("revision"),
+  });
+  if (!parsed.success) return r(false, "Choose a mode, a fit score from 0 to 100 and a daily limit from 1 to 20.");
+  if (parsed.data.mode === "send" && fd.get("confirm") !== "on") return r(false, "Confirm that Jobs may send applications for you.");
+  try {
+    changeRule(parsed.data);
+  } catch (error) {
+    return r(false, error instanceof Error ? error.message : "Couldn’t save auto-apply settings.");
+  }
+  revalidatePath("/", "layout");
+  return r(true, "Auto-apply settings saved.");
+}
+
+export async function stopAutoApplyAction() {
+  await requireAuth();
+  changeRule({ ...getConfig().autoApply, mode: "off" });
+  revalidatePath("/", "layout");
+}
+
+export async function reviewAutoApplyAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  const id = String(fd.get("id"));
+  const confirmed = fd.get("operation") === "confirm";
+  if (!confirmed && fd.get("operation") !== "retry") return r(false, "Unknown auto-apply action.");
+  const ok = confirmed ? confirmSubmission(id) : retryCheck(id, String(fd.get("revision")));
+  revalidatePath("/", "layout");
+  return ok ? r(true, confirmed ? "Recorded as sent." : "Queued for another check.") : r(false, "This attempt changed. Refresh to see its status.");
 }

@@ -167,8 +167,9 @@ test("usability: preserve failed entries, guard navigation and validate settings
   await page.goto("/settings?tab=security");
   await page.setViewportSize({ width: 320, height: 700 });
   await fits(page);
-  await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(4);
-  for (const link of await page.getByRole("navigation", { name: "Sections" }).getByRole("link").all()) await receivesTap(link);
+  const settingsLinks = page.getByRole("navigation", { name: "Sections" }).getByRole("link");
+  await expect(settingsLinks).toHaveText(["AI models", "Job sources", "Browser extension", "Auto-apply", "Security and data"]);
+  for (const link of await settingsLinks.all()) await receivesTap(link);
   await shot(page, "security-narrow", info.project.name);
 });
 

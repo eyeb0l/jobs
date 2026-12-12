@@ -1,0 +1,572 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, beforeEach, test } from "node:test";
+import type { AutoApplyRule } from "../../src/lib/settings";
+import { emptyCv, emptyProfile } from "../../src/lib/types";
+
+const dir = mkdtempSync(path.join(os.tmpdir(), "jobs-auto-apply-"));
+process.env.JOBS_DATA_DIR = dir;
+process.env.JOBS_KEY_FILE = "";
+process.env.JOBS_AI_PROVIDER = "mock";
+process.env.JOBS_AUTO_APPLY_FIXTURE = "1";
+delete process.env.OPENAI_API_KEY;
+delete process.env.ANTHROPIC_API_KEY;
+const { db, get, run } = await import("../../src/lib/db");
+const { createApiToken, setTokenAutofill } = await import("../../src/lib/api-tokens");
+const { getApplication, setStatus } = await import("../../src/lib/applications");
+const { submittedDocuments } = await import("../../src/lib/submissions");
+const { getConfig, saveConfig, setSecret, AutoApplySchema } = await import("../../src/lib/settings");
+const { saveProfile, saveCv, getProfile } = await import("../../src/lib/profile");
+const { deleteJob, findByUrl, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
+const { canonicalJobUrl, niJobsListing } = await import("../../src/lib/job-url");
+const { assessJob } = await import("../../src/lib/matching/assess");
+const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
+const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
+const { applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
+const { collectDocuments, prepareDocuments } = await import("../../src/lib/auto-apply/documents");
+
+const browser = createApiToken("Home", { autofill: true }).id;
+const other = createApiToken("Other", { autofill: true }).id;
+const listing = "108765432";
+const url = "https://www.nijobs.com/job/data-analyst/north-quay-job" + listing;
+const advert = "North Quay wants a Data Analyst to build SQL reports in Belfast. Experience preparing weekly reports is desirable.";
+const form = { field: "optional", cv: "docx", letter: "text" } as const;
+
+beforeEach(() => {
+  db().exec("DELETE FROM jobs; DELETE FROM auto_apply_attempts; DELETE FROM settings; DELETE FROM ai_usage;");
+  setTokenAutofill(browser, true);
+  saveProfile({ ...emptyProfile(), fullName: "Alex Example", email: "alex@example.com", targetTitles: ["Data Analyst"] });
+  saveCv({ ...emptyCv(), headline: "Data Analyst", summary: "I write SQL reports.", skills: [{ id: "skill", name: "SQL", category: "" }] });
+});
+after(() => { db().close(); rmSync(dir, { recursive: true, force: true }); });
+
+function configure(mode: AutoApplyRule["mode"] = "send", extra: Partial<AutoApplyRule> = {}) {
+  changeRule({ ...getConfig().autoApply, mode, browserId: browser, ...extra });
+}
+
+async function save(link = url, description = advert) {
+  const id = insertJob({ source: "manual", title: "Data Analyst", externalId: null, company: "North Quay", url: link,
+    location: "Belfast", remote: "onsite", description }, { triage: "saved", locationOk: true, filterReason: null, prescore: 99, coverLetterRequested: null });
+  assert.equal((await assessJob(id)).ok, true);
+  return id;
+}
+
+function claim() {
+  const result = nextTask(browser);
+  assert.ok(result?.task, JSON.stringify(result));
+  return result.task;
+}
+async function editing(needsLetter = false) {
+  const task = claim();
+  assert.equal(formChecked(browser, task.id, needsLetter ? "required" : "optional"), "writing");
+  await prepareDocuments(browser, task.id);
+  assert.equal(currentAttempt(listing)?.state, "ready", JSON.stringify(currentAttempt(listing)));
+  assert.equal(claim().ready, true, "a restarted worker can collect a completed draft");
+  assert.equal(beginEditing(other, task.id, "optional"), null);
+  assert.equal(await collectDocuments(browser, task.id, form), null);
+  assert.equal(beginEditing(browser, task.id, needsLetter ? "required" : "optional")?.name, "Alex Example");
+  assert.equal(beginEditing(browser, task.id, needsLetter ? "required" : "optional"), null);
+  assert.equal(currentAttempt(listing)?.state, "editing");
+  return task.id;
+}
+
+test("NIJobs recognises only HTTPS vacancy URLs and visits a clean www URL", () => {
+  const publicListing = "https://www.nijobs.com/job/customer-support-admin-temp/honeycomb-jobs-limited-job108368171";
+  assert.deepEqual(niJobsListing(publicListing), { url: publicListing, listing: "108368171" });
+  assert.deepEqual(niJobsListing(url.replace("www.", "") + "?returnUrl=https://elsewhere.test#apply"), { url, listing });
+  for (const bad of ["https://nijobs.com.evil.test", "http://www.nijobs.com", "https://www.nijobs.com:444", "https://user@www.nijobs.com",
+    "https://nijobs.com@careers.test", "https://accounts.nijobs.com"]) assert.equal(niJobsListing(bad + new URL(url).pathname), null);
+  for (const bad of [null, "", url + "/apply", url.replace("/job/", "/jobs/"), url.replace("-job", "-job%2F"), "https://www.nijobs.com/redirect"]) assert.equal(niJobsListing(bad), null);
+});
+
+test("NIJobs partner links are cleaned and stay bound to the advertised number", () => {
+  const short = "https://www.nijobs.com/job/108459320";
+  const partner = short + "?cid=Partner_Adzuna___1_adz_9999-none";
+  assert.deepEqual(niJobsListing(partner), { listing: "108459320", url: short });
+  assert.equal(canonicalJobUrl(partner), short);
+  assert.equal(canonicalJobUrl("https://other.example/job/108459320?cid=42"), "https://other.example/job/108459320?cid=42");
+  for (const invalid of ["108459320/apply", "108459320?jobId=234567890", "108459320?listing_id=0", "108459320x",
+    "123", "0108459320", "1084593200000", "108459320%2Fapply", "slug/108459320"]) {
+    assert.equal(niJobsListing("https://www.nijobs.com/job/" + invalid), null);
+  }
+});
+
+test("a partner URL and named URL identify the same job for capture and for legacy tracker exclusions", async () => {
+  const short = "https://www.nijobs.com/job/" + listing;
+  const partner = short + "?cid=Partner_Adzuna";
+  const first = await save(partner);
+  assert.equal(findByUrl(url)?.id, first);
+  assert.equal(findByUrl(short)?.id, first);
+  assert.equal(findByUrl(short + "0"), null);
+  assert.equal(findByUrl("https://other.example/job/" + listing), null);
+  updateJobDetails(first, { applyUrl: url });
+  await assessJob(first);
+  configure("check");
+  assert.equal(claim().url, short);
+  assert.ok(stopAttempt(browser, currentAttempt(listing)!.id, "resume"));
+  assert.equal(usedToday(), 0);
+  assert.ok(!nextTask(browser)?.task);
+  const alternate = await save(url);
+  setStatus(first, "applied");
+  assert.equal(candidateFor(alternate, inputs())?.reason, "Already in Applications.");
+  deleteJob(first);
+  assert.equal(findByUrl(partner)?.id, alternate);
+  setStatus(alternate, "applied");
+  const replacement = await save(short);
+  assert.equal(candidateFor(replacement, inputs())?.reason, "Already in Applications.");
+});
+
+test("disabled by default, validates settings and rejects stale re-enablement and a different browser", async () => {
+  await save();
+  const original = getConfig().autoApply;
+  assert.equal(original.mode, "off");
+  assert.equal(original.allowCvDeletion, false);
+  assert.equal(nextTask(browser), null);
+  for (const above of [-1, 0.5, 101, NaN]) assert.equal(AutoApplySchema.safeParse({ above }).success, false);
+  assert.throws(() => configure("send", { browserId: createApiToken("Save only").id }), /browser/);
+  configure("check");
+  assert.equal(nextTask(other), null);
+  configure("off");
+  assert.throws(() => changeRule({ ...original, mode: "send", browserId: browser }), /another tab/);
+  saveConfig(c => { c.ai.autoVerify = false; });
+  assert.throws(() => configure(), /fact-checking/);
+});
+
+test("upgrading keeps existing scores and settings but never automatically acts on an unbound assessment", async () => {
+  const id = await save();
+  const original = getJob(id)!;
+  saveConfig(c => { c.ai.monthlyBudgetUsd = 17; });
+  // Reopen our isolated database as it was before migration 9.
+  db().exec(`DROP TRIGGER forget_auto_apply_documents;
+    DROP TABLE auto_apply_attempts;
+    ALTER TABLE jobs DROP COLUMN match_basis;
+    UPDATE settings SET value = json_remove(value, '$.autoApply') WHERE key = 'config';
+    UPDATE schema_version SET version = 8;`);
+  db().close();
+  (globalThis as { __jobsDb?: unknown }).__jobsDb = undefined;
+  assert.equal(getConfig().ai.monthlyBudgetUsd, 17);
+  assert.equal(getConfig().autoApply.mode, "off");
+  assert.deepEqual(getJob(id)?.match, original.match);
+  assert.equal(getJob(id)?.matchBasis, null);
+  configure();
+  assert.match(candidateFor(id, inputs())!.reason!, /Reassess/);
+  assert.ok(!nextTask(browser)?.task);
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(claim().listing, listing);
+});
+
+test("strict full fit, fresh evidence and preference filters, never estimated or stale scores", async () => {
+  const id = await save();
+  const original = getJob(id)!;
+  const why = () => candidateFor(id, inputs())?.reason;
+  configure("check", { above: original.matchScore! });
+  assert.match(why()!, /above/);
+  configure("check", { above: original.matchScore! - 1 });
+  assert.equal(why(), null);
+  configure("check", { above: 50 });
+  run("UPDATE jobs SET match_json = NULL, screen_score = 100 WHERE id = ?", id);
+  assert.match(why()!, /full fit/);
+  saveMatch(id, { ...original.match!, hardBlockers: ["Licence"] }, "mock", false, original.matchBasis!);
+  assert.match(why()!, /blocker/);
+  assert.ok((await assessJob(id)).ok);
+  run("UPDATE jobs SET screen_review_only = 1");
+  assert.ok(why());
+  run("UPDATE jobs SET screen_review_only = 0, match_error = 'failed'");
+  assert.ok(why());
+  run("UPDATE jobs SET match_error = NULL, closing_date = '2001-01-01'");
+  assert.match(why()!, /Closed/);
+  run("UPDATE jobs SET closing_date = NULL, apply_url = 'https://apply.test'");
+  assert.match(why()!, /external/);
+  run("UPDATE jobs SET apply_url = url");
+  setTriage(id, "dismissed");
+  assert.ok(why());
+  setTriage(id, "saved");
+  saveProfile({ ...getProfile(), excludeKeywords: ["SQL"] });
+  assert.match(why()!, /preferences/);
+  saveProfile({ ...getProfile(), excludeKeywords: [] });
+  updateJobDetails(id, { description: "Different vacancy with SQL" });
+  assert.match(why()!, /Reassess/);
+  await assessJob(id);
+  assert.equal(why(), null);
+  saveCv({ ...emptyCv(), summary: "Updated evidence." });
+  assert.match(why()!, /Reassess/);
+  await assessJob(id);
+  setStatus(id, "preparing");
+  assert.ok(why());
+  assert.ok(!nextTask(browser)?.task);
+});
+
+test("a dry check consumes no document budget and confers no submit or download capability", async () => {
+  const jobId = await save();
+  configure("check");
+  const { id } = claim();
+  assert.ok(!nextTask(browser)?.task);
+  assert.equal(formChecked(other, id, "required"), null);
+  assert.equal(formChecked(browser, id, "required"), "checked");
+  await prepareDocuments(browser, id);
+  assert.equal(beginEditing(browser, id, "optional"), null);
+  assert.equal(await collectDocuments(browser, id, form), null);
+  assert.equal(grantSubmit(browser, id), false);
+  assert.equal(usedToday(), 0);
+  assert.equal(listDocuments(jobId).length, 0);
+  assert.ok(!nextTask(browser)?.task);
+  configure();
+  assert.notEqual(claim().id, id, "automatic mode requires a new inspection");
+});
+
+test("check mode defers Continue application without opening a draft, sending mode rechecks eligibility", async () => {
+  const jobId = await save();
+  configure("check");
+  const first = claim();
+  assert.deepEqual(continueApplication(other, first.id, false), { allowed: false });
+  assert.deepEqual(continueApplication(browser, first.id, false), { allowed: false, deferred: true });
+  assert.equal(currentAttempt(listing)?.state, "deferred");
+  assert.equal(applicationAnswers(browser, first.id, false, ["ukWork"]), null);
+  assert.equal(formChecked(browser, first.id, "optional"), null);
+  assert.equal(listDocuments(jobId).length, 0);
+  assert.equal(usedToday(), 0);
+  assert.ok(!nextTask(browser)?.task);
+  configure();
+  const next = claim();
+  assert.notEqual(next.id, first.id);
+  assert.equal(continueApplication(browser, first.id, false).allowed, false);
+  assert.equal(continueApplication(browser, next.id, true).allowed, false);
+  assert.equal(continueApplication(browser, next.id, false).allowed, true);
+  setTriage(jobId, "dismissed");
+  assert.equal(continueApplication(browser, next.id, false).allowed, false);
+  assert.equal(currentAttempt(listing)?.state, "review");
+});
+
+test("only recognised questions use explicit profile answers before writing, with no guessed or partial choices", async () => {
+  const jobId = await save();
+  configure();
+  let task = claim();
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork"]), null);
+  assert.equal(continueApplication(browser, task.id, false).allowCvDeletion, false);
+  stopAttempt(browser, task.id, "answers");
+  saveProfile({ ...getProfile(), rightToWork: "settled" });
+  await assessJob(jobId);
+  assert.ok(retryCheck(task.id, getConfig().autoApply.revision));
+  task = claim();
+  assert.equal(applicationAnswers(other, task.id, false, ["ukWork"]), null);
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork", "fullLicence"]), null);
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork", "ukWork"]), null);
+  assert.deepEqual(applicationAnswers(browser, task.id, false, ["ukWork", "sponsorship"]), { ukWork: true, sponsorship: false });
+  assert.deepEqual(applicationAnswers(browser, task.id, false, ["sponsorship"]), { sponsorship: false });
+  assert.equal(usedToday(), 0);
+  saveProfile({ ...getProfile(), rightToWork: "sponsorship" });
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork"]), null);
+  assert.equal(currentAttempt(listing)?.state, "review");
+  await assessJob(jobId);
+  assert.ok(retryCheck(task.id, getConfig().autoApply.revision));
+  task = claim();
+  assert.deepEqual(applicationAnswers(browser, task.id, false, ["sponsorship"]), { sponsorship: true });
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork"]), null);
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork", "sponsorship"]), null);
+});
+
+test("file deletion needs a separate opt-in and a collected packet, and Stop revokes it", async () => {
+  await save();
+  configure("send", { allowCvDeletion: true });
+  const id = await editing();
+  assert.equal(canAttach(browser, id, "delete"), false);
+  assert.ok(await collectDocuments(browser, id, form));
+  assert.equal(canAttach(browser, id, "delete"), true);
+  assert.equal(canAttach(browser, id, "letter"), false);
+  configure("off");
+  assert.equal(canAttach(browser, id, "delete"), false);
+});
+
+test("opening a prepared application and attaching its letter require current authority and unchanged documents", async () => {
+  const id = await save(url, advert + " Please attach a cover letter.");
+  configure();
+  const task = claim();
+  assert.equal(formChecked(browser, task.id, "optional", true), "writing");
+  await prepareDocuments(browser, task.id);
+  assert.equal(continueApplication(browser, task.id, true).allowed, true);
+  assert.equal(continueApplication(other, task.id, true).allowed, false);
+  assert.ok(beginEditing(browser, task.id, "optional"));
+  assert.equal(canAttach(browser, task.id, "letter"), false);
+  assert.equal(canAttach(browser, task.id, "replace"), true);
+  assert.ok(await collectDocuments(browser, task.id, { ...form, letter: "pdf" }));
+  assert.equal(canAttach(browser, task.id, "replace"), false);
+  assert.equal(canAttach(browser, task.id, "delete"), false);
+  assert.equal(canAttach(other, task.id, "letter"), false);
+  assert.equal(canAttach(browser, task.id, "letter"), true);
+  setStatus(id, "preparing");
+  assert.equal(canAttach(browser, task.id, "letter"), false);
+  assert.equal(grantSubmit(browser, task.id), false);
+});
+
+test("the advert or the form can require a letter, and a missing destination never silently drops one", async () => {
+  const jobId = await save(url, advert + " Please attach a covering letter.");
+  configure();
+  const { id } = claim();
+  assert.equal(formChecked(browser, id, "absent"), "review");
+  assert.equal(usedToday(), 0);
+  assert.ok(!nextTask(browser)?.task);
+  assert.ok(retryCheck(id, getConfig().autoApply.revision));
+  const next = await editing();
+  const files = await collectDocuments(browser, next, form);
+  assert.match(String(files?.letter), /Dear Hiring Manager/);
+  assert.equal(listDocuments(jobId).length, 2);
+  assert.equal(await collectDocuments(browser, next, form), null);
+  assert.equal(grantSubmit(other, next), false);
+  assert.equal(grantSubmit(browser, next), true);
+  assert.equal(grantSubmit(browser, next), false);
+  assert.equal(getApplication(jobId), null);
+  assert.ok(!currentAttempt(listing)?.pending?.includes("Alex"));
+  for (const d of listDocuments(jobId)) deleteDocument(d.id);
+  assert.equal(confirmSubmission(next, other), false);
+  assert.ok(confirmSubmission(next, browser));
+  assert.ok(confirmSubmission(next, browser));
+  assert.equal(getApplication(jobId)?.method, "NIJobs auto-apply");
+  assert.equal(getApplication(jobId)?.events.length, 1);
+  assert.equal(submittedDocuments(jobId).length, 2);
+  assert.equal(currentAttempt(listing)?.pending, null);
+  deleteJob(jobId);
+  await save(url.replace("north-quay", "a"));
+  assert.ok(!nextTask(browser)?.task, "listing number stays consumed even after deletion and import");
+});
+
+test("a form-only letter is generated and an ambiguous result is never resubmitted", async () => {
+  const jobId = await save();
+  configure();
+  const id = await editing(true);
+  assert.equal(currentAttempt(listing)?.letter, 1);
+  const files = await collectDocuments(browser, id, { ...form, field: "required", letter: "docx" });
+  assert.ok(files?.letter && typeof files.letter !== "string");
+  assert.ok(files.letter.name.endsWith(".docx"));
+  assert.ok(grantSubmit(browser, id));
+  stopAttempt(browser, id, "interrupted");
+  assert.equal(currentAttempt(listing)?.state, "unknown");
+  assert.equal(getApplication(jobId), null);
+  assert.equal(retryCheck(id, getConfig().autoApply.revision), false);
+  assert.ok(!nextTask(browser)?.task);
+  assert.ok(confirmSubmission(id));
+  assert.equal(getApplication(jobId)?.status, "applied");
+});
+
+test("workers racing for a CV-only packet cannot collect twice and edits invalidate the grant", async () => {
+  await save();
+  configure();
+  const id = await editing();
+  assert.equal(await collectDocuments(other, id, form), null);
+  const results = await Promise.all([collectDocuments(browser, id, form), collectDocuments(browser, id, form)]);
+  assert.equal(results.filter(Boolean).length, 1);
+  assert.equal(results.find(Boolean)?.letter, null);
+  assert.equal(currentAttempt(listing)?.state, "staging");
+  const doc = getDocument(currentAttempt(listing)!.cv_id!)!;
+  updateDocument(doc.id, { ...doc.content, notes: ["edited"] });
+  assert.equal(grantSubmit(browser, id), false);
+  assert.equal(currentAttempt(listing)?.state, "review");
+});
+
+test("stop, revoked permissions, changed profile and a manual application invalidate work in flight", async () => {
+  const jobId = await save();
+  configure("send", { dailyLimit: 10 });
+  for (const condition of ["settings", "token", "profile", "manual"]) {
+    const id = await editing();
+    assert.ok(await collectDocuments(browser, id, form));
+    if (condition === "settings") configure("off");
+    if (condition === "token") setTokenAutofill(browser, false);
+    if (condition === "profile") saveProfile({ ...getProfile(), email: "different@example.test" });
+    if (condition === "manual") setStatus(jobId, "preparing");
+    assert.equal(grantSubmit(browser, id), false, condition);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    setTokenAutofill(browser, true);
+    configure("send", { dailyLimit: 10 });
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+  }
+  assert.equal(getApplication(jobId)?.status, "preparing");
+});
+
+test("daily cap includes abandoned drafts, expired grants become unknown", async () => {
+  await save();
+  configure("send", { dailyLimit: 1 });
+  const id = await editing();
+  assert.ok(await collectDocuments(browser, id, form));
+  assert.ok(grantSubmit(browser, id));
+  run("UPDATE auto_apply_attempts SET sending_at = '2000-01-01', updated_at = '2000-01-01'");
+  expireAttempts();
+  assert.equal(currentAttempt(listing)?.state, "unknown");
+  await save(url.replace(listing, "108765433"));
+  assert.equal(nextTask(browser)?.message, "Daily limit reached.");
+  assert.equal(usedToday(), 1);
+});
+
+test("ordinary mock servers can check forms but cannot authorise synthetic applications", async () => {
+  await save();
+  delete process.env.JOBS_AUTO_APPLY_FIXTURE;
+  try {
+    configure("check");
+    assert.throws(() => configure(), /Simulated AI/);
+    assert.equal(getConfig().autoApply.mode, "check");
+    const { id } = claim();
+    assert.equal(formChecked(browser, id, "optional", true), "checked");
+    assert.equal(beginEditing(browser, id, "optional"), null);
+  } finally {
+    process.env.JOBS_AUTO_APPLY_FIXTURE = "1";
+  }
+});
+
+test("a preselected CV is left alone after a stale check, revoked permission, changed budget or cancelled generation", async () => {
+  const jobId = await save();
+  configure();
+  const { id } = claim();
+  const revision = getConfig().autoApply.revision;
+  run("UPDATE auto_apply_attempts SET updated_at = '2000-01-01'");
+  assert.equal(recentAttempts()[0]?.state, "review", "expiry visible even if the browser stops");
+  assert.equal(formChecked(browser, id, "required", true), null);
+  configure("check");
+  assert.equal(retryCheck(id, revision), false, "stale tabs cannot authorise a different mode");
+  assert.ok(retryCheck(id, getConfig().autoApply.revision));
+  configure();
+  const check = claim();
+  assert.equal(formChecked(browser, check.id, "required", true), "writing");
+  run("UPDATE ai_usage SET cost_usd = 21");
+  await prepareDocuments(browser, check.id);
+  assert.match(currentAttempt(listing)!.reason!, /monthly AI budget/);
+  assert.equal(beginEditing(browser, check.id, "required"), null);
+  assert.equal(listDocuments(jobId).length, 0);
+  run("DELETE FROM ai_usage");
+  assert.ok(retryCheck(check.id, getConfig().autoApply.revision));
+  const writing = claim();
+  assert.equal(formChecked(browser, writing.id, "required"), "writing");
+  const preparing = prepareDocuments(browser, writing.id);
+  configure("off");
+  await preparing;
+  assert.equal(beginEditing(browser, writing.id, "required"), null);
+  assert.ok(!listDocuments(jobId).some(doc => doc.kind === "cover_letter"), "no further writer starts after Stop");
+  assert.equal(currentAttempt(listing)?.state, "review");
+  assert.equal(getApplication(jobId), null);
+});
+
+test("optional wording is scoped to the letter, including adverts with multiple mentions", () => {
+  const needs = (description: string) => advertNeedsLetter({ description, coverLetterRequested: true });
+  assert.equal(needs("Apply with a covering letter for this post with optional overtime."), true);
+  assert.equal(needs("Driving is not required but please send a supporting statement."), true);
+  assert.equal(needs("CV and personal statement (optional)."), false);
+  assert.equal(needs("Your letter of application isn’t necessary."), false);
+  assert.equal(needs("There is no need to submit a covering letter."), false);
+  assert.equal(needs("A covering letter is optional but a supporting statement is required."), true);
+  assert.equal(needs("Explain your motivation in a separate letter."), true);
+});
+
+test("a negative or explicitly optional mention does not send an unwanted letter", async () => {
+  configure();
+  for (const [index, text] of ["No covering letter is required.", "A cover letter is optional.", "Please do not attach a cover letter."].entries()) {
+    const url2 = url.replace(listing, String(Number(listing) + index));
+    const job = await save(url2, advert + " " + text);
+    const task = claim();
+    assert.equal(task.url, url2);
+    assert.equal(formChecked(browser, task.id, "optional"), "writing");
+    await prepareDocuments(browser, task.id);
+    assert.deepEqual(listDocuments(job).map(d => d.kind), ["cv"]);
+    assert.ok(stopAttempt(browser, task.id, "interrupted"));
+  }
+});
+
+test("only the highest qualifying copy of a listing is queued, and existing application records win", async () => {
+  const first = await save();
+  const duplicate = await save(url.replace("north-quay", "changed"));
+  const second = await save(url.replace(listing, "108765433"));
+  for (const [id, score] of [[first, 89], [duplicate, 96], [second, 88]] as const) {
+    const j = getJob(id)!;
+    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+  }
+  configure();
+  const preview = [...queuePreview(inputs())];
+  assert.deepEqual(preview.filter(c => c.waiting).map(c => c.job.id), [duplicate, second]);
+  const task = claim();
+  assert.equal(task.url, getJob(duplicate)?.url);
+  setStatus(first, "applied");
+  assert.equal(formChecked(browser, task.id, "absent"), null);
+  assert.equal(claim().listing, "108765433");
+  assert.equal(listDocuments(duplicate).length, 0);
+});
+
+test("an uncertain click survives a restart and manual tracker changes are never overwritten by a receipt", async () => {
+  const jobId = await save();
+  configure();
+  const id = await editing();
+  assert.ok(await collectDocuments(browser, id, form));
+  assert.ok(grantSubmit(browser, id));
+  configure("off");
+  run("UPDATE auto_apply_attempts SET updated_at = '2000-01-01'");
+  assert.equal(currentAttempt(listing)?.state, "unknown");
+  assert.equal(recentAttempts()[0]?.state, "unknown");
+  assert.ok(get("SELECT 1 FROM auto_apply_attempts WHERE state = 'sending'"), "reading the UI does not write");
+  setStatus(jobId, "interviewing", { method: "By email", submissions: { cv: { choice: "paste", text: "My own recorded version" } } });
+  assert.ok(confirmSubmission(id, browser));
+  assert.equal(getApplication(jobId)?.method, "By email");
+  assert.equal(getApplication(jobId)?.status, "interviewing");
+  const submitted = submittedDocuments(jobId)[0];
+  assert.equal(submitted?.source, "pasted");
+  assert.equal(submitted.text, "My own recorded version");
+  assert.equal(currentAttempt(listing)?.pending, null);
+});
+
+test("writing and verification use the shared model path, with no release after an incomplete or negative verdict", async t => {
+  const jobId = await save();
+  run("UPDATE jobs SET match_model = 'gpt-6.1-terra'");
+  const calls: string[] = [];
+  let response = "missing";
+  t.mock.method(globalThis, "fetch", async (input: unknown, init: RequestInit) => {
+    assert.equal(String(input), "https://api.openai.com/v1/responses");
+    const req = JSON.parse(String(init.body));
+    const schema = req.text.format.name;
+    calls.push(schema);
+    assert.doesNotMatch(req.input, /alex@example\.com|Alex Example/);
+    const ids = [...String(req.input).matchAll(/<statement id="([^"]+)">/g)].map(m => m[1]);
+    const verdicts = ids.map(id => ({ id, verdict: response === "flag" ? "overstated" : "supported", explanation: "Fixture" }));
+    const data = schema === "tailored_cv"
+      ? { headline: { text: "Data Analyst", sourceIds: ["headline"] }, summary: { text: "I write SQL reports.", sourceIds: ["summary"] },
+        experience: [], projects: [], skillIds: ["skill"], extraSkills: [], notes: [], gaps: [] }
+      : { results: response === "missing" ? [] : response === "duplicate" ? [verdicts[0], verdicts[0]] : verdicts };
+    return Response.json({
+      id: "resp_test", object: "response", status: "completed", model: "gpt-6.1-terra",
+      output: [{ id: "msg_test", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(data), annotations: [] }] }],
+      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+    });
+  });
+  delete process.env.JOBS_AI_PROVIDER;
+  try {
+    setSecret("openai_api_key", "sk-test-not-a-real-key");
+    saveConfig(c => {
+      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" };
+    });
+    configure();
+    for (response of ["missing", "duplicate", "flag"]) {
+      const { id } = claim();
+      assert.equal(formChecked(browser, id, "absent"), "writing");
+      await prepareDocuments(browser, id);
+      assert.equal(currentAttempt(listing)?.state, "review");
+      assert.match(currentAttempt(listing)!.reason!, /draft needs review/);
+      assert.equal(beginEditing(browser, id, "optional"), null);
+      assert.equal(await collectDocuments(browser, id, form), null);
+      assert.equal(grantSubmit(browser, id), false);
+      assert.ok(retryCheck(id, getConfig().autoApply.revision));
+    }
+    assert.deepEqual(calls, Array(3).fill(["tailored_cv", "fact_check"]).flat());
+    assert.equal(listDocuments(jobId).filter(d => d.content.verification.aiError).length, 2);
+    assert.equal(getApplication(jobId), null);
+  } finally {
+    process.env.JOBS_AI_PROVIDER = "mock";
+  }
+});
+
+test("a new letter requirement on a resumed form prevents even opening the preselected CV menu", async () => {
+  const jobId = await save();
+  configure();
+  const task = claim();
+  assert.equal(formChecked(browser, task.id, "optional", true), "writing");
+  await prepareDocuments(browser, task.id);
+  assert.equal(claim().ready, true);
+  assert.equal(beginEditing(browser, task.id, "required"), null);
+  assert.match(currentAttempt(listing)!.reason!, /requirements changed/);
+  assert.ok(!nextTask(browser)?.task);
+  assert.equal(getApplication(jobId), null);
+});

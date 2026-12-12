@@ -11,7 +11,18 @@ const routeDefaults = Object.fromEntries(
   (Object.keys(TASKS) as Task[]).map((t) => [t, { model: DEFAULT_MODEL, effort: TASKS[t].defaultEffort }]),
 ) as Record<Task, z.infer<typeof route>>;
 
+export const AutoApplySchema = z.object({
+  mode: z.enum(["off", "check", "send"]).default("off"),
+  above: z.number().int().min(0).max(100).default(80),
+  dailyLimit: z.number().int().min(1).max(20).default(3),
+  allowCvDeletion: z.boolean().default(false),
+  browserId: z.string().default(""),
+  revision: z.string().default(""),
+});
+export type AutoApplyRule = z.infer<typeof AutoApplySchema>;
+
 export const ConfigSchema = z.object({
+  autoApply: AutoApplySchema.prefault({}),
   ai: z
     .object({
       routes: z

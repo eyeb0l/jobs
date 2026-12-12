@@ -7,8 +7,9 @@ export async function loadConnection() {
   return connection && connection.baseUrl && connection.token ? connection : null;
 }
 
-export const saveConnection = (connection) => chrome.storage.local.set({ connection });
-export const clearConnection = () => chrome.storage.local.remove("connection");
+// A new connection never inherits permission to run unattended checks.
+export const saveConnection = (connection) => chrome.storage.local.set({ connection, niJobsRun: null });
+export const clearConnection = () => chrome.storage.local.remove(["connection", "niJobsRun"]);
 
 export function parseCode(code) {
   const s = (code || "").trim();

@@ -1,7 +1,7 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
-import { canonicalJobUrl, urlDedupeKey } from "./job-url";
+import { canonicalJobUrl, niJobsListing, urlDedupeKey } from "./job-url";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -74,6 +74,7 @@ interface JobRow {
   match_score: number | null;
   match_verdict: string | null;
   match_json: string | null;
+  match_basis: string | null;
   match_model: string | null;
   matched_at: string | null;
   match_error: string | null;
@@ -154,6 +155,17 @@ export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "ur
 export function findByUrl(url: string): Job | null {
   const canonical = canonicalJobUrl(url);
   const row = get<JobRow>(`${SELECT} WHERE j.dedupe_key = ? OR j.url IN (?, ?) LIMIT 1`, urlDedupeKey(url), url, canonical);
+  if (row) return toJob(row);
+  const advert = niJobsListing(url);
+  return advert ? findNiJobsListing(advert.listing, "all") : null;
+}
+
+/** Covers existing partner links as well as new captures, without changing old
+ * URLs or assessment inputs. A substring match alone cannot identify a job. */
+export function findNiJobsListing(listing: string, scope: "all" | "tracked"): Job | null {
+  const rows = all<JobRow>(`${SELECT} WHERE j.url LIKE ? ${scope === "tracked" ? "AND a.id IS NOT NULL" : ""}
+    ORDER BY (a.id IS NOT NULL) DESC, j.created_at DESC`, `%${listing}%`);
+  const row = rows.find(r => niJobsListing(r.url)?.listing === listing);
   return row ? toJob(row) : null;
 }
 
@@ -279,12 +291,13 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
 const tables = "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id";
 const SELECT = `SELECT j.*, a.status AS application_status ${tables}`;
 
-export function getJob(id: string): (Job & { match: MatchResult | null; screen: ScreenResult | null }) | null {
+export function getJob(id: string): (Job & { match: MatchResult | null; matchBasis: string | null; screen: ScreenResult | null }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
   if (!row) return null;
   return {
     ...toJob(row),
     match: openJSON<MatchResult>(row.match_json, `job.match:${id}`),
+    matchBasis: row.match_basis,
     screen: openJSON<ScreenResult>(row.screen_json ?? null, `job.screen:${id}`),
   };
 }
@@ -393,16 +406,17 @@ export function deleteJob(id: string) {
   run("DELETE FROM jobs WHERE id = ?", id);
 }
 
-export function saveMatch(id: string, match: MatchResult, model: string, coverLetterRequested: boolean) {
+export function saveMatch(id: string, match: MatchResult, model: string, coverLetterRequested: boolean, basis: string | null = null) {
   run(
     `UPDATE jobs SET match_score = ?, match_verdict = ?, match_json = ?, match_model = ?, matched_at = ?, match_error = NULL,
-       cover_letter_requested = ?, updated_at = ? WHERE id = ?`,
+       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ?`,
     Math.max(0, Math.min(100, Math.round(match.score))),
     match.verdict,
     sealJSON(match, `job.match:${id}`),
     model,
     now(),
     coverLetterRequested ? 1 : 0,
+    basis,
     now(),
     id,
   );

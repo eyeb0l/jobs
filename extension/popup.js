@@ -164,6 +164,7 @@ async function start() {
   $("source-text").textContent = source[2];
   $("tip").hidden = capture.source !== "page";
   $("no-ai").hidden = status.aiExtraction || capture.source === "structured";
+  $("auto-apply").hidden = !status.autoApplyOnSave;
   show("form");
   $("f-title").focus();
 }

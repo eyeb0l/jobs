@@ -15,6 +15,10 @@ import {
 import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
+import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
+import { niJobsListing } from "@/lib/job-url";
+import { currentAttempt } from "@/lib/auto-apply/queue";
+import { getConfig } from "@/lib/settings";
 import { isPreparationStage } from "@/lib/preparation";
 import { Preparation } from "@/components/preparation";
 import { submissionRecords, suggestedDocument } from "@/lib/submissions";
@@ -57,6 +61,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const job = getJob(id);
   if (!job) notFound();
   const app = getApplication(id);
+  const niJobs = niJobsListing(job.url);
+  const attempt = niJobs && currentAttempt(niJobs.listing);
   const docs = listDocuments(id);
   const records = submissionRecords(id);
   const submitted = records.filter(record => record.source !== "none");
@@ -73,6 +79,16 @@ export default async function JobPage({ params, searchParams }: { params: Promis
         <ArrowLeft size={16} aria-hidden /> {back.label}
       </Link>
       {existing && <Notice className="mb-6">This job is already in your list. Your existing record is shown below.</Notice>}
+      {attempt && (
+        <Notice className="mb-5" tone={attempt.state === "unknown" ? "warn" : "neutral"}>
+          <Link href="/settings?tab=auto-apply#activity" className="mr-2 font-medium underline">NIJobs auto-apply</Link>
+          <AttemptBadge state={attempt.state} />
+          {attempt.reason && <p className="mt-1">{attempt.reason}</p>}
+          {attempt.job_id === job.id && (attempt.state === "unknown" || attempt.state === "review") && (
+            <div className="mt-2"><ReviewAttempt attempt={attempt} rule={getConfig().autoApply} /></div>
+          )}
+        </Notice>
+      )}
       {added && !app && (
         <Notice tone="good" className="mb-6">
           Job added. <a href="#advert-h" className="underline">Check the advert</a> or{" "}
@@ -381,7 +397,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             {app && (
               <ActionForm action={updateAppDetailsAction} protectEdits className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
                 <input type="hidden" name="id" value={job.id} />
-                <div className="grid gap-3 min-[390px]:grid-cols-[1.2fr_1fr]">
+                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
                   <Field label="Applied on" htmlFor="appliedAt">
                     <Input id="appliedAt" name="appliedAt" type="date" defaultValue={dateInput(app.appliedAt)} />
                   </Field>

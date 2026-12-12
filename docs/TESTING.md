@@ -38,6 +38,28 @@ E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --proje
 
 Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
 
+### NIJobs auto-apply (no spend)
+
+Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply'
+```
+
+The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_FIXTURE=1` to exercise the send path with synthetic documents. Leave it unset elsewhere. Normal mock servers allow check mode only. The browser tests reject external app URLs, load the extension in a temporary Chromium profile and intercept the NIJobs origin. Chromium also blocks DNS for NIJobs and the simulated external application site. No live account, employer or AI provider is involved.
+
+`8-auto-apply.spec.ts` checks the actual extension alarm, settings and stop controls, a preselected CV with a three-dot removal menu, PDF and DOCX fields, a required letter, optional omission, receipt handling and the application tracker. Negative cases include changed adverts, an immediate Apply button, profile deletion, unrelated menus, wrong identities, extra questions, modified files, external destinations and a missing receipt. Playwright normally emulates focus in every tab. The fixture disables that emulation after each NIJobs navigation so Chromium can test taking over the background tab, leaving it open and explicitly retrying. These fixtures model the interaction and do not establish that the current signed-in site matches the selectors.
+
+The numeric partner-link regression captures a `/job/<id>?cid=…` URL, checks the same vacancy by its longer URL and verifies that the worker opens the clean advert. Simulated public and signed-in pages both show a footer login link. The public page has a registration menu, while the signed-in page has a profile menu. A conflicting listing number in a canonical link or structured data must stop inspection.
+
+The Smart Apply fixture in `tests/e2e/fixtures/nijobs.ts` models the observed signed-in page and uses entirely synthetic contact details, adverts and application identifiers. Opening the page can autosave an incomplete application, so check mode must leave both advert buttons untouched. Automatic mode covers **Continue application** and **Apply**, a UUID-based application page, a CV-only application, another with two profile-backed questions and a requested letter, **Delete → Yes, delete**, separate CV and supporting-file actions sharing a hidden picker, and the **Application sent!** page. Only a matching receipt can add a tracker entry. The observer records the simulated requests and action order.
+
+The Smart Apply safety test exercises the packaged extension without a token. It checks file sizes, the opt-in for deletion, the link back to the advert, foreign and negated questions, conflicting answers, unrelated menus, changed confirmations, tab takeover and wrong receipts. It also changes the allowed file types before deletion and the answers, phone number and both file cards after upload. Run it independently with the same command and `--grep 'first-run setup|Smart Apply validates'`.
+
+Inspect `artifacts/nijobs/screens/desktop-chromium-auto-apply-*.png`, including the narrow dark view, and the per-test `browser-health.json` and `extension-browser-health.json`. The full suite also covers the settings tab on Pixel 7. For live read-only checks use [Check forms only](../extension/README.md#nijobs-auto-apply) on a saved, assessed listing. This stops on the advert for Smart Apply. Saving or reassessing a real advert may itself use AI credit.
+
 ### Search, editing and mobile usability (no spend)
 
 Use a free port and the matching isolated data directory. The first-run test supplies the profile used by the editor checks. The focused suite runs at desktop, 393px and 320px widths in headless Chromium, including a dark-mode check.
@@ -52,7 +74,7 @@ Playwright starts the built app on loopback, waits for the health endpoint and s
 
 Inspect `artifacts/usability/screens/` for narrow dark job results, the mobile security page, warning review, document preview and the extension. Check each test’s `browser-health.json` and inspect the trace and screenshot on failure. For the full suite, including the Pixel 7 project, use the same command without `--project` or `--grep` and its pattern.
 
-Use the same build to check the first-run experience when no provider is available. This separate Pixel 7 run clears all keys, skips the mock provider and uses a fresh local database. It exercises manual CV entry, saving a pasted advert and tracking a job as Preparing without recording an application date. It refuses an external server or live-source mode.
+Use the same build to check the first-run experience when no provider is available. This separate Pixel 7 run clears all keys, skips the mock provider and uses a fresh local database. It exercises manual CV entry, saving a pasted advert and tracking a job as Preparing without recording an application date. It also checks that a connected browser cannot enable automatic submissions without the required models. It refuses an external server or live-source mode.
 
 ```sh
 E2E_NO_KEYS=1 E2E_BUILT=1 E2E_PORT=3767 E2E_ARTIFACT_DIR=artifacts/no-keys pnpm test:e2e

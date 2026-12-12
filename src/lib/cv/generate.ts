@@ -97,6 +97,9 @@ export async function verifyStatements(statements: Statement[], sources: FactSou
     });
     meta.aiModel = model;
     const byId = new Map(data.results.map((r) => [r.id, r]));
+    if (data.results.length !== items.length || byId.size !== items.length || items.some(s => !byId.has(s.id))) {
+      meta.aiError = "The model did not return exactly one verdict for every statement.";
+    }
     for (const s of items) {
       const r = byId.get(s.id);
       if (!r || r.verdict === "supported") continue;

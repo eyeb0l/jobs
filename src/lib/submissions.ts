@@ -15,6 +15,15 @@ const context = (jobId: string, kind: DocumentKind) => `submitted:${jobId}:${kin
 
 type SubmissionRecord = SubmittedDocument | { kind: DocumentKind; source: "none" };
 
+export function submittedCopy(doc: DocumentRecord): SubmittedDocument {
+  return { kind: doc.kind, revision: newId(), source: "document", id: doc.id, version: doc.updatedAt, content: doc.content };
+}
+
+export function storeSubmission(jobId: string, snapshot: SubmissionRecord) {
+  run("INSERT OR REPLACE INTO submitted_documents (job_id, kind, snapshot) VALUES (?, ?, ?)", jobId, snapshot.kind,
+    sealJSON(snapshot, context(jobId, snapshot.kind)));
+}
+
 export function submissionRecords(jobId: string): SubmissionRecord[] {
   return all<{ kind: DocumentKind; snapshot: string }>("SELECT kind, snapshot FROM submitted_documents WHERE job_id = ? ORDER BY kind", jobId)
     .map(row => openJSON<SubmissionRecord>(row.snapshot, context(jobId, row.kind))!);
@@ -59,9 +68,8 @@ export function recordSubmittedDocuments(jobId: string, selection: SubmissionSel
       const doc = getDocument(id);
       if (!doc || doc.jobId !== jobId || doc.kind !== kind || doc.updatedAt !== version)
         throw new Error("The selected document has changed or is unavailable. Reload and select the copy you sent.");
-      snapshot = { kind, revision: newId(), source: "document", id, version, content: doc.content };
+      snapshot = submittedCopy(doc);
     }
-    run("INSERT OR REPLACE INTO submitted_documents (job_id, kind, snapshot) VALUES (?, ?, ?)", jobId, kind,
-      sealJSON(snapshot, context(jobId, kind)));
+    storeSubmission(jobId, snapshot);
   }
 }

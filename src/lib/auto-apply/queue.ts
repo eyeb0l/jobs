@@ -1,0 +1,355 @@
+import "server-only";
+import { aiAvailable } from "../ai/client";
+import { setStatusInTransaction } from "../applications";
+import { newId, openJSON, sealJSON, sha256 } from "../crypto";
+import { eligibilityAnswers } from "../autofill";
+import { getProfile } from "../profile";
+import { all, get, now, run, tx } from "../db";
+import { getDocument, type DocumentRecord } from "../documents";
+import { AutoApplySchema, getConfig, saveConfig, type AutoApplyRule } from "../settings";
+import { storeSubmission, submittedCopy, type SubmittedDocument } from "../submissions";
+import { ukDayStart } from "../text";
+import { advertNeedsLetter, candidateFor, candidates, inputs, setupIssue } from "./eligibility";
+
+export const states = {
+  checking: "Checking form", checked: "Direct form found", deferred: "Form not opened", writing: "Writing documents", ready: "Documents ready",
+  editing: "Checking attachments", staging: "Attaching files", sending: "Awaiting confirmation", unknown: "Check NIJobs", sent: "Applied", review: "Needs review",
+  archived: "Requeued",
+};
+type State = keyof typeof states;
+
+export interface Attempt {
+  id: string;
+  job_id: string | null;
+  listing: string;
+  browser_id: string;
+  rule: string;
+  basis: string;
+  state: State;
+  reason: string | null;
+  letter: number;
+  cv_id: string | null;
+  letter_id: string | null;
+  documents_hash: string | null;
+  pending: string | null;
+  writing_at: string | null;
+  sending_at: string | null;
+  updated_at: string;
+}
+
+const beforeSend = "('checking','writing','ready','editing','staging')";
+const uncertain = "NIJobs may have received this application. Check My Applications before taking any action. Jobs won’t retry.";
+const changed = "The job, profile or auto-apply settings changed. Check the details before trying again.";
+const timeouts: Partial<Record<State, number>> = { checking: 5, editing: 5, staging: 5, writing: 45, ready: 45 };
+
+export function changeRule(update: AutoApplyRule) {
+  tx(() => {
+    const rule = AutoApplySchema.parse(update);
+    if (rule.mode !== "off") {
+      if (rule.revision !== getConfig().autoApply.revision) throw new Error("Auto-apply changed in another tab. Refresh before saving.");
+      const issue = setupIssue({ ...inputs(), rule });
+      if (issue) throw new Error(issue);
+    }
+    saveConfig(c => { c.autoApply = { ...rule, revision: newId() }; });
+    run(`UPDATE auto_apply_attempts SET state = 'review', reason = ?, updated_at = ? WHERE state IN ${beforeSend}`, changed, now());
+  });
+}
+
+export function stopForBrowser(browserId: string) {
+  const rule = getConfig().autoApply;
+  if (rule.browserId === browserId) changeRule({ ...rule, mode: "off", browserId: "" });
+}
+
+export function usedToday() {
+  const start = ukDayStart();
+  return get<{ n: number }>("SELECT COUNT(*) AS n FROM auto_apply_attempts WHERE writing_at >= ? OR sending_at >= ?", start, start)!.n;
+}
+
+/** Show interruptions even if Chrome has stopped polling. Never assume a lost
+ * submit acknowledgement means failure. Reads do not mutate the database. */
+function withExpiry<T extends Pick<Attempt, "state" | "updated_at">>(a: T): T {
+  const minutes = (Date.now() - Date.parse(a.updated_at)) / 60_000;
+  if (a.state === "sending" && minutes >= 2) return { ...a, state: "unknown", reason: uncertain };
+  const timeout = timeouts[a.state];
+  if (timeout && minutes >= timeout) return { ...a, state: "review", reason: "Interrupted before submission. Check the listing and try again." };
+  return a;
+}
+
+export function expireAttempts() {
+  const active = all<Pick<Attempt, "state" | "id" | "updated_at" | "reason">>(
+    `SELECT id, state, updated_at, reason FROM auto_apply_attempts WHERE state IN ${beforeSend} OR state = 'sending'`);
+  for (const a of active) {
+    const expired = withExpiry(a);
+    if (expired !== a) run("UPDATE auto_apply_attempts SET state = ?, reason = ? WHERE id = ? AND state = ? AND updated_at = ?",
+      expired.state, expired.reason, a.id, a.state, a.updated_at);
+  }
+}
+
+export function currentAttempt(listing: string) {
+  const latest = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE listing = ? AND state != 'archived'
+    ORDER BY (state NOT IN ('checked','deferred')) DESC, updated_at DESC, rowid DESC LIMIT 1`, listing);
+  return latest && withExpiry(latest);
+}
+
+export function recentAttempts() {
+  return all<Pick<Attempt, "id" | "job_id" | "state" | "letter" | "reason" | "updated_at"> & { title: string; company: string | null }>(
+    `SELECT a.id, a.job_id, a.state, a.letter, a.reason, a.updated_at, j.title, j.company
+    FROM auto_apply_attempts a JOIN jobs j ON j.id = a.job_id WHERE a.state != 'archived'
+    ORDER BY (a.state IN ('unknown','sending')) DESC, a.updated_at DESC, a.rowid DESC LIMIT 30`).map(withExpiry);
+}
+
+export function retryCheck(id: string, revision: string) {
+  return tx(() => {
+    const rule = getConfig().autoApply;
+    if (rule.revision !== revision || rule.mode === "off") return false;
+    expireAttempts();
+    return run("UPDATE auto_apply_attempts SET state = 'archived' WHERE id = ? AND state = 'review'", id).changes === 1;
+  });
+}
+
+export function forReview(id: string, reason: string) {
+  run(`UPDATE auto_apply_attempts SET state = 'review', reason = ?, updated_at = ? WHERE id = ? AND state IN ${beforeSend}`, reason, now(), id);
+}
+
+/** Revalidate after each asynchronous operation and immediately before sharing
+ * documents or granting the single submit click. Caller holds BEGIN IMMEDIATE. */
+export function activeAttempt(browser: string, id: string, expected: State) {
+  const a = get<Attempt>("SELECT * FROM auto_apply_attempts WHERE id = ? AND browser_id = ? AND state = ?", id, browser, expected);
+  if (!a?.job_id) return null;
+  if (withExpiry(a) !== a) {
+    expireAttempts();
+    return null;
+  }
+  const context = inputs();
+  const { rule } = context;
+  const c = candidateFor(a.job_id, context);
+  const issue = setupIssue(context);
+  if (a.rule !== rule.revision || browser !== rule.browserId || !c || c.listing !== a.listing || c.basis !== a.basis || c.reason || issue) {
+    forReview(id, issue ?? c?.reason ?? changed);
+    return null;
+  }
+  return { a, candidate: c, rule };
+}
+
+function task(a: Pick<Attempt, "id" | "state">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
+  return { id: a.id, ready: a.state === "ready", mode: rule.mode, listing: c.listing, url: c.url,
+    letterRequested: advertNeedsLetter(c.job),
+    title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]/g, "")) };
+}
+
+/** A successful dry check is not an application. Live mode will always inspect
+ * again, while dry mode can skip an unchanged listing. Count each listing once. */
+export function* queuePreview(context: ReturnType<typeof inputs>) {
+  const seen = new Set<string>();
+  for (const c of candidates(context)) {
+    const previous = currentAttempt(c.listing);
+    const canSend = !c.blocked && !seen.has(c.listing) && (!previous || previous.state === "checked" || previous.state === "deferred");
+    if (canSend) seen.add(c.listing);
+    const waiting = canSend && !c.reason && (context.rule.mode === "send" || previous?.basis !== c.basis);
+    yield { ...c, previous, canSend, waiting };
+  }
+}
+
+/** Only one application may be in flight. A worker restart can collect a finished
+ * draft but cannot reclaim a form already being filled or submitted. */
+export function nextTask(browser: string) {
+  return tx(() => {
+    expireAttempts();
+    const context = inputs();
+    const { rule } = context;
+    if (rule.browserId !== browser || rule.mode === "off") return null;
+    const issue = setupIssue(context);
+    if (issue) return { message: issue };
+    const busy = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE state IN ${beforeSend} OR state = 'sending' LIMIT 1`);
+    if (busy) {
+      if (busy.state === "ready") {
+        const valid = activeAttempt(browser, busy.id, "ready");
+        if (valid) return { task: task(busy, valid.candidate, rule) };
+      }
+      return { message: "An application is in progress." };
+    }
+    if (rule.mode === "send" && usedToday() >= rule.dailyLimit) return { message: "Daily limit reached." };
+    for (const c of queuePreview(context)) {
+      if (!c.waiting) continue;
+      if (c.previous) run("UPDATE auto_apply_attempts SET state = 'archived' WHERE listing = ? AND state IN ('checked','deferred')", c.listing);
+      const id = newId();
+      const ts = now();
+      run(`INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, letter, started_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)`, id, c.job.id, c.listing, browser, rule.revision, c.basis, advertNeedsLetter(c.job) ? 1 : 0, ts, ts);
+      return { task: task({ id, state: "checking" }, c, rule) };
+    }
+    return { message: "No eligible saved jobs waiting." };
+  });
+}
+
+export type LetterField = "absent" | "optional" | "required";
+
+/** Opening the signed-in form can save an incomplete application on NIJobs.
+ * Check mode must stay on the advert. A later send always starts a new check. */
+export function continueApplication(browser: string, id: string, ready: boolean) {
+  return tx(() => {
+    const valid = activeAttempt(browser, id, ready ? "ready" : "checking");
+    if (!valid) return { allowed: false };
+    if (valid.rule.mode === "check" && !ready) {
+      run("UPDATE auto_apply_attempts SET state = 'deferred', reason = ?, updated_at = ? WHERE id = ?",
+        "NIJobs may save a draft when this form opens, so only automatic mode can check the form.", now(), id);
+      return { allowed: false, deferred: true };
+    }
+    if (ready && !documentsFor(valid.a)) {
+      forReview(id, "The prepared documents changed.");
+      return { allowed: false };
+    }
+    return { allowed: valid.rule.mode === "send", allowCvDeletion: valid.rule.allowCvDeletion };
+  });
+}
+
+/** Only send the requested boolean choices to the authorised browser. The
+ * wording, existing answers and private address of the page stay in Chrome. */
+export function applicationAnswers(browser: string, id: string, ready: boolean, keys: (keyof ReturnType<typeof eligibilityAnswers>)[]) {
+  return tx(() => {
+    const valid = activeAttempt(browser, id, ready ? "ready" : "checking");
+    if (valid?.rule.mode !== "send" || !keys.length || keys.length > 2 || new Set(keys).size !== keys.length) return null;
+    const values = eligibilityAnswers(getProfile());
+    // "Will need visa sponsorship" answers a sponsorship question, but
+    // doesn't establish that the applicant is currently ineligible to work.
+    if (keys.includes("ukWork") && values.sponsorship) return null;
+    if (keys.some(k => typeof values[k] !== "boolean")) return null;
+    return Object.fromEntries(keys.map(k => [k, values[k]]));
+  });
+}
+
+export function formChecked(browser: string, id: string, field: LetterField, replaceCv = false) {
+  return tx(() => {
+    const valid = activeAttempt(browser, id, "checking");
+    if (!valid) return null;
+    const { a, rule } = valid;
+    const letter = !!a.letter || field === "required";
+    if (letter && field === "absent") {
+      forReview(id, "The advert requests a letter but there is no supported field for it.");
+      return "review";
+    }
+    const writing = rule.mode === "send";
+    if (writing && letter && !aiAvailable("cover_letter")) {
+      forReview(id, "Set up the cover-letter model in Settings.");
+      return "review";
+    }
+    const state = writing ? "writing" : "checked";
+    const reason = !writing && replaceCv ? "A CV is preselected. Automatic mode will need to replace it on this form." : null;
+    run("UPDATE auto_apply_attempts SET state = ?, letter = ?, reason = ?, writing_at = ?, updated_at = ? WHERE id = ?",
+      state, letter ? 1 : 0, reason, writing ? now() : null, now(), id);
+    return state;
+  });
+}
+
+export function documentsFor(a: Attempt) {
+  const cv = a.cv_id && getDocument(a.cv_id);
+  const letter = a.letter_id && getDocument(a.letter_id);
+  if (!cv || cv.jobId !== a.job_id || cv.kind !== "cv" || (a.letter && (!letter || letter.jobId !== a.job_id || letter.kind !== "cover_letter"))) return null;
+  const docs = letter ? [cv, letter] : [cv];
+  return documentHash(docs) === a.documents_hash ? docs : null;
+}
+export const documentHash = (docs: DocumentRecord[]) => sha256(JSON.stringify(docs));
+
+/** Allow one worker to edit the application only after the drafts have passed
+ * verification. Removing a default attachment can reveal the upload control. */
+export function beginEditing(browser: string, id: string, field: LetterField) {
+  return tx(() => {
+    const valid = activeAttempt(browser, id, "ready");
+    if (!valid || valid.rule.mode !== "send") return null;
+    const needsLetter = field === "required" || advertNeedsLetter(valid.candidate.job);
+    if (needsLetter !== !!valid.a.letter || (needsLetter && field === "absent")) {
+      forReview(id, "The cover letter requirements changed after the documents were prepared.");
+      return null;
+    }
+    const cv = documentsFor(valid.a)?.[0];
+    if (!cv) {
+      forReview(id, "The prepared documents changed.");
+      return null;
+    }
+    const { name, email, phone } = cv.content.header;
+    run("UPDATE auto_apply_attempts SET state = 'editing', updated_at = ? WHERE id = ?", now(), id);
+    return { name, email, phone };
+  });
+}
+
+/** Check Stop and edits after waiting for a menu or an asynchronous upload. */
+export function canAttach(browser: string, id: string, step: "replace" | "letter" | "stage" | "delete") {
+  return tx(() => {
+    const current = activeAttempt(browser, id, step === "replace" ? "editing" : "staging");
+    return !!current && current.rule.mode === "send" && (step !== "letter" || !!current.a.letter) &&
+      (step !== "delete" || current.rule.allowCvDeletion) && !!documentsFor(current.a);
+  });
+}
+
+/** After this transaction, even a lost response is an uncertain submission.
+ * Freeze the copies now: the editor can save or delete a draft during the click. */
+export function grantSubmit(browser: string, id: string) {
+  return tx(() => {
+    const valid = activeAttempt(browser, id, "staging");
+    if (!valid || valid.rule.mode !== "send") return false;
+    const docs = documentsFor(valid.a);
+    const startedToday = valid.a.writing_at && valid.a.writing_at >= ukDayStart();
+    if (!docs || usedToday() + (startedToday ? 0 : 1) > valid.rule.dailyLimit) {
+      forReview(id, "The documents changed or the daily limit was reached.");
+      return false;
+    }
+    run("UPDATE auto_apply_attempts SET state = 'sending', pending = ?, updated_at = ?, sending_at = ? WHERE id = ?",
+      sealJSON(docs.map(submittedCopy), `auto-apply:${id}`), now(), now(), id);
+    return true;
+  });
+}
+
+/** Record a positive receipt, never infer one from handing out files or a click. */
+export function confirmSubmission(id: string, browser?: string) {
+  return tx(() => {
+    expireAttempts();
+    const a = get<Attempt>("SELECT * FROM auto_apply_attempts WHERE id = ?", id);
+    if (!a || (browser !== undefined && a.browser_id !== browser)) return false;
+    if (a.state === "sent") return true;
+    if (!a.job_id || !a.pending || !a.sending_at || (a.state !== "unknown" && !(browser && a.state === "sending"))) return false;
+    const docs = openJSON<SubmittedDocument[]>(a.pending, `auto-apply:${id}`)!;
+    const existing = get("SELECT 1 FROM applications WHERE job_id = ?", a.job_id);
+    if (!existing) {
+      setStatusInTransaction(a.job_id, "applied", { method: "NIJobs auto-apply", appliedAt: a.sending_at, submissions: {} });
+      for (const copy of docs) storeSubmission(a.job_id, copy);
+      if (!a.letter) storeSubmission(a.job_id, { kind: "cover_letter", source: "none" });
+    }
+    run("UPDATE auto_apply_attempts SET state = 'sent', pending = NULL, reason = ?, updated_at = ? WHERE id = ?",
+      existing ? "Submission confirmed. Your separate tracker edits were kept. Check the submitted copies." : null, now(), id);
+    return true;
+  });
+}
+
+export const stopReasons = {
+  external: "The application goes outside NIJobs.",
+  mismatch: "The advert or application does not match the saved vacancy.",
+  closed: "The vacancy is closed or NIJobs says you have already applied.",
+  login: "Sign in to NIJobs in this browser and complete any site checks.",
+  resume: "NIJobs offers to continue an application, but Jobs couldn’t verify the button. Review it on NIJobs.",
+  form: "No supported direct application form was found.",
+  open: "Apply may immediately send the saved CV. Jobs couldn’t find a separate form or a verified upload control.",
+  destination: "The form has no clear, single NIJobs submission step.",
+  saved: "Couldn’t safely replace the preselected attachment on this application. Check the CV and letter on NIJobs.",
+  advert: "The live advert differs from the saved text. Update the job and reassess it.",
+  question: "The form has extra questions, choices or declarations for you.",
+  answers: "Check the Yes/No answers on NIJobs and your profile. Jobs couldn’t verify a match.",
+  deletion: "Replacing the attached CV requires Delete on NIJobs. Allow replacement in Auto-apply settings or finish it yourself.",
+  replacement: "The attached CV may have been removed. Check the file and draft on NIJobs before retrying.",
+  size: "NIJobs requires files between 8 KB and 6 MB. Check the generated documents.",
+  contact: "Check the contact details in your profile and NIJobs account.",
+  attachment: "The file or cover letter could not be attached and verified.",
+  interrupted: "The browser stopped before submission. Check the job before trying again.",
+};
+
+export function stopAttempt(browser: string, id: string, reason: keyof typeof stopReasons) {
+  return tx(() => {
+    const a = get<Attempt>("SELECT * FROM auto_apply_attempts WHERE id = ? AND browser_id = ?", id, browser);
+    if (!a) return false;
+    if (a.state === "sending") {
+      run("UPDATE auto_apply_attempts SET state = 'unknown', reason = ?, updated_at = ? WHERE id = ?", uncertain, now(), id);
+    } else {
+      forReview(id, stopReasons[reason]);
+    }
+    return true;
+  });
+}
