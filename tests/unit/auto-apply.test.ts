@@ -290,7 +290,12 @@ test("opening a prepared application and attaching its letter require current au
   assert.ok(beginEditing(browser, task.id, "optional"));
   assert.equal(canAttach(browser, task.id, "letter"), false);
   assert.equal(canAttach(browser, task.id, "replace"), true);
-  assert.ok(await collectDocuments(browser, task.id, { ...form, letter: "pdf" }));
+  // Keep authority tests independent of Chromium. The packaged extension
+  // exercises PDF rendering and upload in the browser suite.
+  const packet = await collectDocuments(browser, task.id, { ...form, letter: "docx" });
+  assert.ok(packet?.letter && typeof packet.letter !== "string");
+  assert.equal(packet.letter.type, "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  assert.equal(Buffer.from(packet.letter.data, "base64").subarray(0, 4).toString("hex"), "504b0304");
   assert.equal(canAttach(browser, task.id, "replace"), false);
   assert.equal(canAttach(browser, task.id, "delete"), false);
   assert.equal(canAttach(other, task.id, "letter"), false);

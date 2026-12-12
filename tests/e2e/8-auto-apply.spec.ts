@@ -402,6 +402,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
       cv: { name: "Alex-Example-CV-Lake-Data.pdf", header: "%PDF-" },
       support: { name: "Alex-Example-Cover-Letter-Lake-Data.pdf", header: "%PDF-" },
     });
+    expect(signedReceipts[1].attachments.support.size).toBeGreaterThanOrEqual(8 * 1024);
     await options.getByRole("button", { name: "Stop checks" }).click();
     // Disabling form filling also revokes the selected connection's rule.
     await page.goto("/settings?tab=extension");
