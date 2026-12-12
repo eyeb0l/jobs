@@ -1,7 +1,7 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
-import { canonicalJobUrl, niJobsListing, urlDedupeKey } from "./job-url";
+import { canonicalJobUrl, directListing, urlDedupeKey } from "./job-url";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -156,16 +156,20 @@ export function findByUrl(url: string): Job | null {
   const canonical = canonicalJobUrl(url);
   const row = get<JobRow>(`${SELECT} WHERE j.dedupe_key = ? OR j.url IN (?, ?) LIMIT 1`, urlDedupeKey(url), url, canonical);
   if (row) return toJob(row);
-  const advert = niJobsListing(url);
-  return advert ? findNiJobsListing(advert.listing, "all") : null;
+  const advert = directListing(url);
+  return advert ? findDirectListing(advert.listing, "all") : null;
 }
 
 /** Covers existing partner links as well as new captures, without changing old
  * URLs or assessment inputs. A substring match alone cannot identify a job. */
-export function findNiJobsListing(listing: string, scope: "all" | "tracked"): Job | null {
-  const rows = all<JobRow>(`${SELECT} WHERE j.url LIKE ? ${scope === "tracked" ? "AND a.id IS NOT NULL" : ""}
-    ORDER BY (a.id IS NOT NULL) DESC, j.created_at DESC`, `%${listing}%`);
-  const row = rows.find(r => niJobsListing(r.url)?.listing === listing);
+export function findDirectListing(listing: string, scope: "all" | "tracked"): Job | null {
+  // A tracked advert from another source may link here only to apply.
+  const tracked = scope === "tracked";
+  const number = `%${listing.split(":").at(-1)}%`;
+  const filter = tracked ? "a.id IS NOT NULL AND (j.url LIKE ? OR j.apply_url LIKE ?)" : "j.url LIKE ?";
+  const rows = all<JobRow>(`${SELECT} WHERE ${filter} ORDER BY (a.id IS NOT NULL) DESC, j.created_at DESC`,
+    ...(tracked ? [number, number] : [number]));
+  const row = rows.find(r => directListing(r.url)?.listing === listing || (tracked && directListing(r.apply_url)?.listing === listing));
   return row ? toJob(row) : null;
 }
 

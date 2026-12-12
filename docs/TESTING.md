@@ -38,17 +38,17 @@ E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --proje
 
 Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
 
-### NIJobs auto-apply (no spend)
+### NIJobs and NIJobFinder auto-apply (no spend)
 
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
 
 ```sh
 node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
-E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply'
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply'
 ```
 
-The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_FIXTURE=1` to exercise the send path with synthetic documents. Leave it unset elsewhere. Normal mock servers allow check mode only. Unit tests use DOCX and text exports so they run without a browser installed. The Chromium suite checks actual PDF generation and uploads for both the CV and letter. The browser tests reject external app URLs, load the extension in a temporary Chromium profile and intercept the NIJobs origin. Chromium also blocks DNS for NIJobs and the simulated external application site. No live account, employer or AI provider is involved.
+The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_FIXTURE=1` to exercise the send path with synthetic documents. Leave it unset elsewhere. Normal mock servers allow check mode only. Unit tests use DOCX and text exports so they run without a browser installed. The Chromium suite checks actual PDF generation and uploads for both the CV and letter. The browser tests reject external app URLs, load the extension in a temporary Chromium profile and intercept each job site. Chromium also blocks DNS for the tested board and the simulated external application site. No live account, employer or AI provider is involved.
 
 `8-auto-apply.spec.ts` checks the actual extension alarm, settings and stop controls, a preselected CV with a three-dot removal menu, PDF and DOCX fields, a required letter, optional omission, receipt handling and the application tracker. Negative cases include changed adverts, an immediate Apply button, profile deletion, unrelated menus, wrong identities, extra questions, modified files, external destinations and a missing receipt. Playwright normally emulates focus in every tab. The fixture disables that emulation after each NIJobs navigation so Chromium can test taking over the background tab, leaving it open and explicitly retrying. These fixtures model the interaction and do not establish that the current signed-in site matches the selectors.
 
@@ -58,7 +58,11 @@ The Smart Apply fixture in `tests/e2e/fixtures/nijobs.ts` models the observed si
 
 The Smart Apply safety test exercises the packaged extension without a token. It checks file sizes, the opt-in for deletion, the link back to the advert, foreign and negated questions, conflicting answers, unrelated menus, changed confirmations, tab takeover and wrong receipts. It also changes the allowed file types before deletion and the answers, phone number and both file cards after upload. Run it independently with the same command and `--grep 'first-run setup|Smart Apply validates'`.
 
-Inspect `artifacts/nijobs/screens/desktop-chromium-auto-apply-*.png`, including the narrow dark view, and the per-test `browser-health.json` and `extension-browser-health.json`. The full suite also covers the settings tab on Pixel 7. For live read-only checks use [Check forms only](../extension/README.md#nijobs-auto-apply) on a saved, assessed listing. This stops on the advert for Smart Apply. Saving or reassessing a real advert may itself use AI credit.
+`9-nijobfinder.spec.ts` runs the packaged worker against a synthetic guest form with a CV widget that hides the picker once a file is selected. It checks site opt-in, tracked and rejected links, the save warning, zero writes or drafts in check mode, a native multipart POST with a PDF and plain-text message, untouched sharing and marketing controls and the matching success banner. A generic status message or a navigation that interrupts the click must leave the attempt unconfirmed.
+
+The consent tests add declarations inside and beside the form and change the terms link while keeping its original destination on another link. Each variant must stop both before drafting and immediately before submission. Other cases cover changed adverts, saved data, modified uploads and sign-in or interactive challenges. The unit suite also covers revoking access while a draft is ready. Use `--grep 'first-run setup|NIJobFinder auto-apply'` to run the guest flow alone. A simulated receipt cannot prove how the live site will respond.
+
+Inspect `artifacts/nijobs/screens/desktop-chromium-{auto-apply,finder}-*.png`, including the narrow dark views, the NIJobFinder test's `mobile-sites.png` and the per-test `browser-health.json` and `extension-browser-health.json`. The full suite also covers the settings tab on Pixel 7. For live read-only checks use [Check forms only](../extension/README.md#auto-apply) on a saved, assessed listing. This stops on the advert for Smart Apply. Saving or reassessing a real advert may itself use AI credit.
 
 ### Search, editing and mobile usability (no spend)
 

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { open, seal } from "./crypto";
 import { get, now, run } from "./db";
 import { DEFAULT_MODEL, TASKS, type Task } from "./ai/models";
+import { APPLY_SITES } from "./job-url";
 
 const effort = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
 const route = z.object({ model: z.string().min(1), effort });
@@ -13,6 +14,8 @@ const routeDefaults = Object.fromEntries(
 
 export const AutoApplySchema = z.object({
   mode: z.enum(["off", "check", "send"]).default("off"),
+  // Existing authorisations only cover NIJobs.
+  sites: z.array(z.enum(APPLY_SITES)).min(1).max(2).default(["NIJobs"]),
   above: z.number().int().min(0).max(100).default(80),
   dailyLimit: z.number().int().min(1).max(20).default(3),
   allowCvDeletion: z.boolean().default(false),

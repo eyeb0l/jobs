@@ -1,20 +1,11 @@
-import type { Page } from "@playwright/test";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { decodeEntities, htmlToText } from "../../src/lib/text";
 import { expect, login, shot, test } from "./helpers";
-import { launchExtension, watch } from "./fixtures/extension";
+import { launchExtension, useTabFocus, watch } from "./fixtures/extension";
 import { signedInApplication, signedInReceipt } from "./fixtures/nijobs";
 
 const host = "https://www.nijobs.com";
-
-// Playwright otherwise emulates document.hasFocus() === true in every tab,
-// including the extension's inactive one. Use Chromium's real focus instead.
-async function useTabFocus(page: Page) {
-  const session = await page.context().newCDPSession(page);
-  await session.send("Emulation.setFocusEmulationEnabled", { enabled: false });
-  await session.detach();
-}
 
 const companies = ["Orchard Data", "Harbour Systems", "Grange Analytics", "Hill Research", "Bay Reports", "North Charts", "Pear Studio", "Oak Data", "Field Notes", "Market Square", "Lake Data"];
 const listing = (i: number) => String(900001101 + i);

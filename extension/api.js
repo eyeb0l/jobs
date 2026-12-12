@@ -7,9 +7,25 @@ export async function loadConnection() {
   return connection && connection.baseUrl && connection.token ? connection : null;
 }
 
+// Each board requires both a local Start and an optional origin grant.
+export const boards = [
+  { site: "NIJobs", run: "niJobsRun", origin: "https://www.nijobs.com", start: "ni-start" },
+  { site: "NIJobFinder", run: "niJobFinderRun", origin: "https://www.nijobfinder.co.uk", start: "finder-start" },
+];
+export const access = board => ({ origins: [board.origin + "/*"] });
+export const runKeys = boards.map(board => board.run);
+export async function activeBoards() {
+  const local = await chrome.storage.local.get(runKeys);
+  const active = [];
+  for (const board of boards) {
+    if (local[board.run] && await chrome.permissions.contains(access(board))) active.push({ ...board, key: local[board.run] });
+  }
+  return active;
+}
+
 // A new connection never inherits permission to run unattended checks.
-export const saveConnection = (connection) => chrome.storage.local.set({ connection, niJobsRun: null });
-export const clearConnection = () => chrome.storage.local.remove(["connection", "niJobsRun"]);
+export const saveConnection = (connection) => chrome.storage.local.set({ connection, niJobsRun: null, niJobFinderRun: null });
+export const clearConnection = () => chrome.storage.local.remove(["connection", ...runKeys]);
 
 export function parseCode(code) {
   const s = (code || "").trim();

@@ -6,6 +6,7 @@ import { eligibilityAnswers } from "../autofill";
 import { getProfile } from "../profile";
 import { all, get, now, run, tx } from "../db";
 import { getDocument, type DocumentRecord } from "../documents";
+import { listingSite, type ApplySite } from "../job-url";
 import { AutoApplySchema, getConfig, saveConfig, type AutoApplyRule } from "../settings";
 import { storeSubmission, submittedCopy, type SubmittedDocument } from "../submissions";
 import { ukDayStart } from "../text";
@@ -13,7 +14,7 @@ import { advertNeedsLetter, candidateFor, candidates, inputs, setupIssue } from 
 
 export const states = {
   checking: "Checking form", checked: "Direct form found", deferred: "Form not opened", writing: "Writing documents", ready: "Documents ready",
-  editing: "Checking attachments", staging: "Attaching files", sending: "Awaiting confirmation", unknown: "Check NIJobs", sent: "Applied", review: "Needs review",
+  editing: "Checking attachments", staging: "Attaching files", sending: "Awaiting confirmation", unknown: "Check submission", sent: "Applied", review: "Needs review",
   archived: "Requeued",
 };
 type State = keyof typeof states;
@@ -38,7 +39,9 @@ export interface Attempt {
 }
 
 const beforeSend = "('checking','writing','ready','editing','staging')";
-const uncertain = "NIJobs may have received this application. Check My Applications before taking any action. Jobs won’t retry.";
+const uncertain = (listing: string) => listingSite(listing) === "NIJobFinder"
+  ? "NIJobFinder may have received this application. Check your confirmation email before taking any action. Jobs won’t retry."
+  : "NIJobs may have received this application. Check My Applications before taking any action. Jobs won’t retry.";
 const changed = "The job, profile or auto-apply settings changed. Check the details before trying again.";
 const timeouts: Partial<Record<State, number>> = { checking: 5, editing: 5, staging: 5, writing: 45, ready: 45 };
 
@@ -67,17 +70,17 @@ export function usedToday() {
 
 /** Show interruptions even if Chrome has stopped polling. Never assume a lost
  * submit acknowledgement means failure. Reads do not mutate the database. */
-function withExpiry<T extends Pick<Attempt, "state" | "updated_at">>(a: T): T {
+function withExpiry<T extends Pick<Attempt, "state" | "updated_at" | "listing">>(a: T): T {
   const minutes = (Date.now() - Date.parse(a.updated_at)) / 60_000;
-  if (a.state === "sending" && minutes >= 2) return { ...a, state: "unknown", reason: uncertain };
+  if (a.state === "sending" && minutes >= 2) return { ...a, state: "unknown", reason: uncertain(a.listing) };
   const timeout = timeouts[a.state];
   if (timeout && minutes >= timeout) return { ...a, state: "review", reason: "Interrupted before submission. Check the listing and try again." };
   return a;
 }
 
 export function expireAttempts() {
-  const active = all<Pick<Attempt, "state" | "id" | "updated_at" | "reason">>(
-    `SELECT id, state, updated_at, reason FROM auto_apply_attempts WHERE state IN ${beforeSend} OR state = 'sending'`);
+  const active = all<Pick<Attempt, "state" | "id" | "updated_at" | "reason" | "listing">>(
+    `SELECT id, state, updated_at, reason, listing FROM auto_apply_attempts WHERE state IN ${beforeSend} OR state = 'sending'`);
   for (const a of active) {
     const expired = withExpiry(a);
     if (expired !== a) run("UPDATE auto_apply_attempts SET state = ?, reason = ? WHERE id = ? AND state = ? AND updated_at = ?",
@@ -92,8 +95,8 @@ export function currentAttempt(listing: string) {
 }
 
 export function recentAttempts() {
-  return all<Pick<Attempt, "id" | "job_id" | "state" | "letter" | "reason" | "updated_at"> & { title: string; company: string | null }>(
-    `SELECT a.id, a.job_id, a.state, a.letter, a.reason, a.updated_at, j.title, j.company
+  return all<Pick<Attempt, "id" | "job_id" | "listing" | "state" | "letter" | "reason" | "updated_at"> & { title: string; company: string | null }>(
+    `SELECT a.id, a.job_id, a.listing, a.state, a.letter, a.reason, a.updated_at, j.title, j.company
     FROM auto_apply_attempts a JOIN jobs j ON j.id = a.job_id WHERE a.state != 'archived'
     ORDER BY (a.state IN ('unknown','sending')) DESC, a.updated_at DESC, a.rowid DESC LIMIT 30`).map(withExpiry);
 }
@@ -103,6 +106,8 @@ export function retryCheck(id: string, revision: string) {
     const rule = getConfig().autoApply;
     if (rule.revision !== revision || rule.mode === "off") return false;
     expireAttempts();
+    const a = get<{ listing: string }>("SELECT listing FROM auto_apply_attempts WHERE id = ?", id);
+    if (!a || !rule.sites.includes(listingSite(a.listing))) return false;
     return run("UPDATE auto_apply_attempts SET state = 'archived' WHERE id = ? AND state = 'review'", id).changes === 1;
   });
 }
@@ -124,7 +129,8 @@ export function activeAttempt(browser: string, id: string, expected: State) {
   const { rule } = context;
   const c = candidateFor(a.job_id, context);
   const issue = setupIssue(context);
-  if (a.rule !== rule.revision || browser !== rule.browserId || !c || c.listing !== a.listing || c.basis !== a.basis || c.reason || issue) {
+  if (a.rule !== rule.revision || browser !== rule.browserId || !c || !rule.sites.includes(c.site) ||
+      c.listing !== a.listing || c.basis !== a.basis || c.reason || issue) {
     forReview(id, issue ?? c?.reason ?? changed);
     return null;
   }
@@ -132,7 +138,7 @@ export function activeAttempt(browser: string, id: string, expected: State) {
 }
 
 function task(a: Pick<Attempt, "id" | "state">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
-  return { id: a.id, ready: a.state === "ready", mode: rule.mode, listing: c.listing, url: c.url,
+  return { id: a.id, ready: a.state === "ready", mode: rule.mode, site: c.site, listing: c.listing, url: c.url,
     letterRequested: advertNeedsLetter(c.job),
     title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]/g, "")) };
 }
@@ -145,14 +151,14 @@ export function* queuePreview(context: ReturnType<typeof inputs>) {
     const previous = currentAttempt(c.listing);
     const canSend = !c.blocked && !seen.has(c.listing) && (!previous || previous.state === "checked" || previous.state === "deferred");
     if (canSend) seen.add(c.listing);
-    const waiting = canSend && !c.reason && (context.rule.mode === "send" || previous?.basis !== c.basis);
+    const waiting = canSend && context.rule.sites.includes(c.site) && !c.reason && (context.rule.mode === "send" || previous?.basis !== c.basis);
     yield { ...c, previous, canSend, waiting };
   }
 }
 
 /** Only one application may be in flight. A worker restart can collect a finished
  * draft but cannot reclaim a form already being filled or submitted. */
-export function nextTask(browser: string) {
+export function nextTask(browser: string, sites?: ApplySite[], requestedSite?: ApplySite) {
   return tx(() => {
     expireAttempts();
     const context = inputs();
@@ -160,17 +166,24 @@ export function nextTask(browser: string) {
     if (rule.browserId !== browser || rule.mode === "off") return null;
     const issue = setupIssue(context);
     if (issue) return { message: issue };
+    // A legacy worker can only claim NIJobs. It cannot tell us whether
+    // another site lost permission. Starting one site is also only a filter.
+    const active: ApplySite[] = sites ?? ["NIJobs"];
+    const requested = (site: ApplySite) => active.includes(site) && (!requestedSite || requestedSite === site);
     const busy = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE state IN ${beforeSend} OR state = 'sending' LIMIT 1`);
     if (busy) {
-      if (busy.state === "ready") {
-        const valid = activeAttempt(browser, busy.id, "ready");
-        if (valid) return { task: task(busy, valid.candidate, rule) };
-      }
-      return { message: "An application is in progress." };
+      const inProgress = { message: "An application is in progress." };
+      if (busy.state !== "ready") return inProgress;
+      const valid = activeAttempt(browser, busy.id, "ready");
+      if (!valid) return inProgress;
+      const site = valid.candidate.site;
+      if (requested(site)) return { task: task(busy, valid.candidate, rule) };
+      if (!sites || sites.includes(site)) return inProgress;
+      forReview(busy.id, "This browser no longer has access to " + site + ". Restore access before retrying.");
     }
     if (rule.mode === "send" && usedToday() >= rule.dailyLimit) return { message: "Daily limit reached." };
     for (const c of queuePreview(context)) {
-      if (!c.waiting) continue;
+      if (!c.waiting || !requested(c.site)) continue;
       if (c.previous) run("UPDATE auto_apply_attempts SET state = 'archived' WHERE listing = ? AND state IN ('checked','deferred')", c.listing);
       const id = newId();
       const ts = now();
@@ -189,7 +202,7 @@ export type LetterField = "absent" | "optional" | "required";
 export function continueApplication(browser: string, id: string, ready: boolean) {
   return tx(() => {
     const valid = activeAttempt(browser, id, ready ? "ready" : "checking");
-    if (!valid) return { allowed: false };
+    if (!valid || valid.candidate.site !== "NIJobs") return { allowed: false };
     if (valid.rule.mode === "check" && !ready) {
       run("UPDATE auto_apply_attempts SET state = 'deferred', reason = ?, updated_at = ? WHERE id = ?",
         "NIJobs may save a draft when this form opens, so only automatic mode can check the form.", now(), id);
@@ -208,7 +221,7 @@ export function continueApplication(browser: string, id: string, ready: boolean)
 export function applicationAnswers(browser: string, id: string, ready: boolean, keys: (keyof ReturnType<typeof eligibilityAnswers>)[]) {
   return tx(() => {
     const valid = activeAttempt(browser, id, ready ? "ready" : "checking");
-    if (valid?.rule.mode !== "send" || !keys.length || keys.length > 2 || new Set(keys).size !== keys.length) return null;
+    if (valid?.rule.mode !== "send" || valid.candidate.site !== "NIJobs" || !keys.length || keys.length > 2 || new Set(keys).size !== keys.length) return null;
     const values = eligibilityAnswers(getProfile());
     // "Will need visa sponsorship" answers a sponsorship question, but
     // doesn't establish that the applicant is currently ineligible to work.
@@ -223,12 +236,20 @@ export function formChecked(browser: string, id: string, field: LetterField, rep
     const valid = activeAttempt(browser, id, "checking");
     if (!valid) return null;
     const { a, rule } = valid;
+    if (valid.candidate.site === "NIJobFinder" && (field !== "required" || replaceCv)) {
+      forReview(id, "NIJobFinder needs a guest form with an empty CV upload and a required cover message.");
+      return "review";
+    }
     const letter = !!a.letter || field === "required";
     if (letter && field === "absent") {
       forReview(id, "The advert requests a letter but there is no supported field for it.");
       return "review";
     }
     const writing = rule.mode === "send";
+    if (writing && valid.candidate.site === "NIJobFinder" && !/\S\s+\S/.test(getProfile().fullName)) {
+      forReview(id, "NIJobFinder requires both a first and last name. Check your profile before trying again.");
+      return "review";
+    }
     if (writing && letter && !aiAvailable("cover_letter")) {
       forReview(id, "Set up the cover-letter model in Settings.");
       return "review";
@@ -257,7 +278,8 @@ export function beginEditing(browser: string, id: string, field: LetterField) {
     const valid = activeAttempt(browser, id, "ready");
     if (!valid || valid.rule.mode !== "send") return null;
     const needsLetter = field === "required" || advertNeedsLetter(valid.candidate.job);
-    if (needsLetter !== !!valid.a.letter || (needsLetter && field === "absent")) {
+    if (needsLetter !== !!valid.a.letter || (needsLetter && field === "absent") ||
+        (valid.candidate.site === "NIJobFinder" && field !== "required")) {
       forReview(id, "The cover letter requirements changed after the documents were prepared.");
       return null;
     }
@@ -276,7 +298,7 @@ export function beginEditing(browser: string, id: string, field: LetterField) {
 export function canAttach(browser: string, id: string, step: "replace" | "letter" | "stage" | "delete") {
   return tx(() => {
     const current = activeAttempt(browser, id, step === "replace" ? "editing" : "staging");
-    return !!current && current.rule.mode === "send" && (step !== "letter" || !!current.a.letter) &&
+    return !!current && current.candidate.site === "NIJobs" && current.rule.mode === "send" && (step !== "letter" || !!current.a.letter) &&
       (step !== "delete" || current.rule.allowCvDeletion) && !!documentsFor(current.a);
   });
 }
@@ -310,7 +332,7 @@ export function confirmSubmission(id: string, browser?: string) {
     const docs = openJSON<SubmittedDocument[]>(a.pending, `auto-apply:${id}`)!;
     const existing = get("SELECT 1 FROM applications WHERE job_id = ?", a.job_id);
     if (!existing) {
-      setStatusInTransaction(a.job_id, "applied", { method: "NIJobs auto-apply", appliedAt: a.sending_at, submissions: {} });
+      setStatusInTransaction(a.job_id, "applied", { method: listingSite(a.listing) + " auto-apply", appliedAt: a.sending_at, submissions: {} });
       for (const copy of docs) storeSubmission(a.job_id, copy);
       if (!a.letter) storeSubmission(a.job_id, { kind: "cover_letter", source: "none" });
     }
@@ -341,14 +363,25 @@ export const stopReasons = {
   interrupted: "The browser stopped before submission. Check the job before trying again.",
 };
 
+const finderReasons: Partial<typeof stopReasons> = {
+  external: "The application goes outside NIJobFinder.",
+  closed: "The vacancy is closed or NIJobFinder says you have already applied.",
+  login: "Complete any site checks yourself. Jobs supports the NIJobFinder guest form only.",
+  destination: "The form has no single Send application button for this NIJobFinder listing.",
+  saved: "The NIJobFinder form already contains an attachment, a message or a selected preference.",
+  size: "NIJobFinder accepts CVs up to 1 MB.",
+  contact: "Check your first name, last name and email against the NIJobFinder form.",
+};
+
 export function stopAttempt(browser: string, id: string, reason: keyof typeof stopReasons) {
   return tx(() => {
     const a = get<Attempt>("SELECT * FROM auto_apply_attempts WHERE id = ? AND browser_id = ?", id, browser);
     if (!a) return false;
     if (a.state === "sending") {
-      run("UPDATE auto_apply_attempts SET state = 'unknown', reason = ?, updated_at = ? WHERE id = ?", uncertain, now(), id);
+      run("UPDATE auto_apply_attempts SET state = 'unknown', reason = ?, updated_at = ? WHERE id = ?", uncertain(a.listing), now(), id);
     } else {
-      forReview(id, stopReasons[reason]);
+      const specific = listingSite(a.listing) === "NIJobFinder" ? finderReasons[reason] : null;
+      forReview(id, specific ?? stopReasons[reason]);
     }
     return true;
   });

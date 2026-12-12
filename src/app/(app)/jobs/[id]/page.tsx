@@ -16,7 +16,7 @@ import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
 import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
-import { niJobsListing } from "@/lib/job-url";
+import { directListing } from "@/lib/job-url";
 import { currentAttempt } from "@/lib/auto-apply/queue";
 import { getConfig } from "@/lib/settings";
 import { isPreparationStage } from "@/lib/preparation";
@@ -61,8 +61,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const job = getJob(id);
   if (!job) notFound();
   const app = getApplication(id);
-  const niJobs = niJobsListing(job.url);
-  const attempt = niJobs && currentAttempt(niJobs.listing);
+  const advert = directListing(job.url);
+  const attempt = advert && currentAttempt(advert.listing);
   const docs = listDocuments(id);
   const records = submissionRecords(id);
   const submitted = records.filter(record => record.source !== "none");
@@ -81,8 +81,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       {existing && <Notice className="mb-6">This job is already in your list. Your existing record is shown below.</Notice>}
       {attempt && (
         <Notice className="mb-5" tone={attempt.state === "unknown" ? "warn" : "neutral"}>
-          <Link href="/settings?tab=auto-apply#activity" className="mr-2 font-medium underline">NIJobs auto-apply</Link>
-          <AttemptBadge state={attempt.state} />
+          <Link href="/settings?tab=auto-apply#activity" className="mr-2 font-medium underline">{advert.site} auto-apply</Link>
+          <AttemptBadge state={attempt.state} listing={attempt.listing} />
           {attempt.reason && <p className="mt-1">{attempt.reason}</p>}
           {attempt.job_id === job.id && (attempt.state === "unknown" || attempt.state === "review") && (
             <div className="mt-2"><ReviewAttempt attempt={attempt} rule={getConfig().autoApply} /></div>

@@ -37,7 +37,7 @@ export function ExtensionConnect({ connections }: { connections: { id: string; a
         <div className="fade-in flex flex-col gap-3 rounded-[8px] border border-line bg-surface p-4" key={state?.at}>
           <p className="text-[0.9rem] text-ink-2">
             Paste this into the extension&apos;s settings for <strong>{state?.name}</strong>. It&apos;s only shown once. Anyone with it can add jobs to your list{connection?.autofill ? ", see your contact details and have answers written from your CV" : ""}, so don&apos;t share it.
-            {connection?.autofill && " If you enable automatic NIJobs submissions for this connection, its code can also collect the generated application files."}
+            {connection?.autofill && " If you enable automatic submissions for this connection, its code can also collect the generated application files."}
           </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input readOnly id="connection-code" value={code} aria-label="Connection code" className="font-mono text-[0.8rem]" onFocus={(e) => e.currentTarget.select()} />

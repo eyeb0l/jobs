@@ -20,7 +20,7 @@ const { submittedDocuments } = await import("../../src/lib/submissions");
 const { getConfig, saveConfig, setSecret, AutoApplySchema } = await import("../../src/lib/settings");
 const { saveProfile, saveCv, getProfile } = await import("../../src/lib/profile");
 const { deleteJob, findByUrl, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
-const { canonicalJobUrl, niJobsListing } = await import("../../src/lib/job-url");
+const { canonicalJobUrl, directListing, niJobsListing } = await import("../../src/lib/job-url");
 const { assessJob } = await import("../../src/lib/matching/assess");
 const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
 const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
@@ -33,6 +33,8 @@ const listing = "108765432";
 const url = "https://www.nijobs.com/job/data-analyst/north-quay-job" + listing;
 const advert = "North Quay wants a Data Analyst to build SQL reports in Belfast. Experience preparing weekly reports is desirable.";
 const form = { field: "optional", cv: "docx", letter: "text" } as const;
+const finder = "https://www.nijobfinder.co.uk/job/2061049/data-analyst/";
+const finderForm = { ...form, field: "required" } as const;
 
 beforeEach(() => {
   db().exec("DELETE FROM jobs; DELETE FROM auto_apply_attempts; DELETE FROM settings; DELETE FROM ai_usage;");
@@ -91,6 +93,165 @@ test("NIJobs partner links are cleaned and stay bound to the advertised number",
     "123", "0108459320", "1084593200000", "108459320%2Fapply", "slug/108459320"]) {
     assert.equal(niJobsListing("https://www.nijobs.com/job/" + invalid), null);
   }
+});
+
+test("NIJobFinder cleans tracking links, rejects ambiguous destinations and keeps listing numbers site-specific", () => {
+  const tracked = finder.replace("www.", "") + "?TrackID=2310&pcid=example#application-form";
+  const target = directListing(tracked);
+  assert.equal(target?.site, "NIJobFinder");
+  assert.equal(target?.url, finder);
+  assert.equal(canonicalJobUrl(tracked), finder);
+  assert.equal(directListing("https://www.nijobfinder.co.uk/job/2061049")?.listing, target?.listing);
+  assert.notEqual(directListing("https://www.nijobs.com/job/2061049")?.listing, target?.listing);
+  for (const bad of ["https://nijobfinder.co.uk.fake.test", "http://www.nijobfinder.co.uk", "https://www.nijobfinder.co.uk:444",
+    "https://user@www.nijobfinder.co.uk", "https://employers.nijobfinder.co.uk"]) {
+    assert.equal(directListing(bad + new URL(finder).pathname), null);
+  }
+  for (const bad of ["2061049/x/apply", "2061049?jobId=2061050", "2061049?listing_id=0", "2061049x", "123",
+    "02061049", "2061049/%2Fapply", "2061049?returnUrl=https://elsewhere.test", "2061049?utm_source=https%3A%2F%2Fexample.test",
+    "2061049?ref=%2F%2Fexample.test", "2061049?utm_redirect=elsewhere"]) {
+    const raw = "https://www.nijobfinder.co.uk/job/" + bad;
+    assert.equal(directListing(raw), null);
+    assert.equal(directListing(canonicalJobUrl(raw)), null, bad);
+  }
+});
+
+test("an old NIJobs rule or worker never claims NIJobFinder, and switching sites revokes pending work", async () => {
+  const id = await save(finder + "?TrackID=2310&pcid=example");
+  assert.equal(findByUrl(finder)?.id, id);
+  assert.equal(findByUrl(finder.replace("data-analyst/", ""))?.id, id);
+  assert.equal(findByUrl("https://www.nijobs.com/job/2061049"), null);
+  assert.deepEqual(AutoApplySchema.parse({ mode: "send", browserId: browser }).sites, ["NIJobs"]);
+  assert.throws(() => configure("send", { sites: [] }));
+  assert.equal(AutoApplySchema.safeParse({ sites: ["Other"] }).success, false);
+  configure();
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  configure("send", { sites: ["NIJobFinder"] });
+  assert.ok(!nextTask(browser)?.task);
+  assert.ok(!nextTask(other, ["NIJobFinder"]));
+  const task = nextTask(browser, ["NIJobFinder"])!.task!;
+  assert.equal(task.url, finder);
+  assert.equal(task.site, "NIJobFinder");
+  assert.equal(continueApplication(browser, task.id, false).allowed, false);
+  assert.equal(applicationAnswers(browser, task.id, false, ["ukWork"]), null);
+  assert.equal(formChecked(browser, task.id, "required"), "writing");
+  await prepareDocuments(browser, task.id);
+  assert.ok(!nextTask(browser)?.task);
+  assert.equal(nextTask(browser, ["NIJobFinder"])?.task?.ready, true);
+  configure("send", { sites: ["NIJobs"] });
+  assert.equal(beginEditing(browser, task.id, "required"), null);
+  assert.equal(currentAttempt(task.listing)?.state, "review");
+  assert.equal(retryCheck(task.id, getConfig().autoApply.revision), false);
+});
+
+test("both boards share a fit-ordered queue, constrained by the browser's site permissions", async () => {
+  const high = await save(finder);
+  const low = await save("https://www.nijobs.com/job/2061049");
+  for (const [id, score] of [[high, 95], [low, 90]] as const) {
+    const j = getJob(id)!;
+    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+  }
+  configure("check", { sites: ["NIJobs", "NIJobFinder"] });
+  run("UPDATE jobs SET apply_url = ? WHERE id = ?", getJob(low)!.url, high);
+  assert.equal(candidateFor(high, inputs())?.reason, "Separate or external application link.");
+  run("UPDATE jobs SET apply_url = url WHERE id = ?", high);
+  assert.deepEqual([...queuePreview(inputs())].filter(c => c.waiting).map(c => c.site), ["NIJobFinder", "NIJobs"]);
+  const first = nextTask(browser, ["NIJobs", "NIJobFinder"])!.task!;
+  assert.equal(first.site, "NIJobFinder");
+  assert.ok(!nextTask(browser, ["NIJobs"])?.task);
+  assert.equal(formChecked(browser, first.id, "required"), "checked");
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  assert.equal(claim().site, "NIJobs");
+});
+
+test("revoked access holds a ready packet without blocking the other site, while a one-off filter preserves it", async () => {
+  await save(finder);
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  const first = nextTask(browser, ["NIJobFinder"])!.task!;
+  assert.equal(formChecked(browser, first.id, "required"), "writing");
+  await prepareDocuments(browser, first.id);
+  await save(url);
+  assert.equal(nextTask(browser, ["NIJobs", "NIJobFinder"], "NIJobs")?.message, "An application is in progress.");
+  assert.equal(nextTask(browser, ["NIJobs", "NIJobFinder"])?.task?.id, first.id);
+  assert.equal(currentAttempt(first.listing)?.state, "ready");
+  const next = nextTask(browser, ["NIJobs"]);
+  assert.equal(next?.task?.site, "NIJobs");
+  assert.equal(currentAttempt(first.listing)?.state, "review");
+  assert.match(currentAttempt(first.listing)!.reason!, /access.*NIJobFinder/);
+  assert.equal(beginEditing(browser, first.id, "required"), null);
+});
+
+test("a tracker entry from another source can point to the same NIJobFinder application", async () => {
+  const tracked = await save("https://other.example/vacancy/123");
+  updateJobDetails(tracked, { applyUrl: "https://nijobfinder.co.uk/job/2061049?TrackID=42" });
+  setStatus(tracked, "applied");
+  const saved = await save(finder);
+  configure("send", { sites: ["NIJobFinder"] });
+  assert.equal(candidateFor(saved, inputs())?.reason, "Already in Applications.");
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+});
+
+test("NIJobFinder holds a single name before spending on documents", async () => {
+  saveProfile({ ...getProfile(), fullName: "Alex" });
+  const job = await save(finder);
+  configure("send", { sites: ["NIJobFinder"] });
+  const { id } = nextTask(browser, ["NIJobFinder"])!.task!;
+  assert.equal(formChecked(browser, id, "required"), "review");
+  assert.equal(usedToday(), 0);
+  assert.equal(listDocuments(job).length, 0);
+});
+
+test("NIJobFinder requires a cover message and never grants profile replacement or deletion", async () => {
+  const job = await save(finder);
+  configure("send", { sites: ["NIJobs", "NIJobFinder"], allowCvDeletion: true });
+  const claimFinder = () => nextTask(browser, ["NIJobFinder"])!.task!;
+  for (const [field, replace] of [["absent", false], ["optional", false], ["required", true]] as const) {
+    const { id } = claimFinder();
+    assert.equal(formChecked(browser, id, field, replace), "review");
+    assert.equal(usedToday(), 0);
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+  }
+  const { id } = claimFinder();
+  assert.equal(formChecked(browser, id, "required"), "writing");
+  await prepareDocuments(browser, id);
+  assert.equal(beginEditing(browser, id, "required")?.name, "Alex Example");
+  assert.equal(canAttach(browser, id, "replace"), false);
+  assert.equal(await collectDocuments(browser, id, { ...finderForm, letter: "docx" }), null);
+  assert.equal(grantSubmit(browser, id), false);
+  assert.equal(getApplication(job), null);
+});
+
+test("NIJobFinder shares the daily cap but keeps receipts, retries and tracker exclusions separate from NIJobs", async () => {
+  const job = await save(finder);
+  const alias = await save(finder.replace("data-analyst/", "other-slug/"));
+  const niJobs = await save("https://www.nijobs.com/job/2061049");
+  setStatus(niJobs, "applied");
+  configure("send", { sites: ["NIJobs", "NIJobFinder"], dailyLimit: 1, allowCvDeletion: true });
+  const { id, listing: key } = nextTask(browser, ["NIJobFinder"])!.task!;
+  const selected = currentAttempt(key)!.job_id!;
+  const otherCopy = selected === job ? alias : job;
+  assert.equal(formChecked(browser, id, "required"), "writing");
+  await prepareDocuments(browser, id);
+  assert.ok(beginEditing(browser, id, "required"));
+  const files = await collectDocuments(browser, id, finderForm);
+  assert.match(String(files?.letter), /Dear Hiring Manager/);
+  assert.equal(canAttach(browser, id, "delete"), false);
+  assert.ok(grantSubmit(browser, id));
+  assert.ok(!grantSubmit(browser, id));
+  stopAttempt(browser, id, "interrupted");
+  assert.equal(getApplication(selected), null);
+  assert.match(currentAttempt(key)!.reason!, /NIJobFinder/);
+  assert.equal(retryCheck(id, getConfig().autoApply.revision), false);
+  await save(url);
+  assert.equal(nextTask(browser)?.message, "Daily limit reached.");
+  assert.ok(confirmSubmission(id));
+  assert.equal(getApplication(selected)?.method, "NIJobFinder auto-apply");
+  assert.equal(submittedDocuments(selected).length, 2);
+  assert.equal(candidateFor(otherCopy, inputs())?.reason, "Already in Applications.");
+  deleteJob(selected);
+  configure("send", { dailyLimit: 3 });
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  assert.equal(claim().listing, listing);
 });
 
 test("a partner URL and named URL identify the same job for capture and for legacy tracker exclusions", async () => {

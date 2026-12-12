@@ -25,15 +25,27 @@ On the application form, click the extension and choose **Fill this application*
 
 Equal-opportunities and monitoring questions, date and place of birth, convictions, salary expectations, identity numbers, other people's details (emergency contacts, referees, managers), right to work in countries other than the UK, and consent or declaration boxes are always left for you. File uploads and custom drop-downs that aren't real form controls are not filled. A form embedded from another site (in an iframe) may not be readable. The popup then offers to open it on its own page.
 
-## NIJobs auto-apply
+## Auto-apply
 
-Version 1.4.1 supports direct NIJobs adverts, including numeric partner links and signed-in Smart Apply. Use it with the matching Jobs app update. Auto-apply starts off. File replacement and submission have been tested on simulated forms only.
+Version 1.5.0 adds direct NIJobFinder guest applications. Use it with the matching Jobs app update. Auto-apply starts off. Existing NIJobs permissions cover NIJobs only. Submission has been tested on simulated forms only.
 
-1. Download the updated extension in **Settings → Browser extension**. If you already use it, replace the files in your unpacked folder and press **Reload** on its card in `chrome://extensions`. Connect a browser with form filling enabled and sign in to NIJobs there.
-2. Save an NIJobs advert to Jobs. Prefer the full advert to a text selection. Get a full fit assessment, reassessing older jobs if prompted. Jobs looks at saved vacancies only. It does not search NIJobs or apply to jobs already in your tracker.
-3. In **Settings → Auto-apply**, choose that browser, the threshold and **Check forms only**. Save the settings. The full score must be strictly higher than the threshold. The default is above 80.
-4. In the extension’s **Options**, press **Start NIJobs checks** and allow access to `https://www.nijobs.com`. Leave Chrome running. It checks one listing immediately and then every two minutes. **Check now** runs the current mode immediately. Refresh **Recent activity** in Jobs to see the result. In check mode the extension never presses Apply, opens the CV menu, writes documents or fills fields.
-5. To authorise real submissions, review the eligible jobs in Jobs, choose **Apply automatically**, tick the authorisation and save. This covers existing and future qualifying saved vacancies. Generating and fact-checking documents uses your AI budget. The default limit is three attempts per UK day. Starting the drafts uses an attempt even if the form later needs review.
+1. Download the updated extension in **Settings → Browser extension**. If you already use it, replace the files in your unpacked folder and press **Reload** on its card in `chrome://extensions`. Connect a browser with form filling enabled.
+2. Save the full advert to Jobs. Get a full fit assessment, reassessing older jobs if prompted. Jobs looks at saved vacancies only and skips jobs already in your tracker.
+3. In **Settings → Auto-apply**, select NIJobs, NIJobFinder or both. Choose that browser, the threshold and **Check forms only**. Save the settings. The full score must be strictly higher than the threshold. The default is above 80.
+4. In the extension’s **Options**, press **Start NIJobs checks** or **Start NIJobFinder checks** and grant access to each selected site. Leave Chrome running. Starting a site checks that site immediately. After that the browser checks one listing every two minutes across the enabled sites. **Check now** runs the current mode immediately. Refresh **Recent activity** in Jobs to see the result. In check mode the extension never presses Apply, opens the CV menu, writes documents or fills fields.
+5. To authorise real submissions, review the eligible jobs in Jobs, choose **Apply automatically**, tick the authorisation and save. This covers existing and future qualifying saved vacancies on the selected sites. Generating and fact-checking documents uses your AI budget. Both sites share one limit, initially three attempts per UK day. Starting the drafts uses an attempt even if the form later needs review.
+
+### NIJobFinder guest applications
+
+Use a listing where **Apply now** leads to a form on the advert itself. Leave NIJobFinder signed out. Applying means agreeing to its [terms and conditions](https://www.nijobfinder.co.uk/terms-and-conditions) and [privacy policy](https://www.nijobfinder.co.uk/privacy-policy).
+
+Jobs uses the first word of your profile name as your first name and the rest as your last name. It checks your email, attaches the tailored CV (PDF preferred, up to 1 MB) and puts the verified letter in **Add a cover message**. It leaves CV storage and sharing, job alerts and both marketing choices unticked. A preselected preference, saved file, extra question, sign-in request or interactive challenge stops the attempt. Jobs never solves a challenge.
+
+Jobs records an application automatically only when the extension confirms it clicked **Send application** and sees the **You have successfully applied for this job** success banner on the matching listing. If you see **Check NIJobFinder**, look for confirmation from the site or employer before taking further action.
+
+### NIJobs auto-apply
+
+NIJobs supports direct adverts, including numeric partner links. Sign in to NIJobs in the connected browser for Smart Apply.
 
 **Form not opened** means the extension found the signed-in navigation button. Opening it may save an incomplete application. Check mode leaves it alone. If you switch to automatic mode, Jobs checks eligibility again before opening the form.
 
@@ -45,14 +57,16 @@ To replace an attached CV on Smart Apply, tick **Allow replacement using Delete 
 
 Jobs verifies the uploaded CV and uses **Supporting files** only for a requested cover letter. It checks the contact details, answers and file cards again before **Send application**. NIJobs may receive files before submission.
 
-**Needs review** means the attempt stopped before the final submission step. Check the draft on NIJobs, especially if the site has already saved answers or changed an attachment. When an older version left the advert in review, use **Retry auto-apply** only after checking the vacancy and your settings.
+### Reviewing and stopping
 
-**Check NIJobs** means submission is uncertain. Check your NIJobs application history before doing anything else. If you can confirm it was sent, **I confirmed it was sent** records the application without submitting again. Jobs never retries an uncertain submission automatically.
+**Needs review** means the attempt stopped before the final submission step. Check the vacancy and your settings before using **Retry auto-apply**, especially if NIJobs has already saved answers or changed an attachment.
 
-**Stop auto-apply** in Jobs stops new work and cancels pending work before final authorisation. **Stop checks** in extension options stops this browser and drops its optional NIJobs access. Neither can recall an application or an upload already in progress.
+**Check NIJobs** or **Check NIJobFinder** means submission is uncertain. Check your NIJobs application history or look for a NIJobFinder confirmation email. If you can confirm it was sent, **I confirmed it was sent** records the application without submitting again. Jobs never retries an uncertain submission automatically.
+
+**Stop auto-apply** in Jobs stops new work and cancels pending work before final authorisation. **Stop checks** in extension options stops this browser and drops access to both job sites. Neither can recall an application or an upload already in progress.
 
 ## Privacy
 
 Manual capture and form filling use `activeTab`, `scripting` and `storage` when you click the extension. On connection it also asks for access to your own Jobs app. Form filling sends field descriptions and options to Jobs and keeps entered values local. Your contact details come from your profile and never go to an AI provider.
 
-NIJobs checks use `alarms` and separately granted access to `www.nijobs.com`. The extension uses the browser’s existing sign-in. It never sends NIJobs cookies or credentials to Jobs. Only the selected connection in automatic mode can collect the verified application files. They stay in memory until handed to the NIJobs form. Use **Disconnect** in extension options to forget the connection. In **Jobs → Settings → Browser extension** you can disable form filling or disconnect a browser to revoke its code everywhere.
+Background checks use `alarms` and separately granted access to `www.nijobs.com` or `www.nijobfinder.co.uk`. The extension never sends job site cookies or credentials to Jobs. Only the selected connection in automatic mode can collect the verified application files. They stay in memory until handed to the application form. Use **Disconnect** in extension options to forget the connection. In **Jobs → Settings → Browser extension** you can disable form filling or disconnect a browser to revoke its code everywhere.

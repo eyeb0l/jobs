@@ -3,8 +3,8 @@ import { aiAvailable, monthSpendUsd } from "../ai/client";
 import { sha256 } from "../crypto";
 import { all, get } from "../db";
 import { isMockAI } from "../env";
-import { niJobsListing } from "../job-url";
-import { findNiJobsListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
+import { directListing } from "../job-url";
+import { findDirectListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
 import { assessLocation } from "../location";
 import { matchBasis } from "../matching/assess";
 import { COVER_LETTER_MENTION, prescore } from "../matching/heuristic";
@@ -50,7 +50,7 @@ export function setupIssue({ rule, ai, cv, profile }: Inputs): string | null {
 }
 
 function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
-  if (job.applyUrl && niJobsListing(job.applyUrl)?.listing !== listing) return "Separate or external application link.";
+  if (job.applyUrl && directListing(job.applyUrl)?.listing !== listing) return "Separate or external application link.";
   if (job.triage !== "saved" || job.applicationStatus || job.source === "recruiter" || job.screenReviewOnly) return "Not an untracked saved vacancy.";
   if (!job.company?.trim() || !job.title.trim() || !job.description.trim() || job.descriptionTruncated) return "Incomplete advert.";
   if (job.closingDate && (!validDateInput(job.closingDate.slice(0, 10)) || dateInput(job.closingDate) < ukDate())) return "Closed or invalid closing date.";
@@ -61,13 +61,13 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
   if (!job.locationOk || job.match.locationFit === "poor" || !assessLocation(job, profile, search).ok || prescore(job, profile, cv).excluded) return "Outside your preferences.";
   if (matchBasis(job, profile, cv) !== job.matchBasis) return "Reassess against the current advert and profile.";
   if (get("SELECT 1 FROM documents WHERE job_id = ? AND status = 'final'", job.id)) return "You already approved a document for this job.";
-  if (findNiJobsListing(listing, "tracked")) return "Already in Applications.";
+  if (findDirectListing(listing, "tracked")) return "Already in Applications.";
   return null;
 }
 
 export function candidateFor(id: string, context: Inputs) {
   const job = getJob(id);
-  const target = niJobsListing(job?.url ?? null);
+  const target = directListing(job?.url ?? null);
   if (!job || !target) return null;
   const blocked = exclusion(job, context, target.listing);
   const reason = blocked ?? (job.matchScore! <= context.rule.above ? `Fit must be above ${context.rule.above}.` : null);
@@ -79,7 +79,8 @@ export function candidateFor(id: string, context: Inputs) {
 /** The same rules power the settings preview, the queue and the final send check. */
 export function* candidates(context: Inputs) {
   const rows = all<{ id: string }>(`SELECT j.id FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
-    WHERE j.triage = 'saved' AND a.id IS NULL AND j.url LIKE 'https://%nijobs.com/job/%'
+    WHERE j.triage = 'saved' AND a.id IS NULL
+      AND (j.url LIKE 'https://%nijobs.com/job/%' OR j.url LIKE 'https://%nijobfinder.co.uk/job/%')
     ORDER BY j.match_score DESC, j.created_at DESC, j.id`);
   for (const row of rows) {
     const c = candidateFor(row.id, context);
