@@ -237,7 +237,8 @@ test("different roles, locations, references, employers and descriptions remain 
   configure("check", { sites: ["NIJobFinder"] });
   const original = getJob(tracked)!;
   for (const change of [
-    { title: "Senior Data Analyst" }, { title: "Data Engineer" }, { location: "Lisburn" }, { company: "South Quay" },
+    { title: "Senior Data Analyst" }, { title: "Data Engineer" }, { title: "UK Data Analyst – Belfast" },
+    { location: "Lisburn" }, { company: "South Quay" },
     { contractType: "Temporary" }, { description: duties + " Job reference: DA-5678" },
     { description: otherDuties },
     { description: "Apply today." }, { company: null },
@@ -308,7 +309,7 @@ test("a full location in the title still holds a fresh claim against a shorter m
   assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
 });
 
-for (const [one, two] of [["2026_FIN_01", "2026_FIN_02"], ["1", "2"]]) {
+for (const [one, two] of [["2026_FIN_01", "2026_FIN_02"], ["1", "2"], ["2026.001", "2026.002"]]) {
   test(`labelled reference ${one} distinguishes a separate vacancy and survives rewritten duties`, async () => {
     const tracked = await save(finder, duties + " Job reference: " + two);
     setStatus(tracked, "applied");
@@ -319,6 +320,16 @@ for (const [one, two] of [["2026_FIN_01", "2026_FIN_02"], ["1", "2"]]) {
     assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
   });
 }
+
+test("dotted references distinguish unrelated duties and match across titles and sentence endings", async () => {
+  const tracked = await save(finder, otherDuties + " Job reference: 2026.002");
+  setStatus(tracked, "applied");
+  const job = await save(url, duties + " Job reference: 2026.001.");
+  configure("check");
+  assert.equal(claim().listing, listing);
+  updateJobDetails(tracked, { title: "Data Analyst (Ref: 2026.001)", description: otherDuties });
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+});
 
 test("abbreviated references distinguish different IDs and corroborate a rewritten advert", async () => {
   const tracked = await save(finder, duties + " Ref. 2");
@@ -399,23 +410,29 @@ test("Contractor Support Officer is a different role from Support Officer", asyn
   assert.equal(claim().listing, listing);
 });
 
-test("a newly tracked cross-board copy revokes a staged grant and cannot be bypassed by retry", async () => {
-  const job = await save(url);
-  const otherBoard = await save(finder, advert, { title: "Data Analyst – Belfast, County Antrim", location: "Belfast, County Antrim" });
-  configure();
-  const id = await editing();
-  assert.ok(await collectDocuments(browser, id, form));
-  setStatus(otherBoard, "applied");
-  assert.equal(grantSubmit(browser, id), false);
-  const attempt = currentAttempt(listing)!;
-  assert.equal(attempt.state, "review");
-  assert.match(attempt.reason!, duplicateReason);
-  assert.equal(attempt.sending_at, null);
-  assert.equal(attempt.pending, null);
-  assert.equal(getApplication(job), null);
-  assert.ok(retryCheck(id, getConfig().autoApply.revision));
-  assert.ok(!nextTask(browser)?.task);
-});
+for (const [suffix, location] of [
+  ["Belfast, County Antrim", "Belfast, County Antrim"],
+  ["Belfast, Northern Ireland", "Belfast, Northern Ireland"],
+  ["Belfast, UK", "Belfast"],
+] as const) {
+  test(`a newly tracked copy with ${suffix} in the title revokes a staged grant and blocks retry`, async () => {
+    const job = await save(url);
+    const otherBoard = await save(finder, advert, { title: "Data Analyst – " + suffix, location });
+    configure();
+    const id = await editing();
+    assert.ok(await collectDocuments(browser, id, form));
+    setStatus(otherBoard, "applied");
+    assert.equal(grantSubmit(browser, id), false);
+    const attempt = currentAttempt(listing)!;
+    assert.equal(attempt.state, "review");
+    assert.match(attempt.reason!, duplicateReason);
+    assert.equal(attempt.sending_at, null);
+    assert.equal(attempt.pending, null);
+    assert.equal(getApplication(job), null);
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+    assert.ok(!nextTask(browser)?.task);
+  });
+}
 
 test("NIJobFinder holds a single name before spending on documents", async () => {
   saveProfile({ ...getProfile(), fullName: "Alex" });

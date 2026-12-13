@@ -20,7 +20,7 @@ function place(location: string | null) {
 }
 
 // Only use labelled references, never a bare listing number or source ID.
-const reference = /\b(?:(?:job|vacancy)\s+)?(?:ref(?:erence)?|requisition)\b\.?(?:\s*(?:no\b\.?|number\b|id\b))?\s*(?:[:#-]\s*)?((?=[a-z0-9_/-]*\d)[a-z0-9_/-]+)\b/i;
+const reference = /\b(?:(?:job|vacancy)\s+)?(?:ref(?:erence)?|requisition)\b\.?(?:\s*(?:no\b\.?|number\b|id\b))?\s*(?:[:#-]\s*)?((?=[a-z0-9_./-]*\d)[a-z0-9_/-]+(?:\.[a-z0-9_/-]+)*)\b/i;
 
 const contractTypes = /\b(?:permanent|temporary|fixed term)\b/g;
 const workingHours = /\b(?:full time|part time)\b/g;
@@ -34,8 +34,13 @@ function role(job: Vacancy, locality: string) {
   const terms = employment + " " + title;
   const contracts = new Set(terms.match(contractTypes));
   if (/\bcontractor\b/.test(employment)) contracts.add("contractor");
-  // Remove the full location first so a shared town does not leave a county behind.
-  const name = (" " + title + " ").replace(" " + place(job.location) + " ", " ").replace(" " + locality + " ", " ")
+  // A board can append a region to the town even when its location field omits it.
+  // Only drop that suffix after a known place, keeping qualifiers such as "UK Tax".
+  const location = place(job.location);
+  const localTitle = title.replace(/ (?:northern ireland|united kingdom|uk|ni)$/, "");
+  const hasPlace = [location, locality].some(value => value && localTitle.endsWith(" " + value));
+  const name = (" " + (hasPlace ? localTitle : title) + " ")
+    .replace(" " + location + " ", " ").replace(" " + locality + " ", " ")
     .replace(contractTypes, " ").replace(workingHours, " ")
     .replace(/\b(?:hybrid|remote|on site|onsite|and)\b/g, " ").trim();
   const tokens = name.split(/\s+/);
