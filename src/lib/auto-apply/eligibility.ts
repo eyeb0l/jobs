@@ -12,6 +12,7 @@ import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
 import { dateInput, ukDate, validDateInput } from "../text";
 import { cvIsEmpty } from "../types";
+import { possibleDuplicateId, submissionHistory } from "./duplicates";
 
 export function inputs() {
   const { autoApply: rule, ai, search } = getConfig();
@@ -62,18 +63,25 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
   if (matchBasis(job, profile, cv) !== job.matchBasis) return "Reassess against the current advert and profile.";
   if (get("SELECT 1 FROM documents WHERE job_id = ? AND status = 'final'", job.id)) return "You already approved a document for this job.";
   if (findDirectListing(listing, "tracked")) return "Already in Applications.";
+  // The saved URL can be edited and reassessed even after a lost receipt.
+  if (get(`SELECT 1 FROM auto_apply_attempts WHERE job_id = ? AND listing != ?
+    AND state IN ('sending','unknown','sent')`, job.id, listing)) {
+    return "Possible duplicate. Review the previous submission for this job before applying manually.";
+  }
   return null;
 }
 
-export function candidateFor(id: string, context: Inputs) {
+export function candidateFor(id: string, context: Inputs, history?: ReturnType<typeof submissionHistory>) {
   const job = getJob(id);
   const target = directListing(job?.url ?? null);
   if (!job || !target) return null;
-  const blocked = exclusion(job, context, target.listing);
+  const excluded = exclusion(job, context, target.listing);
+  const duplicateId = excluded ? null : possibleDuplicateId(job, history);
+  const blocked = duplicateId ? "Possible duplicate. Review the earlier vacancy before applying manually." : excluded;
   const reason = blocked ?? (job.matchScore! <= context.rule.above ? `Fit must be above ${context.rule.above}.` : null);
   const basis = sha256(JSON.stringify([job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
     job.coverLetterRequested, context.profile, context.cv]));
-  return { ...target, job, basis, blocked, reason };
+  return { ...target, job, basis, blocked, reason, duplicateId };
 }
 
 /** The same rules power the settings preview, the queue and the final send check. */
@@ -82,8 +90,9 @@ export function* candidates(context: Inputs) {
     WHERE j.triage = 'saved' AND a.id IS NULL
       AND (j.url LIKE 'https://%nijobs.com/job/%' OR j.url LIKE 'https://%nijobfinder.co.uk/job/%')
     ORDER BY j.match_score DESC, j.created_at DESC, j.id`);
+  const history = submissionHistory();
   for (const row of rows) {
-    const c = candidateFor(row.id, context);
+    const c = candidateFor(row.id, context, history);
     if (c) yield c;
   }
 }

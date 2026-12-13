@@ -105,6 +105,9 @@ export function AutoApplySettings() {
                   <div className="min-w-0">
                     <Link className="font-medium hover:underline" href={`/jobs/${c.job.id}`}>{c.job.title}</Link>
                     <p className="text-sm text-muted">{c.site} · {c.job.company} · {c.reason ?? status}</p>
+                    {c.duplicateId && (
+                      <Link className="text-sm font-medium text-accent underline" href={`/jobs/${c.duplicateId}`}>Review matching vacancy</Link>
+                    )}
                   </div>
                 </li>
               );
