@@ -451,3 +451,48 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
   }
   expect(errors).toEqual([]);
 });
+
+test("cross-board duplicate review links to the tracked vacancy with auto-apply off", async ({ page, baseURL }, info) => {
+  if (process.env.E2E_BASE_URL || process.env.E2E_LIVE || !baseURL?.startsWith("http://127.0.0.1:")) throw new Error("Requires the managed local mock app.");
+  await login(page);
+  await page.goto("/settings?tab=extension");
+  await page.getByLabel("Name this browser").fill("Duplicate review");
+  await page.getByRole("button", { name: "Create connection code" }).click();
+  const code = await page.getByLabel("Connection code").inputValue();
+  const headers = { Authorization: "Bearer " + code.split("#")[1] };
+  const capture = async (url: string, title: string) => {
+    const response = await page.request.post("/api/extension/capture", { headers, data: {
+      url, jsonLd: [posting(0)], fields: { title, company: "Dockside Analytics" },
+    } });
+    const saved = await response.json();
+    expect(saved).toMatchObject({ ok: true, duplicate: false });
+    // The mock assessment finishes after capture returns. Wait before loading the server-rendered preview.
+    await expect.poll(async () => {
+      const { jobs } = await (await page.request.get("/api/export")).json();
+      return jobs.find((job: { id: string }) => job.id === saved.id)?.matchScore;
+    }).toBeGreaterThan(80);
+    return saved.path as string;
+  };
+  const tracked = await capture("https://www.nijobs.com/job/900005432", "BI Analyst");
+  const copy = await capture(url(45), "BI Analyst – Belfast (Hybrid)");
+  await page.goto(tracked);
+  await page.getByLabel("Status", { exact: true }).selectOption("preparing");
+  await page.getByRole("button", { name: "Track this application" }).click();
+  await expect(page.getByText("Marked as preparing.")).toBeVisible();
+  await page.goto(settings);
+  await expect(page.getByRole("radio", { name: /^Off/ })).toBeChecked();
+  const row = page.locator("#saved li").filter({ has: page.locator(`a[href="${copy}"]`) });
+  await expect(row).toContainText("Possible duplicate");
+  const review = row.getByRole("link", { name: "Review matching vacancy" });
+  await expect(review).toHaveAttribute("href", tracked);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 920 });
+    await review.scrollIntoViewIfNeeded();
+    await expect(review).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await shot(page, "duplicate-review-" + width, info.project.name);
+  }
+  await review.click();
+  await expect(page).toHaveURL(tracked);
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("preparing");
+});

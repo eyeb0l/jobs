@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
 import type { AutoApplyRule } from "../../src/lib/settings";
-import { emptyCv, emptyProfile } from "../../src/lib/types";
+import { emptyCv, emptyProfile, type NormalisedJob } from "../../src/lib/types";
 
 const dir = mkdtempSync(path.join(os.tmpdir(), "jobs-auto-apply-"));
 process.env.JOBS_DATA_DIR = dir;
@@ -19,8 +19,9 @@ const { getApplication, setStatus } = await import("../../src/lib/applications")
 const { submittedDocuments } = await import("../../src/lib/submissions");
 const { getConfig, saveConfig, setSecret, AutoApplySchema } = await import("../../src/lib/settings");
 const { saveProfile, saveCv, getProfile } = await import("../../src/lib/profile");
-const { deleteJob, findByUrl, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
+const { deleteJob, findByUrl, findDuplicate, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
 const { canonicalJobUrl, directListing, niJobsListing } = await import("../../src/lib/job-url");
+const { jobFromJsonLd } = await import("../../src/lib/import");
 const { assessJob } = await import("../../src/lib/matching/assess");
 const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
 const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
@@ -48,9 +49,9 @@ function configure(mode: AutoApplyRule["mode"] = "send", extra: Partial<AutoAppl
   changeRule({ ...getConfig().autoApply, mode, browserId: browser, ...extra });
 }
 
-async function save(link = url, description = advert) {
+async function save(link = url, description = advert, details: Partial<NormalisedJob> = {}) {
   const id = insertJob({ source: "manual", title: "Data Analyst", externalId: null, company: "North Quay", url: link,
-    location: "Belfast", remote: "onsite", description }, { triage: "saved", locationOk: true, filterReason: null, prescore: 99, coverLetterRequested: null });
+    location: "Belfast", remote: "onsite", description, ...details }, { triage: "saved", locationOk: true, filterReason: null, prescore: 99, coverLetterRequested: null });
   assert.equal((await assessJob(id)).ok, true);
   return id;
 }
@@ -191,6 +192,231 @@ test("a tracker entry from another source can point to the same NIJobFinder appl
   assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
 });
 
+const duplicateReason = /possible duplicate.*review/i;
+const otherDuties = "Analyse clinical trial data in Belfast using SQL. Develop statistical models and work with the research team on regulatory filings.";
+const duties = advert + " Work with the finance team to reconcile payments, maintain branch dashboards and explain variances to managers.";
+
+test("cross-board variants escape capture but need review before a claim, even with only the second site selected", async () => {
+  const text = duties.replace("North Quay", "O’Neill & Sons");
+  const tracked = await save(url, text, { company: "O’Neill & Sons (NI) Ltd" });
+  setStatus(tracked, "applied");
+  const variant = { ...getJob(tracked)!, company: "O'Neill and Sons Limited", title: "Data Analyst – Belfast (Hybrid)",
+    location: "Belfast, Northern Ireland", url: finder, applyUrl: finder };
+  assert.equal(findDuplicate(variant), null);
+  const id = await save(finder, "New opportunity! " + text.replace("weekly", "monthly") + " Apply today.",
+    { company: variant.company, title: variant.title, location: variant.location });
+  configure("check", { sites: ["NIJobFinder"] });
+  const [preview] = [...queuePreview(inputs())];
+  assert.equal(preview!.job.id, id);
+  assert.match(preview!.reason!, duplicateReason);
+  assert.equal(preview!.duplicateId, tracked);
+  assert.equal(preview!.canSend, false);
+  assert.equal(preview!.waiting, false);
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  assert.equal(recentAttempts().length, 0);
+  assert.equal(usedToday(), 0);
+  assert.equal(getApplication(id), null);
+  assert.equal(listDocuments(id).length, 0);
+});
+
+test("an older advert and an application from another source still protect a repost outside the capture window", async () => {
+  const tracked = await save("https://other.example/123", duties);
+  run("UPDATE jobs SET created_at = '2020-01-01' WHERE id = ?", tracked);
+  setStatus(tracked, "preparing");
+  assert.equal(findDuplicate({ ...getJob(tracked)!, url, applyUrl: url }), null);
+  const id = await save(url, duties.toUpperCase().replaceAll(" ", " • "));
+  configure("check");
+  assert.match(candidateFor(id, inputs())!.reason!, duplicateReason);
+  assert.ok(!nextTask(browser)?.task);
+});
+
+test("different roles, locations, references, employers and descriptions remain independent", async () => {
+  const id = await save(finder, duties + " Job reference: DA-1234", { contractType: "Permanent" });
+  const tracked = await save("https://www.nijobs.com/job/2061049", duties + " Job reference: DA-1234");
+  setStatus(tracked, "applied");
+  configure("check", { sites: ["NIJobFinder"] });
+  const original = getJob(tracked)!;
+  for (const change of [
+    { title: "Senior Data Analyst" }, { title: "Data Engineer" }, { location: "Lisburn" }, { company: "South Quay" },
+    { contractType: "Temporary" }, { description: duties + " Job reference: DA-5678" },
+    { description: otherDuties },
+    { description: "Apply today." }, { company: null },
+  ]) {
+    updateJobDetails(tracked, { ...original, ...change });
+    assert.equal(candidateFor(id, inputs())!.reason, null, JSON.stringify(change));
+  }
+  updateJobDetails(tracked, original);
+  assert.match(candidateFor(id, inputs())!.reason!, duplicateReason);
+});
+
+test("only a possible submission or tracked vacancy holds the other board, including lost receipts", async () => {
+  await save(url);
+  const second = await save(finder, advert, { title: "Data Analyst (Hybrid)" });
+  configure("check", { sites: ["NIJobs", "NIJobFinder"] });
+  const first = claim();
+  assert.equal(formChecked(browser, first.id, "optional"), "checked");
+  assert.equal(candidateFor(second, inputs())!.reason, null);
+  configure("send");
+  const id = await editing();
+  assert.ok(await collectDocuments(browser, id, form));
+  assert.ok(grantSubmit(browser, id));
+  assert.match(candidateFor(second, inputs())!.reason!, duplicateReason);
+  stopAttempt(browser, id, "interrupted");
+  assert.equal(currentAttempt(listing)?.state, "unknown");
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  assert.equal(getApplication(second), null);
+  assert.equal(usedToday(), 1);
+  assert.ok(confirmSubmission(id));
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  run("DELETE FROM applications"); // The sent attempt also protects the other board independently.
+  assert.match(candidateFor(second, inputs())!.reason!, duplicateReason);
+});
+
+test("changing the board on the original job cannot escape an uncertain submission", async () => {
+  const job = await save();
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  const id = await editing();
+  assert.ok(await collectDocuments(browser, id, form));
+  assert.ok(grantSubmit(browser, id));
+  stopAttempt(browser, id, "interrupted");
+  updateJobDetails(job, { url: finder });
+  assert.ok((await assessJob(job)).ok);
+  assert.match(candidateFor(job, inputs())!.reason!, duplicateReason);
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+  assert.equal(currentAttempt(listing)?.state, "unknown");
+});
+
+test("an explicit vacancy reference can corroborate a rewritten advert, while conflicting hours or grades keep it separate", async () => {
+  const tracked = await save(finder, "Vacancy reference: FIN-4242. Create reports for finance.", {
+    title: "Data Analyst (Permanent)", location: "Belfast, County Antrim", contractType: "Full time",
+  });
+  setStatus(tracked, "applied");
+  const job = await save(url, duties + " Ref: fin-4242", { title: "Data Analyst – Belfast", contractType: "FULL_TIME" });
+  assert.match(candidateFor(job, inputs())!.reason!, duplicateReason);
+  updateJobDetails(tracked, { contractType: "Part-time" });
+  assert.equal(candidateFor(job, inputs())!.reason, null);
+  updateJobDetails(tracked, { contractType: "Full time", title: "Data Analyst – Grade 6" });
+  assert.equal(candidateFor(job, inputs())!.reason, null);
+});
+
+test("a full location in the title still holds a fresh claim against a shorter matching location", async () => {
+  const tracked = await save(url);
+  setStatus(tracked, "applied");
+  const copy = await save(finder, advert, { title: "Data Analyst – Belfast, County Antrim", location: "Belfast, County Antrim" });
+  configure("check", { sites: ["NIJobFinder"] });
+  assert.equal(candidateFor(copy, inputs())!.duplicateId, tracked);
+  assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
+});
+
+for (const [one, two] of [["2026_FIN_01", "2026_FIN_02"], ["1", "2"]]) {
+  test(`labelled reference ${one} distinguishes a separate vacancy and survives rewritten duties`, async () => {
+    const tracked = await save(finder, duties + " Job reference: " + two);
+    setStatus(tracked, "applied");
+    const job = await save(url, duties + " Job reference: " + one);
+    configure("check");
+    assert.equal(claim().listing, listing);
+    updateJobDetails(tracked, { description: otherDuties + " Ref: " + one });
+    assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+  });
+}
+
+test("abbreviated references distinguish different IDs and corroborate a rewritten advert", async () => {
+  const tracked = await save(finder, duties + " Ref. 2");
+  setStatus(tracked, "applied");
+  const job = await save(url, duties + " Job reference: 1");
+  configure("check");
+  assert.equal(claim().listing, listing);
+  updateJobDetails(tracked, { description: otherDuties + " Ref. 1" });
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+});
+
+function employment(...employmentType: string[]) {
+  const posting = { "@type": "JobPosting", title: "Data Analyst", employmentType };
+  return jobFromJsonLd([JSON.stringify(posting)], url)!.contractType;
+}
+
+test("the order of imported hours options does not change the vacancy", async () => {
+  const tracked = await save(finder, duties, { contractType: employment("FULL_TIME", "PART_TIME") });
+  setStatus(tracked, "applied");
+  const job = await save(url, duties, { contractType: employment("PART_TIME", "FULL_TIME") });
+  configure("check");
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+  assert.ok(!nextTask(browser)?.task);
+});
+
+test("a contractor and permanent post sharing the same template remain independent", async () => {
+  const tracked = await save(finder, duties, { contractType: employment("FULL_TIME", "PERMANENT") });
+  setStatus(tracked, "applied");
+  await save(url, duties, { contractType: employment("FULL_TIME", "CONTRACTOR") });
+  configure("check");
+  assert.equal(claim().listing, listing);
+});
+
+for (const title of ["Data Analyst (Contractor)", "Data Analyst – Contractor – Belfast", "Data Analyst – Contractor- Belfast"]) {
+  test(`the annotation in ${title} cannot bypass the grant or a new claim`, async () => {
+    const job = await save(url, duties, { contractType: employment("CONTRACTOR") });
+    const otherBoard = await save(finder, duties, { title });
+    configure();
+    const id = await editing();
+    assert.ok(await collectDocuments(browser, id, form));
+    setStatus(otherBoard, "applied");
+    assert.equal(grantSubmit(browser, id), false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(candidateFor(job, inputs())!.duplicateId, otherBoard);
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+    assert.ok(!nextTask(browser)?.task);
+  });
+}
+
+for (const [title, variant] of [
+  ["Contractor – Belfast", "Contractor"],
+  ["Contractor", "Belfast – Contractor – Full Time"],
+  ["Facilities Contractor-Liaison Officer", "Facilities – Contractor-Liaison Officer"],
+] as const) {
+  test(`Contractor as part of the role survives title cleanup in ${title} and ${variant}`, async () => {
+    saveProfile({ ...getProfile(), targetTitles: [title] });
+    const text = duties.replace("Data Analyst", title) + " Job reference: CQ-1001";
+    const tracked = await save(finder, text, { title: variant, contractType: "contractor" });
+    const job = await save(url, text, { title, contractType: "contractor" });
+    configure();
+    const id = await editing();
+    assert.ok(await collectDocuments(browser, id, form));
+    setStatus(tracked, "applied");
+    assert.equal(grantSubmit(browser, id), false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+    assert.ok(!nextTask(browser)?.task);
+  });
+}
+
+test("Contractor Support Officer is a different role from Support Officer", async () => {
+  saveProfile({ ...getProfile(), targetTitles: ["Support Officer"] });
+  const tracked = await save(finder, duties, { title: "Contractor Support Officer", contractType: "permanent" });
+  setStatus(tracked, "applied");
+  await save(url, duties, { title: "Support Officer", contractType: "permanent" });
+  configure("check");
+  assert.equal(claim().listing, listing);
+});
+
+test("a newly tracked cross-board copy revokes a staged grant and cannot be bypassed by retry", async () => {
+  const job = await save(url);
+  const otherBoard = await save(finder, advert, { title: "Data Analyst – Belfast, County Antrim", location: "Belfast, County Antrim" });
+  configure();
+  const id = await editing();
+  assert.ok(await collectDocuments(browser, id, form));
+  setStatus(otherBoard, "applied");
+  assert.equal(grantSubmit(browser, id), false);
+  const attempt = currentAttempt(listing)!;
+  assert.equal(attempt.state, "review");
+  assert.match(attempt.reason!, duplicateReason);
+  assert.equal(attempt.sending_at, null);
+  assert.equal(attempt.pending, null);
+  assert.equal(getApplication(job), null);
+  assert.ok(retryCheck(id, getConfig().autoApply.revision));
+  assert.ok(!nextTask(browser)?.task);
+});
+
 test("NIJobFinder holds a single name before spending on documents", async () => {
   saveProfile({ ...getProfile(), fullName: "Alex" });
   const job = await save(finder);
@@ -224,7 +450,7 @@ test("NIJobFinder requires a cover message and never grants profile replacement 
 test("NIJobFinder shares the daily cap but keeps receipts, retries and tracker exclusions separate from NIJobs", async () => {
   const job = await save(finder);
   const alias = await save(finder.replace("data-analyst/", "other-slug/"));
-  const niJobs = await save("https://www.nijobs.com/job/2061049");
+  const niJobs = await save("https://www.nijobs.com/job/2061049", otherDuties);
   setStatus(niJobs, "applied");
   configure("send", { sites: ["NIJobs", "NIJobFinder"], dailyLimit: 1, allowCvDeletion: true });
   const { id, listing: key } = nextTask(browser, ["NIJobFinder"])!.task!;
@@ -638,7 +864,7 @@ test("a negative or explicitly optional mention does not send an unwanted letter
 test("only the highest qualifying copy of a listing is queued, and existing application records win", async () => {
   const first = await save();
   const duplicate = await save(url.replace("north-quay", "changed"));
-  const second = await save(url.replace(listing, "108765433"));
+  const second = await save(url.replace(listing, "108765433"), otherDuties);
   for (const [id, score] of [[first, 89], [duplicate, 96], [second, 88]] as const) {
     const j = getJob(id)!;
     saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);

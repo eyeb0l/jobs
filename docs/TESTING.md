@@ -45,8 +45,16 @@ Use the managed loopback server and a free port. The first-run test sets up the 
 ```sh
 node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
-E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply'
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review'
 ```
+
+For just the duplicate review after the build, leave auto-apply off and run
+
+```sh
+E2E_BUILT=1 E2E_PORT=43349 E2E_ARTIFACT_DIR=artifacts/duplicate-review pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|cross-board duplicate review'
+```
+
+The test captures two synthetic adverts through the local API, tracks one as Preparing, and follows the other’s review link. It checks the warning at 1440 and 390 pixels and saves screenshots under `artifacts/duplicate-review/screens/`. No job board is opened. The unit suite above covers changed advert details, distinct vacancies, records outside the capture window, lost receipts and a tracker change immediately before the submit grant.
 
 The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_FIXTURE=1` to exercise the send path with synthetic documents. Leave it unset elsewhere. Normal mock servers allow check mode only. Unit tests use DOCX and text exports so they run without a browser installed. The Chromium suite checks actual PDF generation and uploads for both the CV and letter. The browser tests reject external app URLs, load the extension in a temporary Chromium profile and intercept each job site. Chromium also blocks DNS for the tested board and the simulated external application site. No live account, employer or AI provider is involved.
 
