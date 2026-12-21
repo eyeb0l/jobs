@@ -20,7 +20,7 @@ export const metadata = { title: "Settings" };
 
 const sections: Record<string, [string, string][]> = {
   ai: [["keys", "API keys"], ["models", "Models by task"], ["limits", "Automation and budget"], ["spend", "Spend this month"]],
-  sources: [["search", "What to search for"], ["uk", "UK job boards"], ["company", "Company career boards"], ["remote", "Remote job boards"], ["schedule", "Schedule"], ["board-keys", "Board API keys"], ["fetches", "Recent fetches"]],
+  sources: [["search", "What to search for"], ["ni", "Northern Ireland"], ["uk", "UK job boards"], ["company", "Company career boards"], ["remote", "Remote job boards"], ["schedule", "Schedule"], ["board-keys", "Board API keys"], ["fetches", "Recent fetches"]],
   extension: [["install", "Save jobs from any site"], ["connect", "Connect a browser"], ["browsers", "Connected browsers"]],
   "auto-apply": [["rules", "Direct applications"], ["activity", "Recent activity"], ["saved", "Saved listings"]],
   security: [["privacy", "How your data is protected"], ["passphrase", "Change passphrase"], ["data", "Your data"]],
@@ -221,7 +221,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   </div>
                 </Section>
 
-                <Section id="uk" title="UK job boards" description="Free developer keys. Both search by keyword and location, so they're the best source for Northern Ireland roles." className="border-t border-line">
+                <Section id="ni" title="Northern Ireland" description="No API keys needed. These sources cover the whole region, regardless of your search radius." className="border-t border-line">
+                  <div className="grid gap-4">
+                    <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Sends your search keywords to JobApplyNI. Checks the first page for each term and opens up to 12 new adverts per fetch." defaultChecked={c.sources.jobapplyni.enabled} />
+                    <Toggle name="nics" label={SOURCE_LABELS.nics} hint="Matches vacancies locally. Open the advert for the candidate information booklet." defaultChecked={c.sources.nics.enabled} />
+                    <Toggle name="hscni" label={SOURCE_LABELS.hscni} hint="Matches Health and Social Care vacancy summaries locally. Open the advert for the full job description." defaultChecked={c.sources.hscni.enabled} />
+                  </div>
+                </Section>
+
+                <Section id="uk" title="UK job boards" description="Search by keyword and location with free developer keys." className="border-t border-line">
                   <div className="grid gap-4">
                     <Card className="grid gap-4 p-5">
                       <Toggle name="adzuna" label="Adzuna" hint={<>Aggregates most UK boards. Get an app ID and key at <a className="underline" href="https://developer.adzuna.com/signup" target="_blank" rel="noreferrer">developer.adzuna.com</a>. Descriptions are snippets.</>} defaultChecked={c.sources.adzuna.enabled} />
@@ -297,6 +305,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                               <li key={s.source}>
                                 <span className="text-ink-2">{SOURCE_LABELS[s.source] ?? s.source}</span>:{" "}
                                 {s.skipped ? `skipped (${s.skipped})` : s.error ? <span className="text-bad">{s.error}</span> : `${s.fetched} found, ${s.added} new, ${s.duplicates} already seen, ${s.outOfArea} outside your area, ${s.irrelevant} not relevant${s.excluded ? `, ${s.excluded} excluded` : ""}${s.tooOld ? `, ${s.tooOld} too old` : ""}`}
+                                {s.warning && <span className="text-bad"> · {s.warning}</span>}
                               </li>
                             ))}
                           </ul>

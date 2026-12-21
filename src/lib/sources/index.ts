@@ -11,11 +11,15 @@ import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, getSecret, setMeta } from "../settings";
 import type { NormalisedJob } from "../types";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./ats";
+import { fetchHscni, fetchJobApplyNI, fetchNics } from "./ni";
 import { fetchHimalayas, fetchRemotive } from "./remote";
 import { fetchAdzuna, fetchReed } from "./uk";
 
 export const SOURCE_LABELS: Record<string, string> = {
   recruiter: "Recruiter introduction",
+  jobapplyni: "JobApplyNI",
+  nics: "Northern Ireland Civil Service",
+  hscni: "HSCNI Jobs",
   adzuna: "Adzuna",
   reed: "Reed",
   greenhouse: "Greenhouse",
@@ -26,8 +30,8 @@ export const SOURCE_LABELS: Record<string, string> = {
   manual: "Added by you",
 };
 
-/** Sources that search by keyword+location server-side; others return broad feeds we filter for relevance. */
-const TARGETED = new Set(["adzuna", "reed"]);
+/** Sources that search by keyword server-side; others return broad feeds we filter for relevance. */
+const TARGETED = new Set(["adzuna", "reed", "jobapplyni"]);
 
 export interface SourceSummary {
   source: string;
@@ -39,6 +43,7 @@ export interface SourceSummary {
   excluded: number;
   tooOld: number;
   error?: string;
+  warning?: string;
   skipped?: string;
 }
 
@@ -100,7 +105,28 @@ async function doFetch(): Promise<RunSummary> {
   const keywords = searchKeywords();
   const s = config.sources;
   const search = config.search;
-  const tasks: { source: string; run: () => Promise<NormalisedJob[]>; skip?: string }[] = [];
+  type Batch = { jobs: NormalisedJob[]; duplicates: number; warning?: string };
+  const tasks: { source: string; run: () => Promise<NormalisedJob[] | Batch>; skip?: string }[] = [];
+
+  const known = (source: string) => (id: string) =>
+    !!get("SELECT 1 FROM jobs WHERE dedupe_key = ?", `${source}:${id}`);
+  if (s.jobapplyni.enabled) {
+    tasks.push({
+      source: "jobapplyni",
+      skip: !keywords.length ? "No search keywords" : undefined,
+      run: () => {
+        // A cross-post keeps its JobApplyNI URL but uses the Civil Service dedupe key.
+        const saved = new Set(all<{ url: string }>(
+          "SELECT url FROM jobs WHERE source = 'jobapplyni' AND dedupe_key LIKE 'nics:%'",
+        ).map((row) => row.url));
+        const byId = known("jobapplyni");
+        const byCompetition = known("nics");
+        return fetchJobApplyNI(keywords, (id, url, ref) => byId(id) || saved.has(url) || (!!ref && byCompetition(ref)));
+      },
+    });
+  }
+  if (s.nics.enabled) tasks.push({ source: "nics", run: () => fetchNics(known("nics")) });
+  if (s.hscni.enabled) tasks.push({ source: "hscni", run: fetchHscni });
 
   if (s.adzuna.enabled) {
     const appKey = getSecret("adzuna_app_key");
@@ -157,12 +183,14 @@ async function doFetch(): Promise<RunSummary> {
   }
 
   const cutoff = Date.now() - search.maxAgeDays * 86400_000;
+  const titleSearches = keywords.map((term) => new RegExp(`(?:^|[^a-z0-9])${RegExp.escape(term)}(?:$|[^a-z0-9])`, "i"));
   const summaries: SourceSummary[] = [];
   const results = await Promise.all(
     tasks.map(async (t) => {
       if (t.skip) return { t, jobs: [] as NormalisedJob[], skipped: t.skip };
       try {
-        return { t, jobs: await t.run() };
+        const batch = await t.run();
+        return Array.isArray(batch) ? { t, jobs: batch } : { t, ...batch };
       } catch (err) {
         return { t, jobs: [] as NormalisedJob[], error: err instanceof Error ? err.message : String(err) };
       }
@@ -171,6 +199,11 @@ async function doFetch(): Promise<RunSummary> {
 
   for (const r of results) {
     const sum: SourceSummary = { source: r.t.source, fetched: r.jobs.length, added: 0, duplicates: 0, outOfArea: 0, irrelevant: 0, excluded: 0, tooOld: 0 };
+    if ("duplicates" in r && r.duplicates) {
+      sum.duplicates = r.duplicates;
+      sum.fetched += r.duplicates;
+    }
+    if ("warning" in r && r.warning) sum.warning = r.warning;
     if ("error" in r && r.error) sum.error = r.error;
     if ("skipped" in r && r.skipped) sum.skipped = r.skipped;
     for (const job of r.jobs) {
@@ -193,8 +226,11 @@ async function doFetch(): Promise<RunSummary> {
         sum.excluded++;
         continue;
       }
-      // Broad feeds (remote boards, company boards) must show some relevance to be kept.
-      if (!TARGETED.has(job.source) && p.titleScore < 0.2 && p.skillHits.length < 3) {
+      // The public NI boards publish full lists. Honour explicit title searches
+      // locally even if they differ from the profile used to compute the score.
+      const localMatch = (job.source === "nics" || job.source === "hscni") &&
+        titleSearches.some((pattern) => pattern.test(job.title));
+      if (!TARGETED.has(job.source) && !localMatch && p.titleScore < 0.2 && p.skillHits.length < 3) {
         sum.irrelevant++;
         continue;
       }

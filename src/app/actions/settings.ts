@@ -122,6 +122,9 @@ export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<
       c.search.maxAgeDays = num(fd, "maxAgeDays");
       c.search.includeRemote = fd.get("includeRemote") === "on";
       c.search.includeROI = fd.get("includeROI") === "on";
+      for (const k of ["jobapplyni", "nics", "hscni"] as const) {
+        c.sources[k].enabled = fd.get(k) === "on";
+      }
       c.sources.adzuna = { enabled: fd.get("adzuna") === "on", appId: String(fd.get("adzunaAppId") ?? "").trim() };
       c.sources.reed = { enabled: fd.get("reed") === "on" };
       c.sources.remotive = { enabled: fd.get("remotive") === "on" };

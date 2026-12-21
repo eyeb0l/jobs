@@ -146,6 +146,9 @@ export function fingerprintOf(j: Pick<NormalisedJob, "company" | "title">): stri
 }
 
 export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "url" | "title" | "company">): string {
+  // JobApplyNI sometimes advertises the same Civil Service competition under
+  // "NICS" instead of the department name. Only share an exact competition ID.
+  if (j.source === "jobapplyni" && j.externalId && /^IRC\d+$/.test(j.externalId)) return `nics:${j.externalId}`;
   if (j.externalId) return `${j.source}:${j.externalId}`;
   if (j.url) return urlDedupeKey(j.url);
   return `manual:${newId()}`;
@@ -198,13 +201,36 @@ export function recentSavedJobs(limit = 25): Job[] {
 // A recruiter introduction participates in vacancy matching once an advert is attached.
 const HAS_VACANCY = "(j.source != 'recruiter' OR COALESCE(j.url, '') != '' OR trim(j.description) != '')";
 
+// Captures have no external ID, but the HSCNI advert URL identifies the post.
+function hscniId(url: string | null) {
+  if (!url || !URL.canParse(url)) return;
+  const u = new URL(url);
+  if (u.origin !== "https://jobs.hscni.net" || u.username || u.password) return;
+  return u.pathname.match(/^\/Job\/(\d+)\/[a-z0-9-]+\/?$/i)?.[1];
+}
+
 /** Returns the existing job id if this listing (or an obvious cross-source duplicate) is already stored. */
 export function findDuplicate(j: NormalisedJob): string | null {
   const byKey = get<{ id: string }>("SELECT id FROM jobs WHERE dedupe_key = ?", dedupeKeyOf(j));
   if (byKey) return byKey.id;
+  const post = hscniId(j.url);
+  if (post) {
+    const existing = all<{ id: string; url: string }>(
+      "SELECT id, url FROM jobs WHERE url LIKE ?", `%/Job/${post}/%`,
+    ).find((row) => hscniId(row.url) === post);
+    if (existing) return existing.id;
+  }
   if (!j.company) return null;
   const since = new Date(Date.now() - 45 * 86400_000).toISOString();
-  return get<{ id: string }>(`SELECT j.id FROM jobs j WHERE ${HAS_VACANCY} AND j.fingerprint = ? AND j.created_at >= ?`, fingerprintOf(j), since)?.id ?? null;
+  // Distinct vacancies in one trust or department often share a title. The
+  // exact key above already caught repeats and shared IRC competition IDs.
+  const distinctIds = j.externalId && ["hscni", "nics", "jobapplyni"].includes(j.source);
+  const matches = all<{ id: string; url: string | null }>(
+    `SELECT j.id, j.url FROM jobs j WHERE ${HAS_VACANCY} AND j.fingerprint = ? AND j.created_at >= ?
+     AND (j.source != ? OR j.external_id IS NULL)`,
+    fingerprintOf(j), since, distinctIds ? j.source : "",
+  );
+  return matches.find((row) => !post || !hscniId(row.url))?.id ?? null;
 }
 
 export function insertJob(
