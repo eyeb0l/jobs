@@ -62,11 +62,22 @@ function competitionRef(ref?: string) {
   return ref && /^IRC\d+$/i.test(ref) ? ref.toUpperCase() : null;
 }
 
-function jobApplyIds($: CheerioAPI) {
+function jobApplyUrl(id: string) {
+  return `${JOB_APPLY}/Vacancy/VacancyDetail?Id=${id}`;
+}
+
+function jobApplyIds($: CheerioAPI, references: Map<string, string>) {
   const ids: string[] = [];
   for (const a of $("h2.card-title a")) {
     const id = /^\/Vacancy\/VacancyDetail\?Id=(\d+)(?:&|$)/i.exec($(a).attr("href") ?? "")?.[1];
-    if (id) ids.push(id);
+    if (!id) continue;
+    ids.push(id);
+    const card = $(a).closest(".card");
+    if (normaliseSpace(card.find("p.h5").text()) === "NICS") {
+      const ref = card.find("dt").filter((_, el) => normaliseSpace($(el).text()) === "Job ref.").next("dd");
+      const reference = competitionRef(normaliseSpace(ref.text()));
+      if (reference) references.set(id, reference);
+    }
   }
   if (!ids.length && !/^0 jobs in\b/i.test(normaliseSpace($("h1.mb-3").text()))) {
     throw new Error("Could not read JobApplyNI search results.");
@@ -100,15 +111,30 @@ function jobApplyDetail($: CheerioAPI, id: string, url: string): NormalisedJob {
   };
 }
 
+// Give deferred detail requests priority over new arrivals and previously
+// rejected adverts. Only visit IDs that are still on the current pages.
+async function fetchDetails(queueKey: string, pending: Set<string>, deadline: AbortSignal, visit: (id: string) => Promise<void>) {
+  const deferred = (getMeta(queueKey) ?? "").split(",").filter((id) => pending.has(id));
+  const queue = [...new Set([...deferred, ...pending])];
+  let attempts = 0;
+  for (const id of queue) {
+    if (attempts >= DETAIL_LIMIT || deadline.aborted) break;
+    attempts++;
+    await visit(id);
+  }
+  if (attempts) setMeta(queueKey, queue.slice(attempts).join(","));
+}
+
 /** One results page per keyword. Interleave the pages so the first term cannot use up the detail budget. */
-export async function fetchJobApplyNI(keywords: string[], known: (id: string) => boolean) {
+export async function fetchJobApplyNI(keywords: string[], known: (id: string, url: string, reference?: string) => boolean) {
   const deadline = AbortSignal.timeout(45_000);
   const pages: (string[] | null)[] = [];
+  const references = new Map<string, string>();
   let failure: unknown;
   for (const keyword of keywords.slice(0, 6)) {
     try {
       const query = new URLSearchParams({ keyword, DoSearch: "true" });
-      pages.push(jobApplyIds(await page(`${JOB_APPLY}/?${query}`, deadline)));
+      pages.push(jobApplyIds(await page(`${JOB_APPLY}/?${query}`, deadline), references));
     } catch (err) {
       failure = err;
       pages.push(null);
@@ -123,24 +149,16 @@ export async function fetchJobApplyNI(keywords: string[], known: (id: string) =>
     for (const p of pages) if (p?.[i]) ids.add(p[i]);
   }
   const jobs: NormalisedJob[] = [];
-  // Give deferred adverts priority over new arrivals and previously rejected
-  // results. Only request IDs still present on the current first pages.
-  const pending = new Set([...ids].filter((id) => !known(id)));
+  const pending = new Set([...ids].filter((id) => !known(id, jobApplyUrl(id), references.get(id))));
   const duplicates = ids.size - pending.size;
-  const deferred = (getMeta(queueKey) ?? "").split(",").filter((id) => pending.has(id));
-  const queue = [...new Set([...deferred, ...pending])];
-  let attempts = 0;
-  for (const id of queue) {
-    if (attempts >= DETAIL_LIMIT || deadline.aborted) break;
-    attempts++;
-    const url = `${JOB_APPLY}/Vacancy/VacancyDetail?Id=${id}`;
+  await fetchDetails(queueKey, pending, deadline, async (id) => {
+    const url = jobApplyUrl(id);
     try {
       jobs.push(jobApplyDetail(await page(url, deadline), id, url));
     } catch (err) {
       failure = err;
     }
-  }
-  if (attempts) setMeta(queueKey, queue.slice(attempts).join(","));
+  });
   if (!jobs.length && failure) throw failure;
   return {
     jobs: stillOpen(jobs),
@@ -153,7 +171,6 @@ export async function fetchNics(known: (id: string) => boolean): Promise<Normali
   const deadline = AbortSignal.timeout(45_000);
   const $ = await page(`${NICS}/jobs/vacancies.aspx`, deadline);
   const jobs: NormalisedJob[] = [];
-  let attempts = 0;
   for (const item of $(".jobs-story")) {
     const card = $(item);
     const link = card.find("h2 a");
@@ -168,16 +185,7 @@ export async function fetchNics(known: (id: string) => boolean): Promise<Normali
     const fields = labelledFields(card.find("p").toArray().map((p) => $(p).text()));
     const externalId = competitionRef(fields.get("REF")) ?? id;
     const location = fields.get("LOCATION") || null;
-    let description = htmlToText(card.html());
-    if (closingDate >= ukDate() && !known(externalId) && ++attempts <= DETAIL_LIMIT && !deadline.aborted) {
-      try {
-        const detail = await page(url, deadline);
-        const blurb = htmlToText(detail(".jobs-blurb").html());
-        if (blurb) description += "\n\n" + blurb;
-      } catch {
-        // The public listing still contains the reference, department, salary and deadline.
-      }
-    }
+    const description = htmlToText(card.html());
     jobs.push({
       source: "nics", externalId, url, title, company: fields.get("DEPARTMENT") || null,
       location, salaryText: fields.get("SALARY"), remote: inferRemote(title, location, description),
@@ -187,7 +195,22 @@ export async function fetchNics(known: (id: string) => boolean): Promise<Normali
   if (!jobs.length && !/no (?:current )?(?:job )?vacancies/i.test($("#Col1").text())) {
     throw new Error("Could not read NI Civil Service vacancies.");
   }
-  return stillOpen(jobs);
+  const open = stillOpen(jobs);
+  const pending = new Map(open.filter((job) => !known(job.externalId!)).map((job) => [job.externalId!, job]));
+  await fetchDetails("nics_deferred", new Set(pending.keys()), deadline, async (id) => {
+    const job = pending.get(id)!;
+    try {
+      const detail = await page(job.url!, deadline);
+      const blurb = htmlToText(detail(".jobs-blurb").html());
+      if (blurb) {
+        job.description += "\n\n" + blurb;
+        job.remote = inferRemote(job.title, job.location, job.description);
+      }
+    } catch {
+      // Keep the listing summary if the detail page is unavailable.
+    }
+  });
+  return open;
 }
 
 /** The public search lists all trusts together. Full job packs require a separate application step. */

@@ -114,7 +114,15 @@ async function doFetch(): Promise<RunSummary> {
     tasks.push({
       source: "jobapplyni",
       skip: !keywords.length ? "No search keywords" : undefined,
-      run: () => fetchJobApplyNI(keywords, known("jobapplyni")),
+      run: () => {
+        // A cross-post keeps its JobApplyNI URL but uses the Civil Service dedupe key.
+        const saved = new Set(all<{ url: string }>(
+          "SELECT url FROM jobs WHERE source = 'jobapplyni' AND dedupe_key LIKE 'nics:%'",
+        ).map((row) => row.url));
+        const byId = known("jobapplyni");
+        const byCompetition = known("nics");
+        return fetchJobApplyNI(keywords, (id, url, ref) => byId(id) || saved.has(url) || (!!ref && byCompetition(ref)));
+      },
     });
   }
   if (s.nics.enabled) tasks.push({ source: "nics", run: () => fetchNics(known("nics")) });

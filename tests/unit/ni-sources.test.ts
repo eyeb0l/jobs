@@ -107,8 +107,10 @@ test("manual and scheduled discovery share filters, date handling and competitio
   assert.equal(trust.closingDate, "2099-04-03");
   assert.equal(trust.contractType, "Permanent");
   assert.equal(trust.descriptionTruncated, true);
+  calls.length = 0;
   const second = await runFetch("schedule");
   assert.equal(second.added, 0);
+  assert.ok(!calls.includes("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=2"));
   assert.deepEqual(second.sources.map((s) => s.duplicates), [2, 1, 1]);
   assert.equal(lastRun()?.trigger, "schedule");
 });
@@ -314,4 +316,45 @@ test("an empty or shorter keyword page cannot starve other JobApplyNI results", 
     assert.ok(requests <= 12);
   }
   assert.ok(findByUrl("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=24"));
+});
+
+test("JobApplyNI recognises a competition saved first from the Civil Service board", async () => {
+  saveConfig((c) => { c.search.keywords = ["officer"]; c.sources.nics.enabled = true; });
+  assert.equal((await runFetch("manual")).added, 1);
+  saveConfig((c) => { c.sources.jobapplyni.enabled = true; });
+  const serve = globalThis.fetch;
+  calls.length = 0;
+  globalThis.fetch = (input, init) => new URL(String(input)).pathname === "/"
+    ? Promise.resolve(new Response(`<div class="card">${search([2])}<p class="h5">NICS</p>
+        <dl><dt>Vacancy ID</dt><dd>2</dd><dt>Job ref.</dt><dd>IRC123456</dd></dl></div>`))
+    : serve(input, init);
+  assert.equal((await runFetch("schedule")).sources[0].duplicates, 1);
+  assert.ok(!calls.some((url) => url.includes("VacancyDetail")));
+});
+
+test("NICS advances past rejected summaries to find a skills-only match in later details", async () => {
+  saveConfig((c) => { c.sources.nics.enabled = true; });
+  saveCv({ ...emptyCv(), skills: ["analysis", "drafting", "negotiation"].map((name) => ({ id: name, name, category: "" })) });
+  const listings = Array.from({ length: 13 }, (_, i) => nics
+    .replaceAll("IRC123456", "IRC" + (100000 + i))
+    .replace("123456789abc", String(i).padStart(12, "0")));
+  const target = nicsUrl.replace("123456789abc", "000000000012");
+  const requests: string[] = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith("/jobs/vacancies.aspx")) return new Response(listings.join(""));
+    requests.push(url);
+    return new Response(`<div class="jobs-blurb">${url === target ? "Analysis, drafting and negotiation" : "Other duties"}</div>`);
+  };
+  assert.equal((await runFetch("manual")).added, 0);
+  assert.equal(requests.length, 12);
+  assert.ok(!requests.includes(target));
+  requests.length = 0;
+  assert.equal((await runFetch("schedule")).added, 1);
+  assert.equal(requests[0], target);
+  assert.ok(requests.length <= 12);
+  assert.match(findByUrl(target)!.description, /Analysis, drafting and negotiation/);
+  requests.length = 0;
+  assert.equal((await runFetch("manual")).added, 0);
+  assert.ok(!requests.includes(target));
 });
