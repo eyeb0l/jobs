@@ -11,7 +11,7 @@ src/
     auth.ts       passphrase + sessions         settings.ts typed config + encrypted secrets
     profile.ts    profile + CV fact base        jobs.ts / applications.ts / documents.ts
     location.ts   NI/ROI/UK/remote rules        matching/   heuristic prescore, optional Decisions screen, AI assessment
-    sources/      Adzuna, Reed, Greenhouse, Lever, Ashby, Remotive, Himalayas, fetch orchestrator
+    sources/      JobApplyNI, NICS, HSCNI, Adzuna, Reed, Greenhouse, Lever, Ashby, Remotive, Himalayas, fetch orchestrator
     ai/           model catalogue, provider-neutral structured calls, prompts
     cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
     import.ts     add-a-job from URL (ATS APIs → JSON-LD → AI extraction), SSRF-guarded

@@ -1,0 +1,224 @@
+import "server-only";
+import { load, type CheerioAPI } from "cheerio/slim";
+import { getMeta, setMeta } from "../settings";
+import { htmlToText, normaliseSpace, ukDate, validDateInput } from "../text";
+import type { NormalisedJob } from "../types";
+import { inferRemote, USER_AGENT } from "./http";
+
+const JOB_APPLY = "https://www.jobapplyni.com";
+const NICS = "https://irecruit-ext.hrconnect.nigov.net";
+const HSC = "https://jobs.hscni.net";
+const DETAIL_LIMIT = 12;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// These are public HTML listings. Never follow redirects, application links or
+// arbitrary URLs from the page. Limit both the response and the whole polling run.
+async function page(url: string, deadline: AbortSignal): Promise<CheerioAPI> {
+  const response = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
+    signal: AbortSignal.any([deadline, AbortSignal.timeout(10_000)]),
+    redirect: "error",
+    cache: "no-store",
+  });
+  if (!response.ok || !response.body) throw new Error(`HTTP ${response.status} from ${new URL(url).host}`);
+  let size = 0;
+  const chunks: Uint8Array[] = [];
+  for await (const chunk of response.body) {
+    size += chunk.length;
+    if (size > 4 * 1024 * 1024) throw new Error("Vacancy page too large.");
+    chunks.push(chunk);
+  }
+  const $ = load(Buffer.concat(chunks));
+  $("script, style, noscript, template").remove();
+  return $;
+}
+
+// Calendar days as displayed in the UK. Never let Date.parse swap day and month.
+function day(text: string): string | null {
+  const numeric = text.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const written = text.match(/\b(\d{1,2}) ([A-Za-z]+) (\d{4})\b/);
+  const parts = numeric ?? written;
+  if (!parts) return null;
+  const month = numeric ? numeric[2] : String(1 + MONTHS.indexOf(parts[2].slice(0, 3)));
+  const iso = `${parts[3]}-${month.padStart(2, "0")}-${parts[1].padStart(2, "0")}`;
+  return validDateInput(iso) ? iso : null;
+}
+
+function stillOpen(jobs: NormalisedJob[]) {
+  const today = ukDate();
+  return jobs.filter((job) => job.closingDate && job.closingDate >= today);
+}
+
+function labelledFields(lines: string[]) {
+  const fields = new Map<string, string>();
+  for (const line of lines) {
+    const [key, ...value] = normaliseSpace(line).split(":");
+    fields.set(key, value.join(":").trim());
+  }
+  return fields;
+}
+
+function competitionRef(ref?: string) {
+  return ref && /^IRC\d+$/i.test(ref) ? ref.toUpperCase() : null;
+}
+
+function jobApplyIds($: CheerioAPI) {
+  const ids: string[] = [];
+  for (const a of $("h2.card-title a")) {
+    const id = /^\/Vacancy\/VacancyDetail\?Id=(\d+)(?:&|$)/i.exec($(a).attr("href") ?? "")?.[1];
+    if (id) ids.push(id);
+  }
+  if (!ids.length && !/^0 jobs in\b/i.test(normaliseSpace($("h1.mb-3").text()))) {
+    throw new Error("Could not read JobApplyNI search results.");
+  }
+  return ids;
+}
+
+function jobApplyDetail($: CheerioAPI, id: string, url: string): NormalisedJob {
+  const card = $(".card-header h1").first().closest(".card");
+  const fields = new Map<string, string>();
+  for (const label of card.find("dt")) {
+    fields.set(normaliseSpace($(label).text()), normaliseSpace($(label).next("dd").text()));
+  }
+  const title = normaliseSpace(card.find("h1").text());
+  const body = card.find(".col-md-8");
+  const description = htmlToText($.html(body.children("h3").first().nextAll()));
+  const closingDate = day(fields.get("Closing date") ?? "");
+  if (fields.get("Vacancy ID") !== id || !title || !description || !closingDate) {
+    throw new Error("Could not verify JobApplyNI vacancy details.");
+  }
+  const company = normaliseSpace(body.find(".card-title").text()) || null;
+  const reference = company === "NICS" ? competitionRef(fields.get("Job ref.")) : null;
+  const area = fields.get("Area");
+  const location = [fields.get("Location"), area?.replace(/^Co /, "County ")].filter(Boolean);
+  return {
+    source: "jobapplyni", externalId: reference ?? id, url, title, company,
+    location: [...new Set(location)].join(", ") || null,
+    remote: inferRemote(title, ...location, description),
+    salaryText: fields.get("Salary"), contractType: fields.get("Contract Type"),
+    description, postedAt: day(fields.get("Published date") ?? ""), closingDate,
+  };
+}
+
+/** One results page per keyword. Interleave the pages so the first term cannot use up the detail budget. */
+export async function fetchJobApplyNI(keywords: string[], known: (id: string) => boolean) {
+  const deadline = AbortSignal.timeout(45_000);
+  const pages: (string[] | null)[] = [];
+  let failure: unknown;
+  for (const keyword of keywords.slice(0, 6)) {
+    try {
+      const query = new URLSearchParams({ keyword, DoSearch: "true" });
+      pages.push(jobApplyIds(await page(`${JOB_APPLY}/?${query}`, deadline)));
+    } catch (err) {
+      failure = err;
+      pages.push(null);
+      if (deadline.aborted) break;
+    }
+  }
+  // A partial set of pages must not overwrite progress on the full set.
+  // Track positions that contributed IDs (at most six), never the terms.
+  const queueKey = "jobapplyni_deferred:" + pages.map((p) => p?.length ? "1" : "0").join("");
+  const ids = new Set<string>();
+  for (let i = 0; pages.some((p) => p && i < p.length); i++) {
+    for (const p of pages) if (p?.[i]) ids.add(p[i]);
+  }
+  const jobs: NormalisedJob[] = [];
+  // Give deferred adverts priority over new arrivals and previously rejected
+  // results. Only request IDs still present on the current first pages.
+  const pending = new Set([...ids].filter((id) => !known(id)));
+  const duplicates = ids.size - pending.size;
+  const deferred = (getMeta(queueKey) ?? "").split(",").filter((id) => pending.has(id));
+  const queue = [...new Set([...deferred, ...pending])];
+  let attempts = 0;
+  for (const id of queue) {
+    if (attempts >= DETAIL_LIMIT || deadline.aborted) break;
+    attempts++;
+    const url = `${JOB_APPLY}/Vacancy/VacancyDetail?Id=${id}`;
+    try {
+      jobs.push(jobApplyDetail(await page(url, deadline), id, url));
+    } catch (err) {
+      failure = err;
+    }
+  }
+  if (attempts) setMeta(queueKey, queue.slice(attempts).join(","));
+  if (!jobs.length && failure) throw failure;
+  return {
+    jobs: stillOpen(jobs),
+    duplicates,
+    warning: failure ? "Some searches or adverts could not be read." : undefined,
+  };
+}
+
+export async function fetchNics(known: (id: string) => boolean): Promise<NormalisedJob[]> {
+  const deadline = AbortSignal.timeout(45_000);
+  const $ = await page(`${NICS}/jobs/vacancies.aspx`, deadline);
+  const jobs: NormalisedJob[] = [];
+  let attempts = 0;
+  for (const item of $(".jobs-story")) {
+    const card = $(item);
+    const link = card.find("h2 a");
+    const href = link.attr("href") ?? "";
+    const path = href.startsWith(NICS + "/") ? href.slice(NICS.length) : href;
+    const match = /^\/jobs\/vacancies-details\.aspx\?ID=([\da-f-]{36})$/i.exec(path);
+    const closingDate = day(normaliseSpace(card.find(".jobs-date").text()));
+    const title = normaliseSpace(link.text()).replace(/^IRC\d+\s*-\s*/i, "");
+    if (!match || !title || !closingDate) continue;
+    const id = match[1].toLowerCase();
+    const url = `${NICS}/jobs/vacancies-details.aspx?ID=${id}`;
+    const fields = labelledFields(card.find("p").toArray().map((p) => $(p).text()));
+    const externalId = competitionRef(fields.get("REF")) ?? id;
+    const location = fields.get("LOCATION") || null;
+    let description = htmlToText(card.html());
+    if (closingDate >= ukDate() && !known(externalId) && ++attempts <= DETAIL_LIMIT && !deadline.aborted) {
+      try {
+        const detail = await page(url, deadline);
+        const blurb = htmlToText(detail(".jobs-blurb").html());
+        if (blurb) description += "\n\n" + blurb;
+      } catch {
+        // The public listing still contains the reference, department, salary and deadline.
+      }
+    }
+    jobs.push({
+      source: "nics", externalId, url, title, company: fields.get("DEPARTMENT") || null,
+      location, salaryText: fields.get("SALARY"), remote: inferRemote(title, location, description),
+      closingDate, description, descriptionTruncated: true,
+    });
+  }
+  if (!jobs.length && !/no (?:current )?(?:job )?vacancies/i.test($("#Col1").text())) {
+    throw new Error("Could not read NI Civil Service vacancies.");
+  }
+  return stillOpen(jobs);
+}
+
+/** The public search lists all trusts together. Full job packs require a separate application step. */
+export async function fetchHscni(): Promise<NormalisedJob[]> {
+  const $ = await page(`${HSC}/Search`, AbortSignal.timeout(15_000));
+  const employers = new Map<string, string>();
+  for (const option of $("#SearchOrgID option")) {
+    employers.set($(option).attr("value") ?? "", normaliseSpace($(option).text()));
+  }
+  const jobs: NormalisedJob[] = [];
+  for (const item of $("article.job-result")) {
+    const card = $(item);
+    const link = card.find("h2 a").first();
+    const path = link.attr("href") ?? "";
+    const id = /^\/Job\/(\d+)\/[a-z0-9-]+$/i.exec(path)?.[1];
+    const title = normaliseSpace(link.text());
+    const closing = normaliseSpace(card.find(".job-closing").text());
+    const closingDate = day(closing);
+    if (!id || id !== card.attr("data-id") || !title || !closingDate) continue;
+    const org = card.find('a[href^="/Organisation/Detail/"]').attr("href")?.match(/Detail\/(\d+)/)?.[1];
+    const fields = labelledFields(card.find(".job-overview li").toArray().map((li) => $(li).text()));
+    // Many locations name only a hospital or a trust, with no town or postcode.
+    const place = fields.get("Location");
+    const location = place && !/northern ireland/i.test(place) ? place + ", Northern Ireland" : place || "Northern Ireland";
+    const description = [title, normaliseSpace(card.find(".job-ref").text()), htmlToText(card.find(".job-overview").html()), closing].filter(Boolean).join("\n");
+    jobs.push({
+      source: "hscni", externalId: id, url: HSC + path, title, company: employers.get(org ?? "") || null,
+      location, remote: inferRemote(title, location), salaryText: fields.get("Salary"),
+      contractType: fields.get("Contract Type"), closingDate, description, descriptionTruncated: true,
+    });
+  }
+  if (!jobs.length && !/no jobs found/i.test($(".jobs").text())) throw new Error("Could not read HSCNI vacancies.");
+  return stillOpen(jobs);
+}

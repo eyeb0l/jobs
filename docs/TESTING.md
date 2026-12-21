@@ -168,6 +168,22 @@ E2E_BUILT=1 E2E_PORT=3387 E2E_ARTIFACT_DIR=artifacts/preparation-focused pnpm te
 
 `E2E_BUILT=1` lets Playwright start and stop the built app with mock AI and fresh data in `.data/e2e-3387`, including on machines where the development server repeatedly reloads. The test checks the suggested CV, cover letter and recruitment agency, saves the suggested CV with a pasted letter and employer override, and verifies an explicit document removal after reload. It also changes stage from the board, refreshes after correspondence, and prepares an unsolicited recruiter call at phone width. The expanded application form is captured at desktop and phone widths in the same screenshots directory. The desktop interview and phone recruiter screenshots are in `artifacts/preparation-focused/screens/`. Each test writes its browser health log to the artifact directory.
 
+### Northern Ireland vacancy sources
+
+Run the isolated parser and fetch tests, then check opt-in, persistence, source filters and layout in Chromium. Use free ports and the managed mock server.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/ni-sources.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=43951 E2E_ARTIFACT_DIR=artifacts/ni pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NI sources:'
+```
+
+For a read-only live check, run the following after the build. This sends the test term `officer` to JobApplyNI and reads the public Civil Service and HSCNI vacancy pages. AI stays mocked. Inspect the counts in Recent fetches, the test’s `ni-1440.png`, `ni-390.png`, `ni-live.png` and `browser-health.json` under `artifacts/ni-live/`. The number of open vacancies varies. The test checks the original JobApplyNI link when there are new matches, without opening an application.
+
+```sh
+E2E_BUILT=1 E2E_PORT=43952 E2E_NI_LIVE=1 E2E_ARTIFACT_DIR=artifacts/ni-live pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NI sources:'
+```
+
 ### Live sources (opt-in, real network)
 
 Run against a production build. Under a Playwright-managed `next dev`, the first page sometimes reloads in a loop on cold start.

@@ -59,6 +59,9 @@ export const ConfigSchema = z.object({
     .prefault({}),
   sources: z
     .object({
+      jobapplyni: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+      nics: z.object({ enabled: z.boolean().default(false) }).prefault({}),
+      hscni: z.object({ enabled: z.boolean().default(false) }).prefault({}),
       adzuna: z.object({ enabled: z.boolean().default(false), appId: z.string().default("") }).prefault({}),
       reed: z.object({ enabled: z.boolean().default(false) }).prefault({}),
       greenhouse: z.object({ enabled: z.boolean().default(false), boards: z.array(z.string()).default([]) }).prefault({}),
