@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Plus, Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 import { assessBatchAction } from "@/app/actions/jobs";
@@ -6,6 +6,7 @@ import { AdaptiveSummary } from "@/components/adaptive-evidence";
 import { BulkBar, SelectPage } from "@/components/bulk-select";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { JobActions, JobRow } from "@/components/job-bits";
+import { Pages } from "@/components/pages";
 import { Tabs } from "@/components/tabs";
 import { TriageList } from "@/components/triage";
 import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
@@ -13,6 +14,7 @@ import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { bulkBlocker } from "@/lib/bulk-apply";
 import { jobsWithCv } from "@/lib/documents";
+import { duplicateGroups } from "@/lib/duplicate-review";
 import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
 import { LOCATION_FILTERS, countJobs, jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
@@ -61,17 +63,6 @@ function Filters({ search }: { search: JobSearch }) {
   );
 }
 
-function Pages({ search, pages }: { search: JobSearch; pages: number }) {
-  const { page } = search;
-  return (
-    <nav aria-label="Job pages" className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm tabular-nums">
-      {page > 1 && <LinkButton size="sm" href={jobsHref({ ...search, page: page - 1 })}><ChevronLeft size={15} /> Previous</LinkButton>}
-      <span className="text-muted">Page {page} of {pages}</span>
-      {page < pages && <LinkButton size="sm" href={jobsHref({ ...search, page: page + 1 })}>Next <ChevronRight size={15} /></LinkButton>}
-    </nav>
-  );
-}
-
 const empty = {
   new: ["Nothing new to review", "Fetch from your sources or add a job you’ve found elsewhere."],
   saved: ["No saved jobs yet", "Use the bookmark beside a job to keep it here for later."],
@@ -93,6 +84,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const search = { ...requested, page };
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
+  const duplicates = duplicateGroups().length;
   const placeOf = jobPlacer();
   const withCv = jobsWithCv(jobs.map(job => job.id));
   const selectable = jobs.filter(job => job.hasVacancy).map(job => ({ id: job.id, hasCv: withCv.has(job.id) }));
@@ -131,6 +123,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <Link href="/jobs/skipped" aria-label="Review skipped vacancies" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
           <span className="sm:hidden">Skipped vacancies</span><span className="hidden sm:inline">Review skipped vacancies</span>
         </Link>
+        {duplicates > 0 && (
+          <Link href="/jobs/duplicates" aria-label={`Review possible duplicates (${duplicates})`} className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
+            <span className="sm:hidden">Duplicates ({duplicates})</span><span className="hidden sm:inline">Review possible duplicates ({duplicates})</span>
+          </Link>
+        )}
         {canScore && counts.unscored > 0 && (
           <details className="text-muted open:basis-full">
             <summary className="min-h-10 w-fit py-2.5 font-medium text-ink-2">Assess in bulk ({counts.unscored} ready)</summary>
@@ -168,7 +165,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           } />
         )}
       </TriageList>
-      {pages > 1 && <Pages search={search} pages={pages} />}
+      <Pages label="Job pages" page={page} pages={pages} href={page => jobsHref({ ...search, page })} />
       <BulkBar blocker={bulkBlocker()} pageIds={jobs.map(job => job.id)} />
     </div>
   );

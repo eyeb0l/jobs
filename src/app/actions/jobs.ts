@@ -7,9 +7,10 @@ import { addNote, getApplication, setStatus, updateApplicationDetails } from "@/
 import { requireAuth } from "@/lib/auth";
 import { saveImportedJob } from "@/lib/capture";
 import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
+import { changeCopies, copyRequest } from "@/lib/duplicate-review";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
 import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
-import { changeTriage, deleteJob, findByUrl, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
+import { changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
 import { prepareConversation } from "@/lib/preparation";
 import { getConfig } from "@/lib/settings";
@@ -57,9 +58,9 @@ export type TriageResult = { message: string; undo?: string; error?: boolean } |
 
 export async function changeTriageAction(_: TriageResult, fd: FormData): Promise<TriageResult> {
   await requireAuth();
-  const [id, from, to, updatedAt] = String(fd.get("change") ?? fd.get("undo") ?? "").split("|");
-  const valid = (s: string): s is Triage => ["new", "saved", "dismissed"].includes(s);
-  if (!id || !updatedAt || !valid(from) || !valid(to)) return { message: "Invalid job change.", error: true };
+  const change = parseTriageChange(String(fd.get("change") ?? fd.get("undo") ?? ""));
+  if (!change) return { message: "Invalid job change.", error: true };
+  const { id, from, to, updatedAt } = change;
   const changed = changeTriage(id, from, to, updatedAt);
   revalidatePath("/jobs");
   revalidatePath(`/jobs/${id}`);
@@ -68,6 +69,22 @@ export async function changeTriageAction(_: TriageResult, fd: FormData): Promise
   if (fd.has("undo")) return { message: "Change undone." };
   const verb = to === "saved" ? "Saved" : to === "dismissed" ? "Dismissed" : from === "dismissed" ? "Restored" : "Unsaved";
   return { message: `${verb} “${changed.title}”`, undo: [id, to, from, changed.updated_at].join("|") };
+}
+
+/** Dismisses one copy, or every extra copy of the job named first. Undo restores them together. */
+export async function dismissCopiesAction(_: TriageResult, fd: FormData): Promise<TriageResult> {
+  await requireAuth();
+  const request = copyRequest(fd);
+  if (!request) return { message: "Invalid job change.", error: true };
+  const { changes, keep, undoing } = request;
+  const result = changeCopies(changes, keep);
+  revalidatePath("/", "layout");
+  if (!result) return { message: "These jobs changed elsewhere. Nothing was dismissed or restored. Check their latest status.", error: true };
+  if (undoing) return { message: changes.length === 1 ? "Copy restored." : `${changes.length} copies restored.` };
+  return {
+    message: changes.length === 1 ? `Dismissed “${result.title}”` : `Dismissed ${changes.length} copies of “${result.title}”`,
+    undo: result.undo.map(c => [c.id, c.from, c.to, c.updatedAt].join("|")).join(","),
+  };
 }
 
 export async function assessAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -182,10 +199,11 @@ export async function updateJobAction(_: ActionResult, fd: FormData): Promise<Ac
   if (!f) return r(false, "Enter a valid closing date.");
   if (!f.title) return r(false, "A job title is required.");
   if (f.url && !advertUrl(f.url)) return r(false, "Enter a full link starting with http:// or https://");
-  const other = f.url && findByUrl(f.url);
-  if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
   const job = getJob(id);
   if (!job) return r(false, "This job has been deleted.");
+  // Older copies may share an advert. Their other details must stay editable.
+  const other = f.url && f.url !== job.url && findByUrl(f.url);
+  if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
   if (dateInput(f.closingDate) === dateInput(job.closingDate)) delete f.closingDate;
   updateJobDetails(id, f);
   revalidatePath("/", "layout");

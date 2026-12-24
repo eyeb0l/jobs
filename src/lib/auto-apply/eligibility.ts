@@ -4,7 +4,7 @@ import { sha256 } from "../crypto";
 import { all, get } from "../db";
 import { isMockAI } from "../env";
 import { directListing } from "../job-url";
-import { findDirectListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
+import { findTrackedListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
 import { assessLocation, relocationSupportIn } from "../location";
 import { matchBasis } from "../matching/assess";
 import { COVER_LETTER_MENTION, prescore } from "../matching/heuristic";
@@ -64,7 +64,7 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
   if (profile.relocationSupport === "required" && place.relocation !== "none" && relocationSupportIn(job.description) === "refused") return "Refuses the relocation help you need.";
   if (matchBasis(job, profile, cv) !== job.matchBasis) return "Reassess against the current advert and profile.";
   if (get("SELECT 1 FROM documents WHERE job_id = ? AND status = 'final'", job.id)) return "You already approved a document for this job.";
-  if (findDirectListing(listing, "tracked")) return "Already in Applications.";
+  if (findTrackedListing(listing)) return "Already in Applications.";
   // The saved URL can be edited and reassessed even after a lost receipt.
   if (get(`SELECT 1 FROM auto_apply_attempts WHERE job_id = ? AND listing != ?
     AND state IN ('sending','unknown','sent')`, job.id, listing)) {

@@ -1,7 +1,8 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
-import { canonicalJobUrl, directListing, urlDedupeKey } from "./job-url";
+import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
+import { canonicalJobUrl, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
@@ -172,17 +173,6 @@ function toJob(r: JobRow): Job {
   };
 }
 
-const norm = (s: string | null | undefined) =>
-  (s ?? "")
-    .toLowerCase()
-    .replace(/\b(ltd|limited|plc|inc|llc|group|uk|ni|the)\b/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-
-export function fingerprintOf(j: Pick<NormalisedJob, "company" | "title">): string {
-  return `${norm(j.company)}|${norm(j.title)}`;
-}
-
 export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "url" | "title" | "company">): string {
   // JobApplyNI sometimes advertises the same Civil Service competition under
   // "NICS" instead of the department name. Only share an exact competition ID.
@@ -192,25 +182,29 @@ export function dedupeKeyOf(j: Pick<NormalisedJob, "source" | "externalId" | "ur
   return `manual:${newId()}`;
 }
 
-/** The stored job for an advert URL, if any, including jobs fetched from a source (keyed by their source ID). */
+/** Stored for each link, so that a lookup compares indexed values. */
+const identityOf = (url: string | null) => url ? linkKey(url) : null;
+
+/**
+ * The stored job for an advert URL, if any. This includes jobs fetched from a source (keyed by their
+ * source ID), other links to the same advert, and listings on another site that apply through it.
+ */
 export function findByUrl(url: string): Job | null {
-  const canonical = canonicalJobUrl(url);
-  const row = get<JobRow>(`${SELECT} WHERE j.dedupe_key = ? OR j.url IN (?, ?) LIMIT 1`, urlDedupeKey(url), url, canonical);
-  if (row) return toJob(row);
-  const advert = directListing(url);
-  return advert ? findDirectListing(advert.listing, "all") : null;
+  const best = "ORDER BY (a.id IS NOT NULL) DESC, j.created_at DESC LIMIT 1";
+  const row = get<JobRow>(`${SELECT} WHERE j.id IN (SELECT id FROM jobs WHERE dedupe_key = ? UNION SELECT id FROM jobs WHERE url_identity = ?) ${best}`,
+    urlDedupeKey(url), linkKey(url))
+    // Several vacancies can share an application page, unless it belongs to one advert on a known board.
+    ?? (jobListing(url) ? get<JobRow>(`${SELECT} WHERE j.apply_identity = ? ${best}`, linkKey(url)) : undefined);
+  return row ? toJob(row) : null;
 }
 
-/** Covers existing partner links as well as new captures, without changing old
- * URLs or assessment inputs. A substring match alone cannot identify a job. */
-export function findDirectListing(listing: string, scope: "all" | "tracked"): Job | null {
-  // A tracked advert from another source may link here only to apply.
-  const tracked = scope === "tracked";
-  const number = `%${listing.split(":").at(-1)}%`;
-  const filter = tracked ? "a.id IS NOT NULL AND (j.url LIKE ? OR j.apply_url LIKE ?)" : "j.url LIKE ?";
-  const rows = all<JobRow>(`${SELECT} WHERE ${filter} ORDER BY (a.id IS NOT NULL) DESC, j.created_at DESC`,
-    ...(tracked ? [number, number] : [number]));
-  const row = rows.find(r => directListing(r.url)?.listing === listing || (tracked && directListing(r.apply_url)?.listing === listing));
+/** A job in Applications for this NIJobs or NIJobFinder advert, including one from another source that
+ * links here only to apply. Covers older partner links without changing them or their assessments. */
+export function findTrackedListing(listing: string): Job | null {
+  const identity = listing.includes(":") ? listing : "nijobs:" + listing;
+  const row = get<JobRow>(`${SELECT} WHERE a.id IS NOT NULL
+    AND j.id IN (SELECT id FROM jobs WHERE url_identity = ? UNION SELECT id FROM jobs WHERE apply_identity = ?)
+    ORDER BY j.created_at DESC LIMIT 1`, identity, identity);
   return row ? toJob(row) : null;
 }
 
@@ -227,7 +221,7 @@ export function findForApplicationPage(url: string): Job | null {
     const job = findByUrl(advert);
     if (job) return job;
   }
-  const row = get<JobRow>(`${SELECT} WHERE j.apply_url IN (?, ?) LIMIT 1`, url, canonical);
+  const row = get<JobRow>(`${SELECT} WHERE j.apply_identity = ? LIMIT 1`, linkKey(url));
   return row ? toJob(row) : null;
 }
 
@@ -237,43 +231,44 @@ export function recentSavedJobs(limit = 25): Job[] {
 }
 
 // A recruiter introduction participates in vacancy matching once an advert is attached.
-const HAS_VACANCY = "(j.source != 'recruiter' OR COALESCE(j.url, '') != '' OR trim(j.description) != '')";
+export const HAS_VACANCY = "(j.source != 'recruiter' OR COALESCE(j.url, '') != '' OR trim(j.description) != '')";
 
 /** False for a recruiter call with no advert attached, and for a deleted job. */
 export function hasVacancy(id: string): boolean {
   return !!get(`SELECT 1 FROM jobs j WHERE j.id = ? AND ${HAS_VACANCY}`, id);
 }
 
-// Captures have no external ID, but the HSCNI advert URL identifies the post.
-function hscniId(url: string | null) {
-  if (!url || !URL.canParse(url)) return;
-  const u = new URL(url);
-  if (u.origin !== "https://jobs.hscni.net" || u.username || u.password) return;
-  return u.pathname.match(/^\/Job\/(\d+)\/[a-z0-9-]+\/?$/i)?.[1];
+/** Stored jobs that may be the same vacancy as this advert: its own links first, then tracked and newer jobs. */
+export function matchingJobs(target: Listing, id = ""): { id: string; match: Exclude<Match, "distinct"> }[] {
+  const adverts = advertKeys(target);
+  const own = JSON.stringify([identityOf(target.url), ...adverts].filter(key => key !== null));
+  // fingerprintOf starts with the employer, so this range is one employer's jobs.
+  const employer = fingerprintOf({ company: target.company, title: "" });
+  const rows = all<Omit<Listing, "description"> & { id: string }>(
+    `SELECT j.id, j.source, j.external_id AS externalId, j.url, j.apply_url AS applyUrl, j.title, j.company, j.location,
+       j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt
+     FROM (
+       SELECT id, 1 AS linked FROM jobs WHERE url_identity IN (SELECT value FROM json_each(?))
+       UNION ALL SELECT id, 1 FROM jobs WHERE apply_identity IN (SELECT value FROM json_each(?))
+       UNION ALL SELECT id, 0 FROM jobs WHERE fingerprint >= ? AND fingerprint < ?
+     ) found CROSS JOIN jobs j ON j.id = found.id LEFT JOIN applications a ON a.job_id = j.id
+     WHERE j.id != ? AND ${HAS_VACANCY}
+     GROUP BY j.id ORDER BY MAX(found.linked) DESC, (a.id IS NOT NULL) DESC, j.created_at DESC, j.id`,
+    own, JSON.stringify(adverts), employer, employer.replace("|", "}"), id,
+  );
+  return rows.flatMap(row => {
+    if (!worthComparing(target, row)) return [];
+    const { description } = get<{ description: string }>("SELECT description FROM jobs WHERE id = ?", row.id)!;
+    const match = compareListings(target, { ...row, description });
+    return match === "distinct" ? [] : [{ id: row.id, match }];
+  });
 }
 
-/** Returns the existing job id if this listing (or an obvious cross-source duplicate) is already stored. */
+/** Returns the existing job id if this listing, or the same vacancy from another source, is already stored. */
 export function findDuplicate(j: NormalisedJob): string | null {
   const byKey = get<{ id: string }>("SELECT id FROM jobs WHERE dedupe_key = ?", dedupeKeyOf(j));
   if (byKey) return byKey.id;
-  const post = hscniId(j.url);
-  if (post) {
-    const existing = all<{ id: string; url: string }>(
-      "SELECT id, url FROM jobs WHERE url LIKE ?", `%/Job/${post}/%`,
-    ).find((row) => hscniId(row.url) === post);
-    if (existing) return existing.id;
-  }
-  if (!j.company) return null;
-  const since = new Date(Date.now() - 45 * 86400_000).toISOString();
-  // Distinct vacancies in one trust or department often share a title. The
-  // exact key above already caught repeats and shared IRC competition IDs.
-  const distinctIds = j.externalId && ["hscni", "nics", "jobapplyni"].includes(j.source);
-  const matches = all<{ id: string; url: string | null }>(
-    `SELECT j.id, j.url FROM jobs j WHERE ${HAS_VACANCY} AND j.fingerprint = ? AND j.created_at >= ?
-     AND (j.source != ? OR j.external_id IS NULL)`,
-    fingerprintOf(j), since, distinctIds ? j.source : "",
-  );
-  return matches.find((row) => !post || !hscniId(row.url))?.id ?? null;
+  return matchingJobs({ ...j, createdAt: now() }).find(m => m.match === "duplicate")?.id ?? null;
 }
 
 export function insertJob(
@@ -285,8 +280,9 @@ export function insertJob(
   run(
     `INSERT INTO jobs (id, source, external_id, url, apply_url, title, company, location, remote, salary_min, salary_max,
       salary_currency, salary_period, salary_text, contract_type, description, description_truncated, posted_at, closing_date,
-      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, found_near, remote_regions, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      dedupe_key, fingerprint, url_identity, apply_identity, triage, location_ok, filter_reason, prescore, cover_letter_requested,
+      found_near, remote_regions, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     j.source,
     j.externalId,
@@ -308,6 +304,8 @@ export function insertJob(
     j.closingDate ?? null,
     dedupeKeyOf(j),
     fingerprintOf(j),
+    identityOf(j.url),
+    identityOf(j.applyUrl ?? j.url),
     meta.triage ?? "new",
     meta.locationOk ? 1 : 0,
     meta.filterReason,
@@ -354,6 +352,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
       if (j.applyUrl === undefined && (!current.apply_url || current.apply_url === current.url)) map.apply_url = j.url;
       if (!current.external_id) map.dedupe_key = j.url ? urlDedupeKey(j.url) : `manual:${newId()}`;
     }
+    if (map.url !== undefined) map.url_identity = identityOf(map.url as string | null);
+    if (map.apply_url !== undefined) map.apply_identity = identityOf(map.apply_url as string | null);
     const entries = Object.entries(map).filter(([, v]) => v !== undefined);
     if (!entries.length) return;
     run(
@@ -378,6 +378,11 @@ export function getJob(id: string): (Job & { match: MatchResult | null; matchBas
     matchBasis: row.match_basis,
     screen: openJSON<ScreenResult>(row.screen_json ?? null, `job.screen:${id}`),
   };
+}
+
+/** Jobs in the order of the given IDs. */
+export function jobsById(ids: string[]): Job[] {
+  return all<JobRow>(`${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`, JSON.stringify(ids)).map(toJob);
 }
 
 export const LOCATION_FILTERS = { local: "Local & remote", relocation: "Relocation", remote: "Remote only" } as const;
@@ -475,11 +480,7 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job &
     return { id: job.id, score: job.base + shift, shift };
   }).sort((a, b) => b.score - a.score).slice(offset, limit < 0 ? undefined : offset + limit);
   const shifts = new Map(ranked.map((j) => [j.id, j.shift]));
-  const selected = all<JobRow>(
-    `${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`,
-    JSON.stringify(ranked.map((job) => job.id)),
-  );
-  return selected.map((r) => ({ ...toJob(r), rankShift: shifts.get(r.id) }));
+  return jobsById(ranked.map((job) => job.id)).map((job) => ({ ...job, rankShift: shifts.get(job.id) }));
 }
 
 export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "unscored", number> {
@@ -500,6 +501,15 @@ export function setTriage(id: string, triage: Triage) {
 }
 
 /** A stale list or Undo must not overwrite a subsequent change to this job. */
+export interface TriageChange { id: string; from: Triage; to: Triage; updatedAt: string }
+
+/** Reads "id|from|to|updatedAt" from a form. */
+export function parseTriageChange(value: string): TriageChange | null {
+  const [id, from, to, updatedAt, ...rest] = value.split("|");
+  const valid = (s?: string): s is Triage => ["new", "saved", "dismissed"].includes(s ?? "");
+  return id && updatedAt && !rest.length && valid(from) && valid(to) ? { id, from, to, updatedAt } : null;
+}
+
 export function changeTriage(id: string, from: Triage, to: Triage, updatedAt: string) {
   return get<{ title: string; updated_at: string }>(
     "UPDATE jobs SET triage = ?, updated_at = ? WHERE id = ? AND triage = ? AND updated_at = ? RETURNING title, updated_at",

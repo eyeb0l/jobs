@@ -2,8 +2,9 @@ import "server-only";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { fingerprintOf } from "./dedupe";
 import { dataDir } from "./env";
-import { urlDedupeKey } from "./job-url";
+import { linkKey, urlDedupeKey } from "./job-url";
 
 const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   /* 1: initial schema */ `
@@ -272,6 +273,21 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     for (const name of ["found_near", "remote_regions"]) {
       if (!cols.some(c => c.name === name)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} TEXT`);
     }
+  },
+  /* 13: look up possible duplicates by employer and by link (see dedupe.ts). The identities are
+     linkKey of each link. A change to linkKey or fingerprintOf needs a migration that recalculates them. */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+    for (const name of ["url_identity", "apply_identity"]) {
+      if (!cols.some(c => c.name === name)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} TEXT`);
+    }
+    const update = db.prepare("UPDATE jobs SET fingerprint = ?, url_identity = ?, apply_identity = ? WHERE id = ?");
+    const rows = db.prepare("SELECT id, title, company, url, apply_url FROM jobs").all() as
+      { id: string; title: string; company: string | null; url: string | null; apply_url: string | null }[];
+    for (const row of rows) {
+      update.run(fingerprintOf(row), row.url ? linkKey(row.url) : null, row.apply_url ? linkKey(row.apply_url) : null, row.id);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS jobs_url_identity ON jobs (url_identity);
+      CREATE INDEX IF NOT EXISTS jobs_apply_identity ON jobs (apply_identity);`);
   },
 ];
 

@@ -10,9 +10,13 @@ export function param(value: string | string[] | undefined) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function pageNumber(value: string | string[] | undefined) {
+  const page = Math.floor(Number(param(value)));
+  return Number.isSafeInteger(page) && page > 0 ? page : 1;
+}
+
 export function jobSearch(params: SearchParams) {
   const min = Number(param(params.min));
-  const page = Math.floor(Number(param(params.page)));
   return {
     view: views.find(view => view === params.view) ?? "new",
     q: param(params.q).slice(0, 200),
@@ -20,7 +24,7 @@ export function jobSearch(params: SearchParams) {
     source: param(params.source),
     minScore: min > 0 && min <= 100 ? min : undefined,
     sort: params.sort === "adaptive" ? "adaptive" : params.sort === "recent" ? "recent" : "score",
-    page: Number.isSafeInteger(page) && page > 0 ? page : 1,
+    page: pageNumber(params.page),
   } as const;
 }
 
@@ -52,6 +56,7 @@ export function jobBackLink(from?: string | string[]) {
   if (href === "/") return { href, label: "Overview" };
   if (href === "/applications" || href.startsWith("/applications?")) return { href, label: "Applications" };
   if (href === "/jobs/skipped" || href.startsWith("/jobs/skipped?")) return { href, label: "Skipped vacancies" };
+  if (href === "/jobs/duplicates" || href.startsWith("/jobs/duplicates?")) return { href, label: "Possible duplicates" };
   if (href === "/jobs/bulk") return { href, label: "Bulk apply packs" };
   if (/^\/jobs\/bulk\/[\w-]+$/.test(href)) return { href, label: "Bulk apply pack" };
   return { href: href.startsWith("/jobs?") ? href : "/jobs", label: "Jobs" };
