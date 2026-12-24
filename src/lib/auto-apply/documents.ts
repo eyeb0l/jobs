@@ -25,7 +25,8 @@ export async function prepareDocuments(browser: string, id: string) {
     const jobId = valid.candidate.job.id;
     const docs: DocumentRecord[] = [];
     for (const write of valid.a.letter ? [tailorCv, writeCoverLetter] : [tailorCv]) {
-      const docId = await write(jobId);
+      // Nobody is waiting for these, so never pay for fast mode, even when it's on in Settings.
+      const docId = await write(jobId, { fast: false });
       const doc = getDocument(docId);
       if (!doc || !verified(doc, valid.candidate.job.description)) {
         forReview(id, "The draft needs review. Check all statements and fact-check results on the job.");

@@ -945,7 +945,7 @@ test("writing and verification use the shared model path, with no release after 
   try {
     setSecret("openai_api_key", "sk-test-not-a-real-key");
     saveConfig(c => {
-      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" };
+      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false };
     });
     configure();
     for (response of ["missing", "duplicate", "flag"]) {
@@ -965,6 +965,17 @@ test("writing and verification use the shared model path, with no release after 
   } finally {
     process.env.JOBS_AI_PROVIDER = "mock";
   }
+});
+
+test("background drafts run at standard speed even when Settings turns fast mode on", async () => {
+  const jobId = await save();
+  saveConfig(c => { for (const task of ["cv_tailor", "cover_letter"] as const) c.ai.routes[task].fast = true; });
+  assert.ok(getConfig().ai.routes.cv_tailor.fast);
+  configure();
+  await editing(true);
+  assert.deepEqual(listDocuments(jobId).map(d => [d.kind, d.content.fastMode]).sort(), [["cover_letter", undefined], ["cv", undefined]]);
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM ai_usage WHERE task IN ('cv_tailor', 'cover_letter')")!.n, 2);
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM ai_usage WHERE fast = 1")!.n, 0);
 });
 
 test("a new letter requirement on a resumed form prevents even opening the preselected CV menu", async () => {

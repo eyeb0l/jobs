@@ -2,15 +2,16 @@ import "server-only";
 import { z } from "zod";
 import { open, seal } from "./crypto";
 import { get, now, run } from "./db";
-import { DEFAULT_MODEL, TASKS, type Task } from "./ai/models";
+import { DEFAULT_MODEL, TASKS, supportsFastMode, type Task } from "./ai/models";
 import { APPLY_SITES } from "./job-url";
 
 const effort = z.enum(["none", "low", "medium", "high", "xhigh", "max"]);
-const route = z.object({ model: z.string().min(1), effort });
+const route = z.object({ model: z.string().min(1), effort, fast: z.boolean().default(false) });
+type Routes = Record<Task, z.infer<typeof route>>;
 
 const routeDefaults = Object.fromEntries(
-  (Object.keys(TASKS) as Task[]).map((t) => [t, { model: DEFAULT_MODEL, effort: TASKS[t].defaultEffort }]),
-) as Record<Task, z.infer<typeof route>>;
+  (Object.keys(TASKS) as Task[]).map((t) => [t, { model: DEFAULT_MODEL, effort: TASKS[t].defaultEffort, fast: false }]),
+) as Routes;
 
 export const AutoApplySchema = z.object({
   mode: z.enum(["off", "check", "send"]).default("off"),
@@ -31,7 +32,10 @@ export const ConfigSchema = z.object({
       routes: z
         .record(z.string(), route)
         .default(routeDefaults)
-        .transform((r) => ({ ...routeDefaults, ...r }) as Record<Task, z.infer<typeof route>>),
+        // Fast mode is dropped wherever the task or model can't use it, whatever was submitted or saved.
+        .transform((r) => Object.fromEntries(
+          Object.entries({ ...routeDefaults, ...r }).map(([t, v]) => [t, { ...v, fast: v.fast && supportsFastMode(v.model, t as Task) }]),
+        ) as Routes),
       autoScore: z.boolean().default(true),
       maxAutoScorePerRun: z.number().int().min(0).max(200).default(25),
       minPrescoreForAI: z.number().min(0).max(100).default(20),

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { fastChoice } from "@/components/fast-mode";
 import type { ActionResult } from "@/components/forms";
 import { unresolvedFlags, type DocContent } from "@/lib/cv/doc-types";
 import { reviseCv } from "@/lib/cv/generate";
@@ -26,12 +27,15 @@ const verification = z.object({ deterministic: z.boolean(), aiModel: z.string().
 
 const clarifications = z.array(z.object({ id: z.string(), about: z.string().nullable(), text: z.string(), savedToProfile: z.boolean().optional() })).optional();
 
+const fastMode = z.boolean().optional();
+
 const DocSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cv"),
     draft: z.number().int().positive().optional(),
     gaps: z.array(z.string()).optional(),
     clarifications,
+    fastMode,
     header,
     headline: statement,
     summary: statement,
@@ -56,6 +60,7 @@ const DocSchema = z.discriminatedUnion("kind", [
     signOff: z.string(),
     notes: z.array(z.string()),
     clarifications,
+    fastMode,
     verification,
   }),
 ]);
@@ -123,7 +128,7 @@ export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<Act
   if (!answers.length) return { ok: false, message: "Answer at least one gap, or add something under “Anything else”.", at: Date.now() };
   let next: string;
   try {
-    next = await reviseCv(id, answers);
+    next = await reviseCv(id, answers, { fast: fastChoice(fd, "cv") });
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "Couldn't write the new draft.", at: Date.now() };
   }

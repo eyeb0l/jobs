@@ -156,6 +156,18 @@ missing credentials, reused output directories and estimates above US$1 includin
 retries. This is a checker evaluation; it does not call writer models or submit
 applications. It is never run by `pnpm test` or CI.
 
+### Fast mode (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/fast-mode.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3514 E2E_ARTIFACT_DIR=artifacts/fast-mode pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|fast mode'
+```
+
+The unit tests answer every `fetch` locally. They check the exact OpenAI and Anthropic parameters and beta headers, the cost for each served tier or speed, the saved default against per-run overrides, rejected settings and the `ai_usage` migration. They run the real server actions, with only `next/cache`, `next/headers` and `next/navigation` stubbed through `registerHooks`. The auto-apply suite checks that background drafts stay at standard speed.
+
+In mock mode a run still records whether fast mode was chosen, at zero cost. `7-fast-mode.spec.ts` uses this to cover the settings toggle for each kind of model, repeated saves without a reload, the per-run toggle on the job and revision forms, the document header and the spend table. It restores the default models and deletes its job afterwards. Inspect `artifacts/fast-mode/screens/desktop-chromium-fast-mode-*.png`, which include 390px and dark views, and each test's `browser-health.json`. None of this measures real speed or shows that an account has fast mode access.
+
 ### Screening calls and interview preparation
 
 Use the pinned install above and an available worktree-local port.

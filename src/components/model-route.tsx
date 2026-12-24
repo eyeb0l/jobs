@@ -1,17 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import { MODELS, TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
-import { Input, Select } from "./ui";
+import { DOCUMENT_GENERATION_TASKS, MODELS, TASKS, fastModeCost, modelInfo, supportsFastMode, type Effort, type Task } from "@/lib/ai/models";
+import { Input, Select, cx } from "./ui";
 
-export function ModelRoute({ task, model, effort }: { task: Task; model: string; effort: Effort }) {
+export function ModelRoute({ task, model, effort, fast }: { task: Task; model: string; effort: Effort; fast: boolean }) {
   const known = MODELS.some(m => m.id === model);
   const [selection, setSelection] = useState(known ? model : "__custom");
   const [custom, setCustom] = useState(known ? "" : model);
   const [preferred, setPreferred] = useState(effort);
+  const [wantsFast, setWantsFast] = useState(fast);
   const isCustom = selection === "__custom";
   const info = modelInfo(isCustom ? custom.trim() : selection);
   const supported = info.efforts.includes(preferred) ? preferred : "medium";
+  const canUseFast = supportsFastMode(info.id, task);
   const label = TASKS[task].label;
 
   return (
@@ -40,6 +42,18 @@ export function ModelRoute({ task, model, effort }: { task: Task; model: string;
               : custom.trim() ? `Uses your ${info.provider === "anthropic" ? "Anthropic" : "OpenAI"} key.` : "Enter the model ID from your provider."}
           </p>
         </div>
+      )}
+      {DOCUMENT_GENERATION_TASKS.has(task) && (
+        <label className={cx("flex min-w-0 items-start gap-2.5 text-[0.88rem] sm:col-span-2 sm:col-start-2", !canUseFast && "text-muted")}>
+          <input type="checkbox" name={`fast_${task}`} checked={canUseFast && wantsFast} onChange={e => setWantsFast(e.target.checked)}
+            disabled={!canUseFast} className="mt-0.5 h-4 w-4" aria-label={`Fast mode for ${label}`} aria-describedby={`fast-hint-${task}`} />
+          <span className="min-w-0 wrap-anywhere">
+            <span className="font-medium">Fast mode</span>
+            <span id={`fast-hint-${task}`} className="text-muted">
+              {" · "}{canUseFast ? fastModeCost(info.id) : info.id ? `Not available for ${info.label}` : "Enter a model ID to check"}
+            </span>
+          </span>
+        </label>
       )}
     </div>
   );

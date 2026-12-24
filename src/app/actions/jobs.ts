@@ -17,6 +17,7 @@ import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
 import { inferRemote } from "@/lib/sources/http";
 import { dateInput, validDateInput } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus, type NormalisedJob, type RemoteType, type Triage } from "@/lib/types";
+import { fastChoice } from "@/components/fast-mode";
 import type { ActionResult } from "@/components/forms";
 
 const r = (ok: boolean, message: string): ActionResult => ({ ok, message, at: Date.now() });
@@ -272,7 +273,9 @@ export async function generateAction(_: ActionResult, fd: FormData): Promise<Act
   const kind = String(fd.get("kind"));
   let docId: string;
   try {
-    docId = kind === "cover_letter" ? await writeCoverLetter(id) : await tailorCv(id);
+    docId = kind === "cover_letter"
+      ? await writeCoverLetter(id, { fast: fastChoice(fd, "cover_letter") })
+      : await tailorCv(id, { fast: fastChoice(fd, "cv") });
   } catch (err) {
     return r(false, err instanceof Error ? err.message : "Generation failed.");
   }

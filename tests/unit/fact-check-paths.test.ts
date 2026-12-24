@@ -79,7 +79,7 @@ for (const flow of ["cv", "cover_letter", "form_answer"] as const) {
     setSecret("openai_api_key", "sk-test-not-a-real-key");
     saveConfig((config) => {
       for (const task of ["cv_tailor", "cover_letter", "form_answer", "verify"] as const)
-        config.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" };
+        config.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false };
     });
     try {
       for (const scenario of [...groundingCases, ...semanticCases]) {

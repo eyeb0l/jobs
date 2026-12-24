@@ -53,6 +53,7 @@ export function ActionForm({
   children,
   className,
   refreshFieldsOnSuccess,
+  keepFields,
   messagePosition = "bottom",
   saveLabel,
   protectEdits = false,
@@ -63,6 +64,8 @@ export function ActionForm({
   children: ReactNode;
   className?: string;
   refreshFieldsOnSuccess?: boolean;
+  /** Leave the fields as submitted after a save. A reset would put controlled fields back to their old values. */
+  keepFields?: boolean;
   messagePosition?: "top" | "bottom";
   saveLabel?: string;
   protectEdits?: boolean;
@@ -124,7 +127,7 @@ export function ActionForm({
         if (!window.confirm(confirmMessage)) event.preventDefault();
       } : undefined}
       onReset={(event) => {
-        if (refreshFieldsOnSuccess || preserve.current) event.preventDefault();
+        if (keepFields || refreshFieldsOnSuccess || preserve.current) event.preventDefault();
       }}>
       {messagePosition === "top" && msg}
       <Fragment key={revision}>{children}</Fragment>

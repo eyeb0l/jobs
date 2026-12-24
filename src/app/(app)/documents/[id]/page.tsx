@@ -6,6 +6,7 @@ import { getDocument } from "@/lib/documents";
 import { jobBackLink, jobHref } from "@/lib/job-search";
 import { getJob } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
+import { getConfig } from "@/lib/settings";
 import { formatDate } from "@/lib/text";
 
 export const metadata = { title: "Document" };
@@ -63,6 +64,7 @@ export default async function DocumentPage({ params, searchParams }: {
       status={doc.status}
       sources={sources}
       quotable={quotable}
+      cvRoute={getConfig().ai.routes.cv_tailor}
       heading={{
         eyebrow: job ? (
           <Link href={jobHref(job.id, back.href)} className="inline-flex min-h-9 items-center text-accent hover:underline">
@@ -70,7 +72,7 @@ export default async function DocumentPage({ params, searchParams }: {
           </Link>
         ) : "Document",
         title: doc.kind === "cv" ? `Tailored CV${draft > 1 ? ` · draft ${draft}` : ""}` : "Cover letter",
-        description: `Written by ${doc.model ?? "AI"} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}.`,
+        description: `Written by ${doc.model ?? "AI"}${doc.content.fastMode ? " (fast mode)" : ""} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}.`,
       }}
       deleteDescription={`This permanently removes ${doc.kind === "cv" ? `CV draft ${draft}` : "this cover letter"}${job ? ` for ${job.title}` : ""}. You can’t undo this.`}
     />
