@@ -42,15 +42,15 @@ const AREAS: Record<string, Area> = {
   dublin: { names: ["dublin", "co. dublin", "co dublin"], places: "tallaght|sandyford|swords|blanchardstown|dun laoghaire|dún laoghaire".split("|") },
 
   // English regions.
-  "north west": { names: ["north west", "northwest", "north west england", "north-west"], parts: ["manchester"], places: "liverpool|merseyside|warrington|chester|cheshire|preston|lancashire|blackpool|blackburn|burnley|lancaster|crewe|carlisle|cumbria|birkenhead".split("|"), search: ["Manchester", "Liverpool"] },
+  "north west": { names: ["north west", "northwest", "north west england", "north-west"], parts: ["manchester"], places: "liverpool|merseyside|warrington|chester|cheshire|preston|lancashire|blackpool|blackburn|burnley|lancaster|crewe|macclesfield|southport|st helens|runcorn|widnes|carlisle|cumbria|birkenhead".split("|"), search: ["Manchester", "Liverpool"] },
   "north east": { names: ["north east", "northeast", "north east england", "north-east"], parts: ["newcastle"], places: "sunderland|durham|middlesbrough|darlington|tyne and wear|northumberland|hartlepool|stockton-on-tees|teesside".split("|"), search: ["Newcastle upon Tyne"] },
-  yorkshire: { names: ["yorkshire"], places: "leeds|sheffield|bradford|york|hull|wakefield|huddersfield|halifax|doncaster|rotherham|barnsley|harrogate|scarborough".split("|"), search: ["Leeds", "Sheffield"] },
-  "west midlands": { names: ["west midlands"], parts: ["birmingham"], places: "coventry|wolverhampton|walsall|dudley|west bromwich|stoke-on-trent|stoke on trent|stafford|staffordshire|warwick|warwickshire|leamington spa|worcester|worcestershire|telford|shrewsbury|shropshire|hereford|herefordshire".split("|"), search: ["Birmingham"] },
-  "east midlands": { names: ["east midlands"], places: "nottingham|nottinghamshire|leicester|leicestershire|derby|derbyshire|lincoln|lincolnshire|northampton|northamptonshire|loughborough|chesterfield".split("|"), search: ["Nottingham"] },
+  yorkshire: { names: ["yorkshire"], places: "leeds|sheffield|bradford|york|hull|wakefield|huddersfield|halifax|doncaster|rotherham|barnsley|harrogate|scarborough|grimsby|scunthorpe|dewsbury|keighley".split("|"), search: ["Leeds", "Sheffield"] },
+  "west midlands": { names: ["west midlands"], parts: ["birmingham"], places: "coventry|wolverhampton|walsall|dudley|west bromwich|stoke-on-trent|stoke on trent|stafford|staffordshire|warwick|warwickshire|leamington spa|worcester|worcestershire|telford|shrewsbury|shropshire|newcastle-under-lyme|nuneaton|rugby|redditch|tamworth|burton upon trent|hereford|herefordshire".split("|"), search: ["Birmingham"] },
+  "east midlands": { names: ["east midlands"], places: "nottingham|nottinghamshire|leicester|leicestershire|derby|derbyshire|lincoln|lincolnshire|northampton|northamptonshire|loughborough|chesterfield|mansfield|kettering|corby".split("|"), search: ["Nottingham"] },
   midlands: { names: ["midlands"], parts: ["west midlands", "east midlands"], search: ["Birmingham", "Nottingham"] },
-  "south west": { names: ["south west", "southwest", "south west england", "south-west"], places: "bristol|bath|exeter|plymouth|devon|cornwall|truro|somerset|taunton|gloucester|gloucestershire|cheltenham|swindon|wiltshire|bournemouth|poole|dorset|salisbury".split("|"), search: ["Bristol"] },
-  "south east": { names: ["south east", "southeast", "south east england", "south-east"], places: "oxford|oxfordshire|reading|berkshire|slough|bracknell|windsor|maidenhead|newbury|brighton|hove|sussex|crawley|portsmouth|southampton|hampshire|winchester|basingstoke|farnborough|surrey|guildford|woking|epsom|kent|canterbury|maidstone|dartford|milton keynes|buckinghamshire|aylesbury|high wycombe|isle of wight".split("|"), search: ["Reading", "Brighton"] },
-  "east of england": { names: ["east of england", "east anglia"], places: "cambridge|cambridgeshire|peterborough|norwich|norfolk|ipswich|suffolk|colchester|chelmsford|essex|southend|basildon|luton|bedford|bedfordshire|stevenage|hertfordshire|watford|st albans|hatfield|hemel hempstead".split("|"), search: ["Cambridge", "Norwich"] },
+  "south west": { names: ["south west", "southwest", "south west england", "south-west"], places: "bristol|bath|exeter|plymouth|devon|cornwall|truro|somerset|taunton|gloucester|gloucestershire|cheltenham|swindon|wiltshire|bournemouth|poole|dorset|salisbury|torquay|yeovil|weston-super-mare".split("|"), search: ["Bristol"] },
+  "south east": { names: ["south east", "southeast", "south east england", "south-east"], places: "oxford|oxfordshire|reading|berkshire|slough|bracknell|windsor|maidenhead|newbury|brighton|hove|sussex|crawley|portsmouth|southampton|hampshire|winchester|basingstoke|farnborough|surrey|guildford|woking|epsom|kent|canterbury|maidstone|dartford|milton keynes|buckinghamshire|aylesbury|high wycombe|isle of wight|hastings|eastbourne|worthing|folkestone|ashford|tunbridge wells|aldershot|andover|banbury".split("|"), search: ["Reading", "Brighton"] },
+  "east of england": { names: ["east of england", "east anglia"], places: "cambridge|cambridgeshire|peterborough|norwich|norfolk|ipswich|suffolk|colchester|chelmsford|essex|southend|basildon|luton|bedford|bedfordshire|stevenage|hertfordshire|watford|st albans|hatfield|hemel hempstead|harlow|bury st edmunds|great yarmouth|lowestoft".split("|"), search: ["Cambridge", "Norwich"] },
 
   // The four nations, the UK and Ireland.
   england: { names: ["england"], parts: ["london", "north west", "north east", "yorkshire", "midlands", "south west", "south east", "east of england"], search: ["London", "Manchester", "Birmingham"] },
@@ -90,10 +90,12 @@ const AREAS: Record<string, Area> = {
   sweden: country("sweden", "stockholm|gothenburg|malmo|malmö"),
   norway: country("norway", "oslo|bergen"),
   switzerland: country("switzerland", "zurich|zürich|geneva|basel|lausanne"),
+  iceland: country("iceland", "reykjavik|reykjavík"),
 };
 const EU = "ireland austria belgium bulgaria croatia cyprus czechia denmark estonia finland france germany greece hungary italy latvia lithuania luxembourg malta netherlands poland portugal romania slovakia slovenia spain sweden".split(" ");
-AREAS.eu = { names: ["eu", "european union"], parts: EU };
-AREAS.europe = { names: ["europe"], parts: ["uk", "eu", "norway", "switzerland"] };
+AREAS.eu = { names: ["eu", "european union", "eea", "european economic area"], parts: EU };
+AREAS.europe = { names: ["europe"], parts: ["uk", "eu", "norway", "switzerland", "iceland"] };
+const COUNTRY_NAMES = new Set(["uk", "great britain", "europe", "eu", "norway", "switzerland", "iceland", ...EU].flatMap((key) => AREAS[key]!.names));
 
 const CITIES = new Set(["london", "manchester", "birmingham", "newcastle", "edinburgh", "dublin"]);
 
@@ -101,20 +103,26 @@ const CITIES = new Set(["london", "manchester", "birmingham", "newcastle", "edin
 // relocation places the UK job boards can't search.
 const US_STATES = "alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|west virginia|wisconsin|wyoming";
 const PROVINCES = "ontario|british columbia|alberta|quebec|manitoba|saskatchewan|nova scotia|new brunswick";
-const AUSTRALIAN_STATES = "new south wales|nsw|queensland|tasmania";
+const AUSTRALIAN_STATES = "new south wales|nsw|queensland|tasmania|western australia|south australia";
 AREAS["united states"] = { ...country("united states|united states of america|usa|u.s.a.|u.s.|us|america", `${US_STATES}|new york|san francisco|los angeles|chicago|seattle|austin|boston`), overseas: true };
 AREAS.canada = { ...country("canada", `${PROVINCES}|toronto|vancouver|montreal|ottawa|calgary`), overseas: true };
 AREAS.australia = { ...country("australia", `${AUSTRALIAN_STATES}|sydney|melbourne|brisbane|adelaide`), overseas: true };
 AREAS["new zealand"] = { ...country("new zealand", "auckland|christchurch"), overseas: true };
 AREAS["united arab emirates"] = { ...country("united arab emirates|uae", "dubai|abu dhabi"), overseas: true };
 const ELSEWHERE = "qatar|doha|saudi arabia|riyadh|singapore|hong kong|china|shanghai|japan|tokyo|india|bangalore|bengaluru|mumbai|south korea|seoul|thailand|bangkok|malaysia|south africa|cape town|johannesburg|nigeria|kenya|israel|tel aviv|turkey|istanbul|brazil|mexico|argentina|asia|africa|north america|south america|middle east";
-// State and province codes count only in capitals straight after a comma or bracket: "Dublin, OH".
+// State and province codes count only in capitals after a comma or bracket ("Dublin, OH"), or at the end of a place ("Dublin OH").
 const STATE_CODES = "AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC";
-const codeRe = (codes: string, start = "") => new RegExp(`${start}\\s*[,(]\\s*(?:${codes})(?![A-Za-z0-9.]|\\s+[A-Z]{3})`);
+const ALL_CODES = `${STATE_CODES}|ON|BC|AB|QC|MB|SK|NS|NB|NSW|QLD`;
+const codeRe = (codes: string, start = "") => new RegExp(`${start}\\s*[,(]\\s*(?:${codes})(?![A-Za-z0-9.]|-[A-Za-z]|\\s+[A-Z]{3})`);
 const US_CODE = codeRe(STATE_CODES);
-const CODE_AFTER = codeRe(`${STATE_CODES}|ON|BC|AB|QC|MB|SK|NS|NB|NSW|QLD`, "^");
-const OVERSEAS_AFTER = new RegExp(`^\\s*[,(–-]?\\s*(?:united states|u\\.s\\.|usa|us|america|canada|australia|new zealand|south africa|jamaica|${US_STATES}|${PROVINCES}|${AUSTRALIAN_STATES})(?![a-z])`, "i");
-const OVERSEAS_BEFORE = /(?:\bnew\s+|\bnew south\s+|(?:\busa?|\bunited states|\bcanada|\baustralia)\s*[-–:>]\s*)$/i;
+const CODE_AFTER = codeRe(ALL_CODES, "^");
+const SPACED_CODE = new RegExp(`(?<=[A-Za-z.])\\s+(${ALL_CODES})(?=\\s*(?:$|[,;/|()]|[–-](?![A-Za-z])|\\d{5}\\b|USA?\\b))`, "g");
+/** "Birmingham AL" → "Birmingham, AL", so a state code is read the same way however it's written. */
+const withCommas = (text: string) => text.replace(SPACED_CODE, ", $1");
+const COUNTRY_AFTER = /^\s*[,(–-]?\s*(?:united states|u\.s\.|usa|us|america|canada|australia|new zealand|south africa|jamaica)(?![a-z])/i;
+const COUNTRY_BEFORE = /(?:\busa?|\bunited states|\bcanada|\baustralia)\s*[-–:>]\s*$/i;
+const STATE_AFTER = new RegExp(`^\\s*[,(–-]?\\s*(?:${US_STATES}|${PROVINCES}|${AUSTRALIAN_STATES})(?![a-z])`, "i");
+const NEW_BEFORE = /\bnew\s+(?:south\s+)?$/i;
 
 // Reed sometimes gives a postcode as the whole location. Postcode area letters → a place in the lists above.
 const POSTCODE_AREAS: Record<string, string> = Object.fromEntries(
@@ -128,8 +136,13 @@ const POSTCODE_AREAS: Record<string, string> = Object.fromEntries(
 const POSTCODE = /\b([A-Z]{1,2})\d[A-Z\d]?\s*\d[A-Z]{2}\b|(?:^|,)\s*([A-Z]{1,2})\d[A-Z\d]?\s*$/i;
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// "ireland" must not match "Northern Ireland".
-const term = (t: string) => (t === "ireland" ? "(?<!northern |n\\. |n )ireland" : escapeRe(t));
+// Names that begin or end a different place's name: "ireland" must not match "Northern Ireland".
+const PARTIAL: Record<string, string> = {
+  ireland: "(?<!northern |n\\. |n )ireland",
+  newcastle: "newcastle(?![ -]under)",
+  bury: "bury(?! st)",
+};
+const term = (t: string) => PARTIAL[t] ?? escapeRe(t);
 const termsRe = (terms: string[]) => new RegExp(`(?<![a-z])(?:${terms.map(term).join("|")})(?![a-z])`, "g");
 
 function termsOf(key: string): string[] {
@@ -148,10 +161,14 @@ function reFor(key: string) {
 const mentions = (text: string, re: RegExp) => text.toLowerCase().search(re) >= 0;
 
 /** Whether the text names one of these places, leaving out namesakes overseas ("London, Ontario", "New York" for York). */
-function names(text: string, re: RegExp): boolean {
+function names(location: string, re: RegExp): boolean {
+  const text = withCommas(location);
   for (const m of text.toLowerCase().matchAll(re)) {
+    const before = text.slice(0, m.index);
     const after = text.slice(m.index + m[0].length);
-    if (!OVERSEAS_AFTER.test(after) && !CODE_AFTER.test(after) && !OVERSEAS_BEFORE.test(text.slice(0, m.index))) return true;
+    if (NEW_BEFORE.test(before) || STATE_AFTER.test(after) || CODE_AFTER.test(after)) continue;
+    // "UK, USA" lists two countries. "London, Canada" is one place.
+    if (COUNTRY_NAMES.has(m[0]) || (!COUNTRY_AFTER.test(after) && !COUNTRY_BEFORE.test(before))) return true;
   }
   return false;
 }
@@ -160,24 +177,26 @@ function names(text: string, re: RegExp): boolean {
 function bare(text: string): string {
   return text
     .toLowerCase()
-    .replace(/\b(?:anywhere|somewhere|elsewhere) in\b|\b(?:across|throughout|within|all of|mainland|the|hybrid|remote|remotely|on-?site|based|nationwide|(?:various|multiple) locations?|wide|only)\b/g, " ")
+    .replace(/\b(?:anywhere|somewhere|elsewhere) in\b|\b(?:across|throughout|within|all of|mainland|the|hybrid|remote|remotely|on-?site|based|residents?|citizens?|nationwide|(?:various|multiple) locations?|wide|only)\b/g, " ")
     .replace(/[()[\]]/g, " ")
     .replace(/\s+/g, " ")
-    .replace(/^[\s,.\-–]+|[\s,\-–]+$/g, "");
+    .replace(/^(?:[\s,.:\-–]|in\b)+|[\s,\-–]+$/g, "");
 }
 
 const ANYWHERE = /^(?:anywhere|everywhere|worldwide|global(?:ly)?|international(?:ly)?|abroad|overseas|any(?: ?where)? (?:location|place)|no preference|flexible)$/;
 export const isAnywhere = (place: string) => ANYWHERE.test(place.trim().toLowerCase());
 
 /** Does an advert's location fall inside this place? "Scotland" covers "Leith, Edinburgh". */
-export function placeCovers(place: string, location: string): boolean {
-  if (isAnywhere(place)) return true;
+export function placeCovers(typed: string, location: string): boolean {
+  if (isAnywhere(typed)) return true;
+  const place = withCommas(typed);
   const wanted = bare(place);
   if (!wanted || !location.trim()) return false;
   const [head, ...rest] = wanted.split(",").map((s) => s.trim()).filter(Boolean) as [string, ...string[]];
   const abroad = rest.length > 0 && (OVERSEAS_RE.test(rest.join(", ")) || CODE_AFTER.test(place.slice(head.length)));
   const key = AREA_BY_NAME.get(wanted) ?? (abroad ? undefined : AREA_BY_NAME.get(head));
-  if (key && AREAS[key]!.overseas) return mentions(location, reFor(key)) || (key === "united states" && US_CODE.test(location));
+  if (key === "northern ireland") return isNI(location);
+  if (key && AREAS[key]!.overseas) return mentions(location, reFor(key)) || (key === "united states" && US_CODE.test(withCommas(location)));
   // "Toronto, Canada" needs both parts. "Harrogate, North Yorkshire" is Harrogate, however the advert writes it.
   if (abroad || (!key && OVERSEAS_RE.test(head))) return [head, ...rest].every((part) => mentions(location, termsRe([part])));
   const code = location.match(POSTCODE);
@@ -191,12 +210,12 @@ export function mightCover(location: string, place: string): boolean {
   return !bare(location) || (!!key && !CITIES.has(key) && placeCovers(location, place));
 }
 
-/** Whether some text names a place on these lists. */
-export const knownPlace = (text: string) => placeCovers("Europe", text) || OVERSEAS_RE.test(text);
+/** Whether some text names a place on these lists, or an American one by its state code. */
+export const knownPlace = (text: string) => placeCovers("Europe", text) || OVERSEAS_RE.test(text) || US_CODE.test(withCommas(text));
 
 const COUNTY = /(?:shire|sussex|kent|surrey|essex|norfolk|suffolk|devon|cornwall|somerset|dorset|cumbria|merseyside|fife|lothian|gwent|powys|gwynedd)$|^co(?:unty|\.)?\s/i;
 const qualifies = (place: string, of: string) =>
-  placeCovers(place, of) || (COUNTY.test(place) && !COUNTY.test(of)) || OVERSEAS_AFTER.test(place);
+  placeCovers(place, of) || (COUNTY.test(place) && !COUNTY.test(of)) || COUNTRY_AFTER.test(place) || STATE_AFTER.test(place);
 
 /**
  * Places typed one per line. A line listing several ("London, Leeds or Dublin") is split only if every part
@@ -215,13 +234,11 @@ export function parsePlaces(text: string): string[] {
   return [...out.values()];
 }
 
-/** The UK towns or cities to search for a place, main one first. Empty when it isn't in the UK. */
+/** The UK towns or cities to search for a place, main one first. Empty unless it's a place we know is in the UK. */
 export function ukSearchCities(place: string): string[] {
+  if (!bare(place) || isAnywhere(place) || !placeCovers("UK", place)) return [];
   const head = place.split(",")[0]!.trim();
-  if (!bare(place) || isAnywhere(place)) return [];
-  if (placeCovers("UK", place)) return AREAS[AREA_BY_NAME.get(bare(head)) ?? ""]?.search ?? [head];
-  // A town that isn't on any list is probably a smaller UK one, so let the board look for it.
-  return knownPlace(place) || CODE_AFTER.test(place.slice(head.length)) ? [] : [place];
+  return AREAS[AREA_BY_NAME.get(bare(head)) ?? ""]?.search ?? [head];
 }
 
 // Place names shared with somewhere in Great Britain, when the advert says which one it means.

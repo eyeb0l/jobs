@@ -242,9 +242,12 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     WHERE job_id = OLD.id;
   END;`);
   },
-  /* 10: the relocation place whose job board search found an advert (see location.ts) */ (db) => {
+  /* 10: the relocation place whose job board search found an advert, and every place a remote role is
+     limited to as a JSON array, since its location text may list only the first few (see location.ts) */ (db) => {
     const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
-    if (!cols.some(c => c.name === "found_near")) db.exec("ALTER TABLE jobs ADD COLUMN found_near TEXT");
+    for (const name of ["found_near", "remote_regions"]) {
+      if (!cols.some(c => c.name === name)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} TEXT`);
+    }
   },
 ];
 

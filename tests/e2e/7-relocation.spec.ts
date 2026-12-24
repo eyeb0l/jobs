@@ -43,7 +43,7 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     await staying.press("ArrowDown");
     await expect(page.getByRole("radio", { name: /^Open to relocating/ })).toBeChecked();
     await seeking.check();
-    await places.fill("Scotland\nDublin");
+    await places.fill("Scotland\nDublin\nEccles Cross");
     await page.getByLabel("When you could move").fill("Within two months of an offer");
     await support.selectOption("preferred");
     await save();
@@ -51,7 +51,7 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     await expect(support).toHaveValue("preferred");
     await page.reload();
     await expect(seeking).toBeChecked();
-    await expect(places).toHaveValue("Scotland\nDublin");
+    await expect(places).toHaveValue("Scotland\nDublin\nEccles Cross");
     await expect(page.getByLabel("When you could move")).toHaveValue("Within two months of an offer");
     await expect(support).toHaveValue("preferred");
     await capture(page, "profile", project);
@@ -63,7 +63,7 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     await expect(staying).toBeChecked();
     await expect(places).toBeHidden();
     await seeking.check();
-    await expect(places).toHaveValue("Scotland\nDublin");
+    await expect(places).toHaveValue("Scotland\nDublin\nEccles Cross");
     await save();
 
     // Settings says exactly where the boards look, and links back.
@@ -71,6 +71,7 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     const searched = page.getByRole("list", { name: "Places Adzuna and Reed search" });
     await expect(searched.getByRole("listitem")).toHaveText([/ · home$/, "Edinburgh · relocation, for Scotland", "Glasgow · relocation, for Scotland"]);
     await expect(page.getByText("Not searched: Dublin.")).toBeVisible();
+    await expect(page.getByText("Not searched: Eccles Cross. We couldn’t tell whether it’s in the UK.")).toBeVisible();
     await capture(page, "sources", project);
     const toggle = page.getByRole("checkbox", { name: /^Search my relocation places too/ });
     await expect(toggle).toBeChecked();
@@ -137,6 +138,7 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     // The letter may mention the move, citing the preferences like any other fact.
     await page.getByRole("button", { name: "Write cover letter" }).click();
     await expect(page).toHaveURL(/\/documents\//, { timeout: 60_000 });
+    const letter = page.url();
     const moving = page.locator("div.group", { has: page.locator("textarea", { hasText: "actively looking to relocate" }) });
     await expect(moving).toHaveCount(1);
     await moving.getByRole("button", { name: "Based on 1 fact" }).click();
@@ -153,6 +155,11 @@ test("relocation: set preferences, sort jobs by place and cite the move in a cov
     await page.goto("/profile?tab=preferences");
     await staying.check();
     await save();
+    // The letter still shows the preferences it was written from, having been saved since.
+    await page.goto(letter);
+    await moving.getByRole("button", { name: "Based on 1 fact" }).click();
+    await expect(moving.getByText(/actively looking to relocate · Relocation places: Scotland; Dublin/)).toBeVisible();
+    await expect(page.getByText(/Willing to relocate: no/)).toHaveCount(0);
     await page.goto("/jobs?q=Lagan&location=relocation");
     await expect(page.getByText("Jobs that would mean moving are skipped while your profile says you’re staying local.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Change relocation preferences" })).toBeVisible();

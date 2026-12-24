@@ -1,36 +1,29 @@
-import { isAnywhere, isNI, isROI, mightCover, placeCovers } from "./places";
+import { isAnywhere, isNI, isROI, knownPlace, mightCover, placeCovers } from "./places";
 import { relocationMode, type NormalisedJob, type Profile } from "./types";
 
 export { isNI, isROI };
 
-const UK_TERMS = [
-  "united kingdom", "uk", "u.k.", "great britain", "gb", "britain", "england", "scotland", "wales", "northern ireland",
-  "london", "manchester", "edinburgh", "glasgow", "birmingham", "bristol", "leeds", "cardiff", "liverpool", "newcastle",
-  "sheffield", "nottingham", "cambridge", "oxford", "reading", "brighton", "belfast",
-];
-const BROAD_OK = ["worldwide", "anywhere", "global", "europe", "emea", "eu", "european", "international", "gmt", "ireland"];
+/** Wide enough to include someone in the UK. The EU isn't, unless it's only about working hours. */
+const BROAD = /(?<![a-z])(?:worldwide|anywhere|global|europe|emea|european(?! (?:union|economic area))|international|gmt|(?:eu|european union)(?=[\s-]*(?:time|hours)))(?![a-z])/i;
+const EU = /(?<![a-z])(?:eu|eea|european (?:union|economic area))(?![a-z])/i;
 
-function escapeRe(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+type RemoteArea = Pick<NormalisedJob, "remoteRegions" | "location">;
 
-function mentionsAny(text: string, terms: string[]): boolean {
-  const l = ` ${text.toLowerCase()} `;
-  return terms.some((t) => new RegExp(`(^|[^a-z])${escapeRe(t)}([^a-z]|$)`).test(l));
-}
-
-/** Can someone living in the UK do this remote job? Unknown restrictions count as eligible. */
-export function remoteEligibleFromUK(job: Pick<NormalisedJob, "remoteRegions" | "location">): { ok: boolean; reason?: string } {
-  const text = remoteArea(job);
-  const stripped = text.toLowerCase().replace(/\b(remote|only|fully|first|based|work from home|wfh)\b/g, "").replace(/[^a-z]+/g, "");
-  if (!stripped) return { ok: true };
-  if (mentionsAny(text, UK_TERMS) || mentionsAny(text, BROAD_OK)) return { ok: true };
-  return { ok: false, reason: `Remote, but restricted to ${text}` };
-}
-
-function remoteArea(job: Pick<NormalisedJob, "remoteRegions" | "location">): string {
+/** The places a remote role is limited to, each on its own. Empty when the advert only says it's remote. */
+function remoteAreas(job: RemoteArea): string[] {
   const regions = (job.remoteRegions ?? []).filter(Boolean);
-  return regions.length ? regions.join(", ") : (job.location ?? "");
+  return (regions.length ? regions : [job.location ?? ""]).filter((area) =>
+    area.toLowerCase().replace(/\b(remote|only|fully|first|based|work from home|wfh)\b/g, "").replace(/[^a-z]+/g, ""));
+}
+
+/**
+ * Can someone living in the UK do this remote job? Unknown restrictions count as eligible.
+ * One limited to the Republic of Ireland is only for people who also look for work there.
+ */
+export function remoteEligibleFromUK(job: RemoteArea, opts: { includeROI?: boolean } = {}): { ok: boolean; reason?: string } {
+  const areas = remoteAreas(job);
+  if (!areas.length || areas.some((area) => BROAD.test(area) || placeCovers("UK", area) || (opts.includeROI && isROI(area)))) return { ok: true };
+  return { ok: false, reason: `Remote, but restricted to ${areas.join(", ")}` };
 }
 
 type LocatedJob = Pick<NormalisedJob, "remote" | "remoteRegions" | "location" | "foundNear">;
@@ -56,30 +49,44 @@ export interface JobLocation extends LocationVerdict {
 /** Whether taking the job would mean moving. */
 export const needsMove = (place: Pick<JobLocation, "kind" | "relocation">) => place.kind === "relocation" || place.relocation !== "none";
 
+/**
+ * Whether a job means a move they've said they'd make: somewhere they named, or anywhere if they named nowhere,
+ * and a way of working they accept. A vague "United Kingdom" isn't enough when they only want Edinburgh.
+ */
+export function wouldMoveFor(place: LocationVerdict, profile: Pick<Profile, "relocationLocations">): boolean {
+  const { relocationLocations: places } = profile;
+  return place.ok && (place.relocation === "target" || (place.relocation === "open" && (!places.length || places.some(isAnywhere))));
+}
+
 /** Where a job sits relative to where the user lives and would move to. */
 export function classifyJobLocation(job: LocatedJob, profile: LocationPreferences, opts: { includeROI: boolean }): JobLocation {
   const modes = new Set(profile.workModes.length ? profile.workModes : ["remote", "hybrid", "onsite"]);
   const loc = job.location ?? "";
-  const userPlaces = profile.locations.map((l) => l.toLowerCase().trim()).filter(Boolean);
+  const home = profile.locations.filter((l) => !isAnywhere(l));
   const moving = relocationMode(profile) !== "no";
   const targets = moving ? (profile.relocationLocations ?? []).filter((t) => t.trim()) : [];
+  const anywhere = moving && (!targets.length || targets.some(isAnywhere));
   const targetFor = (place: string) => targets.find((t) => !isAnywhere(t) && placeCovers(t, place)) ?? null;
-  const target = targetFor(loc) ?? (job.foundNear ? targetFor(job.foundNear) : null);
+  // Where the search found it only counts for a town we don't know, never against what the advert says.
+  const target = targetFor(loc) ?? (job.foundNear && !knownPlace(loc) ? targetFor(job.foundNear) : null);
   const nearUser =
     isNI(loc) ||
     // A named relocation place (Dublin, say) means a move, even if nearer jobs over the border would be a commute.
     (opts.includeROI && isROI(loc) && !target) ||
-    userPlaces.some((p) => p && loc.toLowerCase().includes(p));
+    home.some((place) => placeCovers(place, loc));
 
   if (job.remote === "remote") {
     const remote = { kind: "remote", relocation: "none", target: null } as const;
     if (!modes.has("remote") && !nearUser) return { ...remote, ok: false, reason: "Remote role (you prefer office-based work)" };
-    const elig = remoteEligibleFromUK(job);
+    const elig = remoteEligibleFromUK(job, { includeROI: opts.includeROI || home.some(isROI) });
     if (elig.ok) return { ...remote, ok: true, reason: null };
     // Restricted to somewhere they plan to live, so it's open to them once they've moved.
-    const area = remoteArea(job);
-    const moveTo = targetFor(area) ?? targets.find((t) => mightCover(area, t));
+    const areas = remoteAreas(job);
+    const listed = areas.flatMap((area) => area.split(/[,/;|&+]|\s(?:and|or)\s/)).filter(knownPlace);
+    const moveTo = areas.map(targetFor).find(Boolean) ?? targets.find((t) => listed.some((area) => mightCover(area, t)));
     if (moveTo) return { kind: "remote", ok: true, reason: null, relocation: "target", target: moveTo };
+    // Moving anywhere includes Ireland, which British and Irish citizens can move to freely. Other countries need naming.
+    if (anywhere && areas.some((area) => isROI(area) || EU.test(area))) return { ...remote, ok: true, reason: null, relocation: "open" };
     return { ...remote, ok: false, reason: elig.reason ?? "Remote outside the UK" };
   }
 
@@ -92,7 +99,6 @@ export function classifyJobLocation(job: LocatedJob, profile: LocationPreference
 
   const away = { kind: "relocation", target } as const;
   if (!moving) return { ...away, ok: false, reason: `Based in ${loc}`, relocation: "none" };
-  const anywhere = !targets.length || targets.some(isAnywhere);
   const relocation = target ? "target" : anywhere || targets.some((t) => mightCover(loc, t)) ? "open" : "none";
   if (relocation === "none") return { ...away, ok: false, reason: `Based in ${loc}, which isn't one of your relocation places`, relocation };
   // Moving only makes sense for work done at least partly on site.
@@ -130,38 +136,58 @@ const DUTY_BEFORE = /\b(?:manag|administ|co-?ordinat|process|overse|handl|arrang
 const DUTY_AFTER = /^\s+(?:to|for)\s+(?:our\s+|the\s+)?(?:clients|customers|families|refugees|residents|tenants|service users|patients|households|assignees)\b/i;
 /** Negatives that say nothing about the offer itself: "If you're not local, we offer…". */
 const IDIOMS = /\b(?:not only|no matter|whether or not|not local(?:ly)?|no problem)\b|\b(?:if|where|when|unless)\b[^,:–—]*[,:–—]/gi;
-const NEW_SUBJECT = /\b(?:we|there|you(?:'ll| will| can)?)\b/i;
+
+const MOVE = String.raw`(?:relocat(?:ion|ing)|(?:moving|removals?)\s+(?:costs?|expenses?))`;
+const GIVEN = String.raw`(?:offered|provided|available|covered|funded|paid|reimbursed|included|supported|subsidised|applicable|on\s+offer)`;
 const NOT = String.raw`(?:\b(?:not|cannot|unable|never)\b|n['’]t\b)`;
-const REFUSED_BEFORE = [
-  // "we do not offer visa sponsorship or relocation support"
-  new RegExp(String.raw`${NOT}((?:\s+\w+){0,3}?\s+(?:offer|provid|cover|pay|support|help|assist|includ|fund|give|contribut|eligib|entitle|qualif|come)\w*[^]*)$`, "i"),
-  // "without relocation support", "no visa sponsorship or relocation support"
-  new RegExp(String.raw`(?:\b(?:no|without|nor|neither|excluding|zero)\b|${NOT})((?:\s+[\w/-]+){0,6}\s*)$`, "i"),
+const CANDIDATE = String.raw`(?:the\s+)?(?:successful\s+|appointed\s+)?(?:candidates?|applicants?|employees?|you(?:rself)?)\b`;
+const words = (max: number) => String.raw`(?:[\w/'’-]+,?\s+){0,${max}}?`;
+/**
+ * Adverts that won't pay for a move, whether or not they also mention help. What has to come between the words
+ * in a pattern is its "gap", which mustn't start a new statement. Having to live nearby already isn't one of these:
+ * "relocation is not possible" or "not required" says nothing about who pays.
+ */
+const REFUSALS: { re: RegExp; gap?: RegExp }[] = [
+  // "we do not offer visa sponsorship or relocation support", "unable to fund relocation"
+  {
+    re: new RegExp(String.raw`${NOT}\s+(?<gap>${words(3)}(?:offer|provid|cover|pay|support|help|assist|includ|fund|reimburs|subsidis|giv|contribut|eligib|entitl|qualif|com[ei])\w*\s+${words(8)})${MOVE}(?!(?:\s+${SUPPORT})?\s+(?:of|is|are|was|were|will|has|may|can|must)\b)`, "gi"),
+    gap: /\b(?:need|have)\s+to\b|\b(?:we|there|you(?:['’]ll|\s+will|\s+can))\b/i,
+  },
+  // "no visa sponsorship or relocation support", "no relocation available", "without help with relocating"
+  {
+    re: new RegExp(String.raw`\b(?:no|without|nor|neither|excluding|zero)\s+(?<gap>(?:[\w/-]+\s+){0,6}?)(?:${MOVE}(?:\s*(?:,|and|or|&|\/)\s*[\w-]+)?\s+(?:(?:is|are|will\s+be|currently)\s+)*(?:${SUPPORT}|${GIVEN})|${SUPPORT}\s+(?:with|for|towards?|to)\s+(?:(?:your|any|the)\s+)?relocat(?:e|ion|ing))\b`, "gi"),
+    gap: /\b(?:we|there|you|required|needed|necessary|essential)\b/i,
+  },
+  // "relocation is not provided", "relocation will not be funded"; not "costs are not paid by the candidate"
+  {
+    re: new RegExp(String.raw`\b${MOVE}\b(?<gap>[^,]{0,60}?)(?:${NOT}\s+(?:(?!(?:required|needed|necessary|essential|mandatory|only|just|and)\b)[\w-]+\s+){0,4}?(?:${GIVEN}\b(?!\s+by\s+${CANDIDATE})|we\s+(?:can\s+|currently\s+)?(?:offer|provide)\b)|\b(?:unavailable|unfunded|self[-\s]funded)\b)`, "gi"),
+    gap: new RegExp(String.raw`\b${GIVEN}\b`, "i"),
+  },
+  // "relocation assistance: none"
+  { re: new RegExp(String.raw`\b${MOVE}\s+${SUPPORT}\s*[:–-]\s*(?:no|none|n\/a|not)\b(?!\s+(?:required|needed|necessary|essential|problem)\b)`, "gi") },
+  // "relocation expenses must be paid by you", "relocate at your own expense"
+  {
+    re: new RegExp(String.raw`(?:\b${MOVE}|\brelocate)\b(?<gap>[^,]{0,60}?)\b(?:at\s+(?:your|their)\s+own\s+(?:cost|expense)|(?:responsibility\s+of|(?:met|borne|paid|covered|funded|arranged)\s+by)\s+${CANDIDATE}|your\s+(?:own\s+)?responsibility\b)`, "gi"),
+    gap: new RegExp(NOT, "i"),
+  },
+  // "you will need to cover all moving costs", "candidates must fund their own relocation"
+  { re: /\b(?:you|candidates?|applicants?|employees?)(?:['’]ll|\s+(?:will|must|should|would|shall|are|is|need|have))(?:\s+(?:be|to|need|have|expected|required|also|therefore))*\s+(?:pay|cover|meet|fund|bear|responsible)\s+(?:for\s+)?(?:(?:any|all|the|associated|your|their)\s+){0,3}(?:own\s+(?:relocation|moving|removals?)|(?:relocation|moving|removals?)\s+(?:costs?|expenses?))\b/gi },
+  { re: /\b(?:self[-\s]funded|unfunded)\s+relocation\b/gi },
 ];
-const REFUSED_AFTER = new RegExp(
-  String.raw`^(?:(?!\b(?:available|offered|provided|included)\b)[^,]){0,60}?(?:(?:\b(?:is|are|will|can|could|may)\s+not|\b(?:is|are|wo|ca)n['’]t|\bcannot)\b|\bnot\s+(?:be\s+)?(?:available|offered|provided|covered|included|applicable)\b|\bunavailable\b)` +
-    String.raw`|^\s*[:–-]\s*(?:no\b|none\b|n\/a|not\b)|^[^,]{0,60}\b(?:at\s+(?:your|their)\s+own|your\s+own|(?:responsibility\s+of|(?:met|borne|paid|covered)\s+by)\s+(?:the\s+)?(?:successful\s+)?(?:candidate|applicant|employee|you\b))`,
-  "i",
-);
+const refusesSupport = (text: string) =>
+  REFUSALS.some(({ re, gap }) => [...text.matchAll(re)].some((m) => !gap?.test(m.groups?.gap ?? "")));
 
 /**
  * What an advert says about helping with a move, by fixed rules: "offered", "refused" or null when it
  * doesn't say. Any refusal wins, so a mixed advert is never shown as offering help.
  */
 export function relocationSupportIn(description: string | null | undefined): "offered" | "refused" | null {
-  if (!description || !/relocat|moving|removal/i.test(description)) return null;
-  let offered = false;
-  for (const clause of description.split(/[.!?;•\n]+|\s(?:but|however|although|though|whereas)\s/i)) {
-    if (!/relocat|moving|removal/i.test(clause)) continue;
-    const text = clause.replace(IDIOMS, " ");
-    for (const m of text.matchAll(SUPPORT_MENTION)) {
-      const before = text.slice(0, m.index);
-      const after = text.slice(m.index + m[0].length);
-      const gaps = REFUSED_BEFORE.map((re) => before.match(re)?.[1]);
-      if (gaps.some((gap) => gap !== undefined && !NEW_SUBJECT.test(gap)) || REFUSED_AFTER.test(after)) return "refused";
-      if (!DUTY_BEFORE.test(before) && !DUTY_AFTER.test(after)) offered = true;
-    }
-  }
+  if (!description) return null;
+  const clauses = description.split(/[.!?;•\n]+|\s(?:but|however|although|though|whereas)\s/i)
+    .filter((clause) => /relocat|moving|removal/i.test(clause)).map((clause) => clause.replace(IDIOMS, " "));
+  if (clauses.some(refusesSupport)) return "refused";
+  const offered = clauses.some((text) => [...text.matchAll(SUPPORT_MENTION)].some((m) =>
+    !DUTY_BEFORE.test(text.slice(0, m.index)) && !DUTY_AFTER.test(text.slice(m.index + m[0].length))));
   return offered ? "offered" : null;
 }
 
@@ -179,7 +205,7 @@ export function relocationSummary(
   const { target } = place;
   const loc = (job.location ?? "").trim();
   const same = (a: string, b: string | null) => a.toLowerCase() === b?.toLowerCase();
-  const where = place.kind === "remote" ? `This remote role is only open to people in certain places, and you’ve said you’d move to ${target}.`
+  const where = place.kind === "remote" ? `This remote role is only open to people in certain places, and you’ve said you’d move ${target ? `to ${target}` : "anywhere"}.`
     : target && same(loc, target) ? `${target} is one of your relocation places.`
     : target && placeCovers(target, loc) ? `${loc} is in ${target}, one of your relocation places.`
     : target ? `This came from a search around ${job.foundNear}${same(job.foundNear ?? "", target) ? "" : ` for ${target}`}, one of your relocation places.`

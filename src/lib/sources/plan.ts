@@ -1,4 +1,4 @@
-import { placeCovers, ukSearchCities } from "../places";
+import { isAnywhere, knownPlace, placeCovers, ukSearchCities } from "../places";
 import type { Config } from "../settings";
 import { relocationMode, type Profile } from "../types";
 
@@ -17,18 +17,22 @@ export interface BoardSearch {
 
 export interface BoardPlan {
   searches: BoardSearch[];
-  /** Relocation places left out: Adzuna and Reed only cover the UK, and there's a limit per fetch. */
+  /** Relocation places left out: Adzuna and Reed only cover the UK here, and there's a limit per fetch. */
   outsideUK: string[];
+  /** Places we can't tell are in the UK, so they aren't searched as if they were. */
+  unrecognised: string[];
   overLimit: string[];
 }
 
 /** Where Adzuna and Reed look: around the home search location, then the relocation places in the profile. */
 export function boardPlan(keywords: string[], search: Pick<Config["search"], "location" | "includeRelocationLocations">, profile: Profile): BoardPlan {
-  const plan: BoardPlan = { searches: [{ location: search.location, keywords: keywords.slice(0, HOME_KEYWORDS), relocation: null }], outsideUK: [], overLimit: [] };
+  const plan: BoardPlan = { searches: [{ location: search.location, keywords: keywords.slice(0, HOME_KEYWORDS), relocation: null }], outsideUK: [], unrecognised: [], overLimit: [] };
   if (!search.includeRelocationLocations || relocationMode(profile) === "no") return plan;
 
   const places = profile.relocationLocations.map((place) => ({ place, cities: ukSearchCities(place) }));
-  plan.outsideUK = places.filter((p) => !p.cities.length).map((p) => p.place);
+  for (const { place, cities } of places) {
+    if (!cities.length && !isAnywhere(place)) plan[knownPlace(place) ? "outsideUK" : "unrecognised"].push(place);
+  }
   const seen = new Set([search.location.split(",")[0]!.trim().toLowerCase()]);
   const chosen: { location: string; relocation: string }[] = [];
   // Every place gets its main city before any gets a second one.

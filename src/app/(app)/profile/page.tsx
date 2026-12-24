@@ -270,6 +270,9 @@ function RelocationFields({ profile }: { profile: Profile }) {
           </Select>
         </Field>
         <p className="text-[0.86rem] text-muted sm:col-span-2">
+          Your places and timing are sent to your AI provider when it matches jobs, writes letters or answers forms, so leave out addresses, phone numbers and other private details.
+        </p>
+        <p className="text-[0.86rem] text-muted sm:col-span-2">
           Jobs already in your list are sorted by these places as soon as you save. Filter by location on the <Link href="/jobs?location=relocation" className="underline underline-offset-2">Jobs page</Link>.
           New places are searched from your next fetch. <Link href="/settings?tab=sources#search" className="underline underline-offset-2">See what’s searched</Link>
         </p>

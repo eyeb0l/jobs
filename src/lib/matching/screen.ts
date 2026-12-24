@@ -81,13 +81,9 @@ export function toScreenResult(answers: DecisionAnswer[]): ScreenResult {
   };
 }
 
-function asNormalised(job: Job): NormalisedJob {
-  return { ...job, externalId: job.externalId, remoteRegions: [] };
-}
-
 /** Deterministic answers for tests: centred on the keyword prescore. */
 function mockAnswers(job: Job, profile: Profile, cv: Cv): DecisionAnswer[] {
-  const p = prescore(asNormalised(job), profile, cv).score;
+  const p = prescore(job, profile, cv).score;
   const centre = p >= 70 ? 4 : p >= 50 ? 3 : p >= 30 ? 2 : p >= 15 ? 1 : 0;
   const probabilities = FIT_BANDS.map((b, i) => ({ value: i, label: b.label, probability: i === centre ? 0.6 : Math.abs(i - centre) === 1 ? 0.2 : 0 }));
   const sum = probabilities.reduce((a, x) => a + x.probability, 0);

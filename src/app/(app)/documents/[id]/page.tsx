@@ -2,7 +2,6 @@ import { requireAuth } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DocumentEditor } from "@/components/document-editor";
-import { relocationPreferences } from "@/lib/ai/prompts";
 import { getDocument } from "@/lib/documents";
 import { jobBackLink, jobHref } from "@/lib/job-search";
 import { getJob } from "@/lib/jobs";
@@ -43,7 +42,8 @@ export default async function DocumentPage({ params, searchParams }: {
   for (const l of cv.languages) sources[l.id] = `${l.name} ${l.level}`.trim();
   if (cv.interests) sources.interests = cv.interests;
   if (profile.goals) sources.goals = profile.goals;
-  sources.preferences = relocationPreferences(profile).replaceAll("\n", " · ");
+  // As they were when the letter was written, even if the profile has changed since.
+  if (doc.content.kind === "cover_letter" && doc.content.relocationEvidence) sources.preferences = doc.content.relocationEvidence.replaceAll("\n", " · ");
   for (const c of doc.content.clarifications ?? []) sources[c.id] = `You told the writer${c.about ? ` (about “${c.about}”)` : ""}: ${c.text}`;
   const draft = doc.content.kind === "cv" ? (doc.content.draft ?? 1) : 1;
 

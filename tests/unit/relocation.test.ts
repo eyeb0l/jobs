@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
-import { classifyJobLocation, assessLocation, detectsRelocationSupport, needsMove, relocationSummary, relocationSupportIn } from "../../src/lib/location";
+import { classifyJobLocation, assessLocation, detectsRelocationSupport, needsMove, relocationSummary, relocationSupportIn, type JobLocation } from "../../src/lib/location";
 import { parsePlaces, placeCovers, ukSearchCities } from "../../src/lib/places";
 import { ProfileSchema, emptyProfile, relocationMode, type NormalisedJob, type Profile } from "../../src/lib/types";
 
@@ -21,9 +21,11 @@ const { getDocument } = await import("../../src/lib/documents");
 const { matchBasis } = await import("../../src/lib/matching/assess");
 const { MATCH_SYSTEM, preferencesBlock, relocationPreferences } = await import("../../src/lib/ai/prompts");
 const { writeCoverLetter } = await import("../../src/lib/cv/generate");
-const { statementsOf } = await import("../../src/lib/cv/doc-types");
+const { keepEvidence, statementsOf } = await import("../../src/lib/cv/doc-types");
 const { FormFieldSchema, answerForm, matchField } = await import("../../src/lib/autofill");
 const { runFetch } = await import("../../src/lib/sources");
+const { fetchHimalayas } = await import("../../src/lib/sources/remote");
+const { fetchAdzuna, fetchReed } = await import("../../src/lib/sources/uk");
 const { MAX_RELOCATION_SEARCHES, boardPlan } = await import("../../src/lib/sources/plan");
 const { candidateCv } = await import("../fixtures/cv-grounding");
 
@@ -114,6 +116,8 @@ test("places are read one per line, splitting only lists of places we know", () 
   assert.deepEqual(ukSearchCities("Scotland"), ["Edinburgh", "Glasgow"]);
   assert.deepEqual(ukSearchCities("Dublin"), []);
   assert.deepEqual(ukSearchCities("Anywhere"), []);
+  assert.deepEqual(ukSearchCities("Ludlow, Shropshire"), ["Ludlow"]);
+  for (const place of ["Birmingham AL", "London, Ontario", "Perth, Australia", "Reykjavik, Iceland", "Xanadu Bay"]) assert.deepEqual(ukSearchCities(place), [], place);
 });
 
 test("help with relocating is recognised only when the advert offers it", () => {
@@ -121,22 +125,30 @@ test("help with relocating is recognised only when the advert offers it", () => 
     "We offer a generous relocation package.", "Relocation assistance is available for the right candidate.",
     "Benefits: private healthcare, relocation support, pension", "We can help you relocate to Edinburgh.",
     "If you're not based nearby we offer relocation support.", "We'll cover your moving costs.",
-    "Visa sponsorship and relocation allowance provided",
+    "Visa sponsorship and relocation allowance provided", "Relocation support is offered, visa sponsorship is not provided",
+    "We'll help you to cover relocation costs", "You will not need to pay relocation costs", "Relocation costs are not paid by the candidate, we cover them",
+    "Relocation expenses will not exceed £8,000", "We can't offer remote work, relocation support is available", "No experience needed, relocation support available",
   ]) assert.equal(relocationSupportIn(text), "offered", text);
   for (const text of [
     "We do not offer relocation assistance.", "Unfortunately we're unable to provide visa sponsorship or relocation support.",
     "No relocation package is available for this role.", "Relocation support is not available.", "Relocation assistance: none",
     "Relocation costs must be met by the successful candidate.", "This role comes without relocation support",
     "We offer relocation support to managers. Relocation support is not offered for this role.",
+    "Relocation is not provided", "No relocation available", "Relocation will not be funded", "Relocation expenses must be paid by you",
+    "Relocation is not provided, but a relocation package is available to directors.", "We don't fund relocation.", "We cannot offer you relocation support.",
+    "You must be willing to relocate at your own expense.", "Candidates will be responsible for all relocation costs.", "You must fund your own relocation",
+    "You must already live near Leeds, as we can’t offer relocation.",
   ]) assert.equal(relocationSupportIn(text), "refused", text);
   for (const text of [
     "", null, "You must be willing to relocate.", "The office relocation is planned for 2027.",
     "Relocation Support Worker for a housing charity.", "You'll manage relocation packages for our clients.", "A fast-moving team",
+    // Where you have to live is a separate question from who pays.
+    "You must already live in Scotland. Relocation is not possible.", "Applicants must be based in Leeds, no relocation", "No relocation required", "Relocation is not required, support is provided",
   ]) assert.equal(relocationSupportIn(text), null, String(text));
   assert.equal(detectsRelocationSupport("A relocation package is offered"), true);
   assert.equal(detectsRelocationSupport("We cannot offer a relocation package"), false);
   const started = performance.now();
-  relocationSupportIn("we do not relocation and ".repeat(4000));
+  for (const text of ["we do not relocation and ", "cannot offer a b c ", "no relocation costs you must "]) relocationSupportIn(text.repeat(4000));
   assert.ok(performance.now() - started < 2000, "long adverts stay quick to read");
 });
 
@@ -168,6 +180,9 @@ test("board searches cover the home area first, then up to three UK relocation p
   const scotland = plan(["Scotland", "Dublin"]);
   assert.deepEqual(scotland.searches.map(s => [s.location, s.relocation]), [["Belfast", null], ["Edinburgh", "Scotland"], ["Glasgow", "Scotland"]]);
   assert.deepEqual(scotland.outsideUK, ["Dublin"]);
+  const doubtful = plan(["Reykjavik, Iceland", "Birmingham AL", "Xanadu Bay", "Anywhere", "Leeds"]);
+  assert.deepEqual(doubtful.searches.map(s => s.location), ["Belfast", "Leeds"], "UK boards aren't sent places that may not be in the UK");
+  assert.deepEqual([doubtful.outsideUK, doubtful.unrecognised], [["Reykjavik, Iceland", "Birmingham AL"], ["Xanadu Bay"]]);
   const many = plan(["London", "Leeds", "Bristol", "Cardiff"]);
   assert.equal(many.searches.length, 1 + MAX_RELOCATION_SEARCHES);
   assert.deepEqual(many.overLimit, ["Cardiff"]);
@@ -251,6 +266,82 @@ test("a failed relocation search is reported without losing the home results, an
   assert.ok((await runFetch("manual")).sources.every(s => s.error));
 });
 
+const reedJob = (jobId: number, locationName: string) => ({ jobId, jobTitle: `Analyst ${jobId}`, employerName: `Employer ${jobId}`, locationName, jobDescription: "Analyst role", jobUrl: `https://reed.invalid/${jobId}`, date: new Date().toLocaleDateString("en-GB") });
+const search = (location: string, relocation: string | null) => ({ location, relocation, keywords: ["Analyst"] });
+
+test("an advert found by overlapping searches keeps the relocation search that explains it", async () => {
+  const both = (where: string) => where === "Leeds" ? [] : [["Altville", 1], ["Edinburgh", 2]] as const;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.startsWith("/api/1.0/jobs/")) return Response.json({});
+    return url.hostname === "api.adzuna.com"
+      ? Response.json({ results: both(url.searchParams.get("where")!).map(([place, id]) => ({ id: String(id), title: "Analyst", description: "", redirect_url: `https://adzuna.invalid/${id}`, location: { display_name: place } })) })
+      : Response.json({ results: both(url.searchParams.get("locationName")!).map(([place, id]) => reedJob(id, place)) });
+  };
+  const searches = [search("Berwick", null), search("Edinburgh", "Scotland"), search("Glasgow", "Scotland"), search("Leeds", "Leeds")];
+  const common = { searches, radiusMiles: 25, maxAgeDays: 30 };
+  for (const { jobs } of [await fetchAdzuna({ appId: "a", appKey: "k", ...common }), await fetchReed({ apiKey: "k", ...common })]) {
+    assert.deepEqual(jobs.map(j => [j.location, j.foundNear]), [["Altville", "Edinburgh"], ["Edinburgh", "Edinburgh"]]);
+    for (const job of jobs) assert.equal(classifyJobLocation({ ...job, remote: "onsite" }, relocating(["Scotland"]), local).target, "Scotland");
+  }
+});
+
+test("full descriptions from Reed stay within the allowance, split between home and the relocation places", async () => {
+  let details: string[] = [];
+  let status = 200;
+  globalThis.fetch = async (input) => {
+    const url = new URL(String(input));
+    if (url.pathname.startsWith("/api/1.0/jobs/")) {
+      details.push(url.pathname.split("/").at(-1)!);
+      return status === 200 ? Response.json({ jobDescription: "In full" }) : new Response("", { status });
+    }
+    const first = { Belfast: 1000, Leeds: 2000, Bristol: 3000 }[url.searchParams.get("locationName")!]!;
+    return Response.json({ results: Array.from({ length: 60 }, (_, i) => reedJob(first + i, "Belfast")) });
+  };
+  const fetched = async (places: string[], known?: (id: string) => boolean) => {
+    details = [];
+    return fetchReed({ apiKey: "k", radiusMiles: 25, maxAgeDays: 30, known, searches: [search("Belfast", null), ...places.map(p => search(p, p))] });
+  };
+  await fetched([]);
+  assert.equal(details.length, 30);
+  const shared = await fetched(["Leeds", "Bristol"]);
+  assert.deepEqual([1, 2, 3].map(area => details.filter(id => id.startsWith(String(area))).length), [20, 10, 10]);
+  assert.equal(shared.jobs.length, 180, "the rest are kept with their short descriptions");
+  assert.equal(shared.jobs.filter(j => !j.descriptionTruncated).length, 40);
+  await fetched([], (id) => Number(id) < 1050);
+  assert.deepEqual(details, Array.from({ length: 10 }, (_, i) => String(1050 + i)), "stored jobs aren't read again");
+  // A refused key or spent quota ends the detail requests for the whole run, and says so.
+  for (status of [401, 403, 429]) {
+    const stopped = await fetched(["Leeds"]);
+    assert.equal(details.length, 1, String(status));
+    assert.equal(stopped.jobs.length, 120);
+    assert.match(stopped.warning!, new RegExp(`^Couldn’t get full descriptions \\(HTTP ${status}`));
+  }
+  status = 500;
+  assert.equal((await fetched([])).warning, undefined);
+  assert.equal(details.length, 30, "one advert failing doesn't stop the others");
+});
+
+test("a remote job's full list of countries is stored, so it's placed the same way later", async () => {
+  const regions = ["Austria", "Belgium", "Canada", "Denmark", "Finland", "Germany", "United States"];
+  globalThis.fetch = async () => Response.json({ jobs: [{ title: "Analyst", companyName: "Example", guid: "https://himalayas.invalid/1", locationRestrictions: regions, description: "Analyst role" }] });
+  const profile = relocating(["Berlin"]);
+  const [job] = await fetchHimalayas(["Analyst"]);
+  assert.doesNotMatch(job!.location!, /Germany/, "the short label leaves some out");
+  const fresh = classifyJobLocation(job!, profile, local);
+  assert.deepEqual([fresh.relocation, fresh.target], ["target", "Berlin"]);
+  const id = insertJob(job!, meta);
+  const stored = getJob(id)!;
+  assert.deepEqual(stored.remoteRegions, regions);
+  assert.deepEqual(classifyJobLocation(stored, profile, local), fresh);
+  saveProfile(profile);
+  assert.deepEqual(listJobs({ view: "new", location: "relocation" }).map(j => j.id), [id]);
+  assert.deepEqual(listJobs({ view: "new", location: "local" }), []);
+  updateJobDetails(id, { location: "Remote (Austria)" });
+  assert.deepEqual(getJob(id)!.remoteRegions, [], "a corrected location replaces the source's list");
+  assert.deepEqual(listJobs({ view: "new", location: "relocation" }), []);
+});
+
 test("the location filter sorts stored jobs by the preferences as they are now", () => {
   saveProfile(relocating(["Scotland"]));
   const add = (title: string, location: string | null, remote: NormalisedJob["remote"] = "hybrid") => insertJob({ ...vacancy, title, location, remote }, meta);
@@ -309,6 +400,51 @@ test("a cover letter cites the relocation preferences for a move and stays silen
   assert.ok(statementsOf(await letter("Glasgow")).every(s => !s.sourceIds.includes("preferences")));
 });
 
+test("a letter mentions relocating only for a move and a way of working they accept", async () => {
+  saveCv(candidateCv);
+  const mentions = async (profile: Profile, job: Pick<NormalisedJob, "remote" | "location" | "remoteRegions">) => {
+    saveProfile({ ...profile, ...contact });
+    const id = insertJob({ ...vacancy, externalId: crypto.randomUUID(), ...job }, { ...meta, triage: "saved" as const });
+    const letter = getDocument(await writeCoverLetter(id))!.content;
+    assert.ok(letter.kind === "cover_letter");
+    const cited = letter.paragraphs.some(p => p.sourceIds.includes("preferences"));
+    assert.equal(!!letter.relocationEvidence, cited);
+    return cited;
+  };
+  const edinburgh = (workModes: Profile["workModes"]) => relocating(["Edinburgh"], { workModes });
+  const at = (remote: NormalisedJob["remote"], location = "Edinburgh") => ({ remote, location });
+  assert.equal(await mentions(edinburgh(["remote"]), at("onsite")), false, "remote only, on-site job");
+  assert.equal(await mentions(edinburgh(["remote"]), at("hybrid")), false, "remote only, hybrid job");
+  assert.equal(await mentions(edinburgh(["hybrid"]), at("onsite")), false, "hybrid only, on-site job");
+  assert.equal(await mentions(edinburgh(["hybrid"]), at("hybrid")), true, "hybrid is enough on its own");
+  assert.equal(await mentions(edinburgh(["remote", "hybrid", "onsite"]), at("onsite")), true);
+  for (const vague of ["United Kingdom", "Various locations"]) {
+    assert.equal(await mentions(edinburgh(["remote", "hybrid", "onsite"]), at("onsite", vague)), false, vague);
+    assert.equal(await mentions(relocating([]), at("onsite", vague)), true, `${vague}, and they'd move anywhere`);
+  }
+  assert.equal(await mentions(relocating(["Berlin"]), { remote: "remote", location: "Remote (Austria +5 more)", remoteRegions: ["Austria", "Germany"] }), true);
+});
+
+test("a letter keeps the relocation preferences it was written from", async () => {
+  saveCv(candidateCv);
+  saveProfile(relocating(["Scotland"], { ...contact, relocationTimeline: "From March" }));
+  const given = relocationPreferences(getProfile());
+  const id = await writeCoverLetter(insertJob({ ...vacancy, location: "Edinburgh" }, meta));
+  const evidence = () => { const c = getDocument(id)!.content; return c.kind === "cover_letter" ? c.relocationEvidence : null; };
+  assert.equal(evidence(), given);
+  saveProfile({ ...getProfile(), relocation: "no", relocationLocations: ["Berlin"], relocationTimeline: "" });
+  assert.notEqual(relocationPreferences(getProfile()), given);
+  assert.equal(evidence(), given);
+  // Saving an edited letter can't replace, drop or add it.
+  const saved = getDocument(id)!.content;
+  assert.ok(saved.kind === "cover_letter");
+  const { relocationEvidence: _, ...without } = saved;
+  for (const edited of [{ ...saved, relocationEvidence: "Willing to relocate: to the Moon" }, without]) {
+    assert.deepEqual(keepEvidence({ ...edited, recipient: "Ms Example" }, saved), { ...saved, recipient: "Ms Example" });
+  }
+  assert.ok(!("relocationEvidence" in keepEvidence(saved, without)));
+});
+
 test("the letter writer gets only the relocation preferences, and an invented moving date is an error", async () => {
   delete process.env.JOBS_AI_PROVIDER;
   setSecret("openai_api_key", "sk-test-not-a-real-key");
@@ -346,35 +482,94 @@ test("the letter writer gets only the relocation preferences, and an invented mo
   assert.ok(invented.some(s => s.flags.some(f => f.severity === "error")));
 });
 
-test("form questions about relocating are answered only where the profile settles them", async () => {
-  const yesNo = [{ value: "1", label: "Yes" }, { value: "0", label: "No" }];
-  const answer = (label: string, profile: Profile, moving: boolean | null = null, kind = "radio") => {
-    const m = matchField(FormFieldSchema.parse({ key: "k", kind, label, options: kind === "radio" ? yesNo : [] }), profile, candidateCv, moving);
-    return m && "value" in m ? m.value : m && "skip" in m ? `skip: ${m.skip}` : null;
-  };
+const yesNo = [{ value: "1", label: "Yes" }, { value: "0", label: "No" }];
+const answerTo = (label: string, profile: Profile, { place = null, kind = "radio", options = kind === "radio" ? yesNo : [], hints = "" }: { place?: JobLocation | null; kind?: string; options?: { value: string; label: string }[]; hints?: string } = {}) => {
+  const m = matchField(FormFieldSchema.parse({ key: "k", kind, label, options, hints }), profile, candidateCv, place);
+  assert.ok(m, `"${label}" must never fall through to the AI`);
+  return "value" in m ? m.value : `skip: ${m.skip}`;
+};
+
+test("plain form questions about relocating are answered where the profile settles them", async () => {
   const help = "Do you require relocation assistance?";
   for (const [relocationSupport, expected] of [["not_needed", /^0$/], ["required", /^1$/], ["preferred", /^skip: .*prefer help/], ["unspecified", /^skip: Your profile says whether you'd relocate/]] as const) {
-    assert.match(answer(help, relocating([], { relocationSupport }))!, expected, relocationSupport);
+    for (const label of [help, "Do you need any relocation support? *", "Will you need help with relocating?", "Do you need help with relocation costs?", "Relocation assistance required?"]) {
+      assert.match(answerTo(label, relocating([], { relocationSupport })), expected, `${label} ${relocationSupport}`);
+    }
   }
   const required = relocating([], { relocationSupport: "required" });
-  assert.match(answer(help, required, false)!, /^skip: This job is somewhere you can already work/);
-  assert.match(answer(help, { ...required, relocation: "no" })!, /^skip:/);
-  for (const label of ["Can you relocate without assistance?", "Are you willing to relocate at your own expense?", "What relocation support do you need?"]) {
-    assert.match(answer(label, required)!, /^skip:/, label);
+  const at = (location: string, profile: Profile) => classifyJobLocation(onsite(location), profile, local);
+  assert.match(answerTo(help, required, { place: at("Belfast", required) }), /^skip: This job doesn't clearly mean moving/);
+  assert.match(answerTo(help, { ...required, relocation: "no" }), /^skip:/);
+
+  const edinburgh = relocating(["Edinburgh"]);
+  for (const label of ["Are you willing to relocate?", "ARE YOU WILLING TO RELOCATE? (Yes/No)", "Would you be open to relocating?", "Would you consider relocating?", "Willing to relocate *", "Open to relocation"]) {
+    assert.equal(answerTo(label, edinburgh), "1", label);
+    assert.equal(answerTo(label, emptyProfile()), "0", label);
+    assert.equal(answerTo(label, edinburgh, { kind: "text" }), "Yes", label);
   }
-  assert.equal(answer("Are you willing to relocate?", relocating(["Edinburgh"])), "1");
-  assert.equal(answer("Are you willing to relocate?", emptyProfile()), "0");
-  assert.equal(answer("Are you willing to relocate to Leith?", relocating(["Edinburgh"])), "1");
-  assert.match(answer("Are you willing to relocate to London?", relocating(["Edinburgh"]))!, /^skip: London isn't one of the relocation places/);
-  assert.equal(answer("When could you relocate?", relocating([], { relocationTimeline: "From March" }), null, "text"), "From March");
-  assert.match(answer("When could you relocate?", emptyProfile(), null, "text")!, /^skip:/);
+  const tick = (label: string, option = label) => answerTo(label, edinburgh, { kind: "checkbox", options: [{ value: "on", label: option }] });
+  assert.equal(tick("I am willing to relocate"), "true");
+  assert.match(tick("Willing to relocate", "Not at the moment"), /^skip:/);
+  // A yes has to be true of the job in front of them.
+  const forThis = "Are you willing to relocate for this role?";
+  assert.equal(answerTo(forThis, edinburgh, { place: at("Leith", edinburgh) }), "1");
+  assert.match(answerTo(forThis, edinburgh), /^skip:/, "no job to judge");
+  for (const label of [forThis, "Are you willing to relocate?"]) {
+    for (const location of ["London", "United Kingdom"]) assert.match(answerTo(label, edinburgh, { place: at(location, edinburgh) }), /^skip: .*this particular job/, `${label} ${location}`);
+    const remoteOnly = { ...edinburgh, workModes: ["remote" as const] };
+    assert.match(answerTo(label, remoteOnly, { place: at("Edinburgh", remoteOnly) }), /^skip:/);
+  }
+
+  assert.equal(matchField(FormFieldSchema.parse({ key: "k", kind: "text", label: "Referred by" }), relocating([]), candidateCv)?.hasOwnProperty("skip"), true);
+  for (const label of ["Preferred relocation locations", "Preferred relocation city", "Where would you like to relocate to?", "Which cities would you consider relocating to?"]) {
+    assert.equal(answerTo(label, relocating(["Edinburgh", "Leeds"]), { kind: "text" }), "Edinburgh, Leeds", label);
+    assert.match(answerTo(label, emptyProfile(), { kind: "text" }), /^skip:/, label);
+    assert.match(answerTo(label, relocating([]), { kind: "text" }), /^skip: Your profile doesn't name/, label);
+  }
+
   // Through the form endpoint, the job decides whether a move is involved.
   saveCv(candidateCv);
   saveProfile(relocating(["Edinburgh"], { relocationSupport: "required" }));
-  const ask = async (location: string) => {
-    const job = getJob(insertJob({ ...vacancy, title: `Analyst ${location}`, location }, meta)!)!;
-    return (await answerForm({ fields: [FormFieldSchema.parse({ key: "k", kind: "radio", label: help, options: yesNo })] }, job)).fields[0]!.value;
+  const ask = async (location: string, label: string) => {
+    const job = getJob(insertJob({ ...vacancy, externalId: crypto.randomUUID(), title: `Analyst ${location}`, location }, meta)!)!;
+    return (await answerForm({ fields: [FormFieldSchema.parse({ key: "k", kind: "radio", label, options: yesNo })] }, job)).fields[0]!.value;
   };
-  assert.equal(await ask("Edinburgh"), "1");
-  assert.equal(await ask("Belfast"), "");
+  assert.equal(await ask("Edinburgh", help), "1");
+  assert.equal(await ask("Belfast", help), "");
+  assert.equal(await ask("Edinburgh", forThis), "1");
+  assert.equal(await ask("London", forThis), "");
+});
+
+test("every other form question about relocating is left for them, never guessed or sent to the AI", async () => {
+  const labels = [
+    // Negated
+    "Are you unwilling to relocate?", "Are you not willing to relocate?", "Where would you not relocate?", "Is there any reason you couldn't relocate?",
+    "Can you do this job without relocating?", "Can you relocate without assistance?",
+    // Conditional
+    "Are you willing to relocate if required?", "Are you willing to relocate at your own expense?", "Are you based nearby or willing to relocate?", "If you are not local, are you willing to relocate?",
+    "Are you willing to relocate and travel weekly?", "Are you willing to relocate? If so, where?",
+    // Time-bound
+    "Can you relocate within two weeks?", "Are you willing to relocate immediately?", "When could you relocate?", "Are you able to relocate by 1 March?",
+    // Money
+    "Do you need to repay relocation expenses?", "Do you agree to repay relocation costs if you leave within a year?", "Will you need a relocation allowance above £5,000?", "What relocation support do you need?",
+    "Have you received relocation assistance before?", "Would you like relocation assistance?", "Do you need sponsorship or relocation assistance?",
+    // Particular places, however they're written, including one in the profile
+    "Are you willing to relocate to London?", "are you willing to relocate to london?", "are you willing to relocate to edinburgh?", "ARE YOU WILLING TO RELOCATE TO LEITH?", "Would you relocate to the Moon?",
+    // Something else
+    "Why do you want to relocate?", "Have you ever relocated for work?", "Are you able to relocate?", "Relocation", "Current town (before relocating)",
+  ];
+  for (const profile of [
+    relocating(["Edinburgh"], { relocation: "seeking", relocationSupport: "required", relocationTimeline: "From March" }),
+    relocating([], { relocationSupport: "not_needed" }), { ...emptyProfile(), town: "Belfast", rightToWork: "british_irish" as const },
+  ]) for (const label of labels) for (const kind of ["radio", "text", "textarea", "date"]) assert.match(answerTo(label, profile, { kind }), /^skip: /, `${label} (${kind})`);
+  assert.match(answerTo("Would you move?", relocating([]), { hints: "willing_to_relocate" }), /^skip:/);
+  // Options that say more than yes or no.
+  for (const options of [["Yes, within two weeks", "Yes, within six months", "No"], ["Yes - at my own expense", "No"], ["I would relocate", "I wouldn't"]]) {
+    assert.match(answerTo("Are you willing to relocate?", relocating([]), { options: options.map(label => ({ value: label, label })) }), /^skip:/, options.join("/"));
+  }
+  saveCv(candidateCv);
+  saveProfile(relocating(["Edinburgh"]));
+  const { fields, model } = await answerForm({ fields: labels.map((label, i) => FormFieldSchema.parse({ key: String(i), kind: "textarea", label })) }, null);
+  assert.equal(model, null, "nothing was sent to the AI");
+  assert.ok(fields.every(f => f.value === "" && f.source === "none"));
 });

@@ -3,14 +3,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, beforeEach, test } from "node:test";
-import type { ApplicationStatus } from "../../src/lib/types";
+import { emptyProfile, type ApplicationStatus } from "../../src/lib/types";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-adaptive-"));
 process.env.JOBS_DATA_DIR = dir;
 process.env.JOBS_KEY_FILE = path.join(dir, "master.key");
 const { db, run } = await import("../../src/lib/db");
 const { setStatus } = await import("../../src/lib/applications");
-const { insertJob, listJobs } = await import("../../src/lib/jobs");
+const { countJobs, insertJob, listJobs } = await import("../../src/lib/jobs");
+const { saveProfile } = await import("../../src/lib/profile");
 const { adaptiveEvidence, adaptiveShift, MAX_SHIFT } = await import("../../src/lib/matching/adaptive");
 after(() => { db().close(); fs.rmSync(dir, { recursive: true, force: true }); });
 beforeEach(() => run("DELETE FROM jobs"));
@@ -94,4 +95,26 @@ test("ranks the full filtered pool before the limit while preserving best fit, r
   assert.equal(listJobs({ ...filter, q: "South" }, e)[0].company, "South");
   assert.deepEqual(listJobs({ ...filter, sort: "recent" }, e), listJobs({ ...filter, sort: "recent" }));
   assert.equal(listJobs({ view: "saved", limit: 100 }, e).find((j) => j.id === tracked)?.rankShift, 0);
+});
+
+test("adaptive ranking runs over the whole location filter, page by page", () => {
+  saveProfile({ ...emptyProfile(), relocation: "open", relocationLocations: ["Scotland"] });
+  for (let i = 0; i < 10; i++) { add("North", "offer"); add("South", "no_response"); }
+  const at = (company: string, location: string, fit: number) => {
+    const id = add(company, undefined, fit);
+    run("UPDATE jobs SET location = ?, remote = 'onsite' WHERE id = ?", location, id);
+    return id;
+  };
+  const weaker = Array.from({ length: 7 }, (_, i) => at("South", "Glasgow", 71 - i / 10));
+  const promoted = at("North", "Leith, Edinburgh", 70);
+  const home = at("North", "Belfast", 95);
+  const filter = { view: "new", location: "relocation", limit: 3 } as const;
+  const e = adaptiveEvidence();
+  const pages = [0, 3, 6].map((offset) => listJobs({ ...filter, offset }, e).map((j) => j.id));
+  assert.deepEqual(pages.map((page) => page.length), [3, 3, 2]);
+  assert.deepEqual(pages.flat(), [promoted, ...weaker], "promoted from the last page to the first, with nothing repeated or lost");
+  assert.equal(countJobs(filter), 8);
+  assert.ok(!listJobs(filter).some((j) => j.id === promoted), "without the evidence it's further down");
+  assert.deepEqual(listJobs({ view: "new", location: "local" }, e).map((j) => j.id), [home]);
+  saveProfile(emptyProfile());
 });

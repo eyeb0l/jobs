@@ -175,6 +175,11 @@ test("a job that refuses relocation help someone requires is left for them", asy
   configure("check");
   const refusal = "We cannot offer relocation support.";
   assert.equal(await reason("required", "Edinburgh", refusal), "Refuses the relocation help you need.");
+  for (const line of ["Relocation is not provided.", "No relocation available.", "Relocation will not be funded.", "Relocation expenses must be paid by you."]) {
+    assert.equal(await reason("required", "Edinburgh", line), "Refuses the relocation help you need.", line);
+    assert.equal(await reason("required", "Edinburgh", `We offer a relocation package to directors. ${line}`), "Refuses the relocation help you need.", line);
+  }
+  assert.equal(await reason("required", "Edinburgh", "You must already live in Scotland. Relocation is not possible."), null, "having to live nearby isn't about who pays");
   assert.equal(await reason("preferred", "Edinburgh", refusal), null);
   assert.equal(await reason("required", "Edinburgh", "A relocation package is available."), null);
   assert.equal(await reason("required", "Belfast", refusal), null, "no move, so no help needed");

@@ -72,10 +72,9 @@ function SearchedPlaces({ keywords }: { keywords: string[] }) {
   const { search, sources } = getConfig();
   const profile = getProfile();
   const moving = relocationMode(profile) !== "no";
-  const { searches, outsideUK, overLimit } = boardPlan(keywords, search, profile);
+  const { searches, outsideUK, unrecognised, overLimit } = boardPlan(keywords, search, profile);
   const extra = searches.filter(s => s.relocation);
   const named = profile.relocationLocations.filter(place => !isAnywhere(place));
-  const abroad = outsideUK.filter(place => !isAnywhere(place));
   const notes = !moving ? ["You’re staying local, so only this area is searched."]
     : !search.includeRelocationLocations ? ["Searching your relocation places is off, so only this area is searched."]
     : [
@@ -83,7 +82,8 @@ function SearchedPlaces({ keywords }: { keywords: string[] }) {
         extra.length > 0 && extra[0]!.keywords.length < searches[0]!.keywords.length &&
           `Relocation places use ${extra[0]!.keywords.length === 1 ? "your first keyword" : `your first ${extra[0]!.keywords.length} keywords`}.`,
         overLimit.length > 0 && `Not searched: ${overLimit.join(", ")}. Each fetch covers up to ${MAX_RELOCATION_SEARCHES} extra places, so put the ones that matter most first.`,
-        abroad.length > 0 && `Not searched: ${abroad.join(", ")}. These boards only cover the UK here. Company career boards can still find jobs there.`,
+        outsideUK.length > 0 && `Not searched: ${outsideUK.join(", ")}. These boards only cover the UK here. Company career boards can still find jobs there.`,
+        unrecognised.length > 0 && `Not searched: ${unrecognised.join(", ")}. We couldn’t tell whether ${unrecognised.length === 1 ? "it’s" : "they’re"} in the UK. For a UK town, add its county, such as “Ludlow, Shropshire”.`,
       ].filter(note => note !== false);
   return (
     <Card className="px-4 py-3.5 text-[0.9rem]">

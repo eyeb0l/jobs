@@ -6,6 +6,7 @@ import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
 import { getJob, jobPlacer } from "../jobs";
+import { wouldMoveFor } from "../location";
 import { getConfig } from "../settings";
 import { getCv, getProfile, saveCv } from "../profile";
 import { cvIsEmpty, relocationMode, type Cv } from "../types";
@@ -289,7 +290,7 @@ export async function writeCoverLetter(jobId: string): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   const answers = latestClarifications(jobId);
   // Only for a move they've said they'd make. Otherwise the letter stays silent on it.
-  const relocation = jobPlacer()(job).relocation !== "none" ? relocationPreferences(profile) : undefined;
+  const relocation = wouldMoveFor(jobPlacer()(job), profile) ? relocationPreferences(profile) : undefined;
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
   const { data, model } = await generateStructured({
     task: "cover_letter",
@@ -344,6 +345,7 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     // Kept on the letter so its citations still resolve if the CV draft they came from is deleted.
     ...(answers.length ? { clarifications: answers } : {}),
+    ...(relocation ? { relocationEvidence: relocation } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   // Direct listings can name the employer and role only in their heading.

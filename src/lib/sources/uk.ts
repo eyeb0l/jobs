@@ -3,6 +3,10 @@ import type { NormalisedJob } from "../types";
 import { getJSON, inferRemote, toISO, ukDate } from "./http";
 import type { BoardSearch } from "./plan";
 
+/** The key or quota is the problem, so asking again would fail too. */
+const isRefused = (message: string) => /^HTTP (?:401|403|429)\b/.test(message);
+const messageOf = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
 /**
  * Runs each place's searches in turn. The home search failing fails the source, as there's nothing to show.
  * A relocation place failing is reported without losing what the others found.
@@ -14,13 +18,29 @@ async function searchPlaces(searches: BoardSearch[], run: (search: BoardSearch) 
       await run(search);
     } catch (err) {
       if (!search.relocation) throw err;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = messageOf(err);
       failed.push(`${search.location} (${message})`);
-      // The key or quota is the problem, so the next place would fail too.
-      if (/^HTTP (?:401|403|429)\b/.test(message)) break;
+      if (isRefused(message)) break;
     }
   }
   return failed.length ? `Couldn’t search ${failed.join("; ")}` : undefined;
+}
+
+/**
+ * Keeps the first copy of each advert. When a relocation search returns one that's already here, it still notes
+ * that the place is nearby: the home search runs first, and may find a small town only the later search explains.
+ */
+function collector<Id>() {
+  const byId = new Map<Id, NormalisedJob>();
+  return {
+    jobs: byId,
+    /** True when it's a repeat, so there's nothing more to read. */
+    repeat(id: Id, { relocation, location }: BoardSearch): boolean {
+      const earlier = byId.get(id);
+      if (earlier && relocation) earlier.foundNear ??= location;
+      return !!earlier;
+    },
+  };
 }
 
 interface Found {
@@ -52,9 +72,9 @@ export async function fetchAdzuna(opts: {
   radiusMiles: number;
   maxAgeDays: number;
 }): Promise<Found> {
-  const out: NormalisedJob[] = [];
-  const seen = new Set<string>();
-  const warning = await searchPlaces(opts.searches, async ({ location, keywords, relocation }) => {
+  const found = collector<string>();
+  const warning = await searchPlaces(opts.searches, async (search) => {
+    const { location, keywords, relocation } = search;
     for (const what of keywords) {
       const params = new URLSearchParams({
         app_id: opts.appId,
@@ -69,12 +89,11 @@ export async function fetchAdzuna(opts: {
       });
       const data = await getJSON<{ results: AdzunaResult[] }>(`https://api.adzuna.com/v1/api/jobs/gb/search/1?${params}`);
       for (const r of data.results ?? []) {
-        if (seen.has(String(r.id))) continue;
-        seen.add(String(r.id));
+        if (found.repeat(String(r.id), search)) continue;
         const predicted = String(r.salary_is_predicted) === "1";
         const title = htmlToText(r.title);
         const description = htmlToText(r.description);
-        out.push({
+        found.jobs.set(String(r.id), {
           source: "adzuna",
           externalId: String(r.id),
           url: r.redirect_url,
@@ -96,7 +115,7 @@ export async function fetchAdzuna(opts: {
       }
     }
   });
-  return { jobs: out, duplicates: 0, warning };
+  return { jobs: [...found.jobs.values()], duplicates: 0, warning };
 }
 
 interface ReedResult {
@@ -138,11 +157,12 @@ export async function fetchReed(opts: {
   known?: (id: string) => boolean;
 }): Promise<Found> {
   const auth = { Authorization: `Basic ${Buffer.from(`${opts.apiKey}:`).toString("base64")}` };
-  const out: NormalisedJob[] = [];
+  const found = collector<number>();
   const cutoff = Date.now() - opts.maxAgeDays * 86400_000;
-  const seen = new Set<number>();
   const places = opts.searches.filter((search) => search.relocation).length;
-  const warning = await searchPlaces(opts.searches, async ({ location, keywords, relocation }) => {
+  let detailsRefused: string | undefined;
+  const warning = await searchPlaces(opts.searches, async (search) => {
+    const { location, keywords, relocation } = search;
     let details = !places ? REED_DETAILS : relocation ? Math.floor(REED_SHARED_DETAILS / places) : REED_SHARED_DETAILS;
     for (const kw of keywords) {
       const params = new URLSearchParams({
@@ -154,12 +174,11 @@ export async function fetchReed(opts: {
       const data = await getJSON<{ results: ReedResult[] }>(`https://www.reed.co.uk/api/1.0/search?${params}`, { headers: auth });
       for (const r of data.results ?? []) {
         const posted = ukDate(r.date);
-        if (seen.has(r.jobId) || (posted && Date.parse(posted) < cutoff)) continue;
-        seen.add(r.jobId);
+        if (found.repeat(r.jobId, search) || (posted && Date.parse(posted) < cutoff)) continue;
         let description = htmlToText(r.jobDescription);
         let truncated = true;
         let extra: ReedDetail | null = null;
-        if (details > 0 && !opts.known?.(String(r.jobId))) {
+        if (details > 0 && !detailsRefused && !opts.known?.(String(r.jobId))) {
           details--;
           try {
             extra = await getJSON<ReedDetail>(`https://www.reed.co.uk/api/1.0/jobs/${r.jobId}`, { headers: auth });
@@ -167,11 +186,13 @@ export async function fetchReed(opts: {
               description = htmlToText(extra.jobDescription);
               truncated = false;
             }
-          } catch {
-            /* keep the truncated description */
+          } catch (err) {
+            // Keep the truncated description.
+            const message = messageOf(err);
+            if (isRefused(message)) detailsRefused = `Couldn’t get full descriptions (${message})`;
           }
         }
-        out.push({
+        found.jobs.set(r.jobId, {
           source: "reed",
           externalId: String(r.jobId),
           url: r.jobUrl,
@@ -194,5 +215,5 @@ export async function fetchReed(opts: {
       }
     }
   });
-  return { jobs: out, duplicates: 0, warning };
+  return { jobs: [...found.jobs.values()], duplicates: 0, warning: [warning, detailsRefused].filter(Boolean).join("; ") || undefined };
 }

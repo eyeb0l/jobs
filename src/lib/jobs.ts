@@ -20,6 +20,8 @@ export interface Job {
   location: string | null;
   foundNear: string | null;
   remote: RemoteType;
+  /** Every place a remote role is limited to. Empty when the source only gave a location. */
+  remoteRegions: string[];
   salaryMin: number | null;
   salaryMax: number | null;
   salaryCurrency: string | null;
@@ -62,6 +64,7 @@ interface JobRow {
   location: string | null;
   found_near: string | null;
   remote: RemoteType;
+  remote_regions: string | null;
   salary_min: number | null;
   salary_max: number | null;
   salary_currency: string | null;
@@ -96,6 +99,8 @@ interface JobRow {
   application_status?: string | null;
 }
 
+const regionsOf = (r: Pick<JobRow, "remote_regions">): string[] => (r.remote_regions ? JSON.parse(r.remote_regions) : []);
+
 function toJob(r: JobRow): Job {
   return {
     id: r.id,
@@ -108,6 +113,7 @@ function toJob(r: JobRow): Job {
     location: r.location,
     foundNear: r.found_near ?? null,
     remote: r.remote,
+    remoteRegions: regionsOf(r),
     salaryMin: r.salary_min,
     salaryMax: r.salary_max,
     salaryCurrency: r.salary_currency,
@@ -248,8 +254,8 @@ export function insertJob(
   run(
     `INSERT INTO jobs (id, source, external_id, url, apply_url, title, company, location, remote, salary_min, salary_max,
       salary_currency, salary_period, salary_text, contract_type, description, description_truncated, posted_at, closing_date,
-      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, found_near, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, found_near, remote_regions, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     j.source,
     j.externalId,
@@ -277,6 +283,7 @@ export function insertJob(
     meta.prescore,
     meta.coverLetterRequested === null ? null : meta.coverLetterRequested ? 1 : 0,
     j.foundNear ?? null,
+    j.remoteRegions?.length ? JSON.stringify(j.remoteRegions.map((region) => region.slice(0, 100)).slice(0, 300)) : null,
     ts,
     ts,
   );
@@ -309,8 +316,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
         company: j.company === undefined ? current.company : j.company,
       });
     }
-    // Where a board search found the advert says nothing about a corrected location.
-    if (j.location !== undefined && j.location !== current.location) map.found_near = null;
+    // Where a board search found the advert, and the places its source listed, say nothing about a corrected location.
+    if (j.location !== undefined && j.location !== current.location) map.found_near = map.remote_regions = null;
     if (j.url !== undefined && j.url !== current.url) {
       // Keep a distinct application link supplied by the source. Only the advert link was edited.
       if (j.applyUrl === undefined && (!current.apply_url || current.apply_url === current.url)) map.apply_url = j.url;
@@ -348,16 +355,17 @@ export type LocationFilter = keyof typeof LOCATION_FILTERS;
 export function jobPlacer() {
   const profile = getProfile();
   const { includeROI } = getConfig().search;
-  return (job: Pick<Job, "location" | "foundNear" | "remote">) => classifyJobLocation(job, profile, { includeROI });
+  return (job: Pick<Job, "location" | "foundNear" | "remote" | "remoteRegions">) => classifyJobLocation(job, profile, { includeROI });
 }
 
 function idsByLocation(filter: LocationFilter): string[] {
   const place = jobPlacer();
-  const rows = all<{ ids: string; location: string | null; remote: RemoteType; found_near: string | null }>(
-    "SELECT json_group_array(id) AS ids, location, remote, found_near FROM jobs WHERE location_ok = 1 GROUP BY location, remote, found_near",
+  const rows = all<{ ids: string } & Pick<JobRow, "location" | "remote" | "found_near" | "remote_regions">>(
+    `SELECT json_group_array(id) AS ids, location, remote, found_near, remote_regions FROM jobs WHERE location_ok = 1
+     GROUP BY location, remote, found_near, remote_regions`,
   );
   return rows.filter((row) => {
-    const p = place({ location: row.location, remote: row.remote, foundNear: row.found_near });
+    const p = place({ location: row.location, remote: row.remote, foundNear: row.found_near, remoteRegions: regionsOf(row) });
     return filter === "remote" ? p.kind === "remote" : needsMove(p) === (filter === "relocation");
   }).flatMap((row) => JSON.parse(row.ids) as string[]);
 }

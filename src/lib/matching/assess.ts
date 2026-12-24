@@ -12,10 +12,6 @@ function verdictFor(score: number): MatchResult["verdict"] {
   return score >= 85 ? "excellent" : score >= 70 ? "strong" : score >= 50 ? "worth_considering" : score >= 30 ? "long_shot" : "poor";
 }
 
-function asNormalised(job: Job): NormalisedJob {
-  return { ...job, externalId: job.externalId, remoteRegions: [] };
-}
-
 /** Bind the assessment to the inputs read before the model call. Editing a link
  * or changing CV facts must not redirect a previous high score to a new job. */
 export function matchBasis(job: Job, profile: Profile, cv: Cv) {
@@ -39,7 +35,7 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
       input: `<candidate_preferences>\n${preferencesBlock(profile)}\n</candidate_preferences>\n\n<candidate_fact_base>\n${factBase(cv) || "(empty — the candidate has not added a CV yet)"}\n</candidate_fact_base>\n\n${jobBlock(job)}`,
       maxOutputTokens: 6000,
       mock: (): MatchResult => {
-        const p = prescore(asNormalised(job), profile, cv);
+        const p = prescore(job, profile, cv);
         const score = Math.max(15, Math.min(95, p.score + 20));
         return {
           score,
