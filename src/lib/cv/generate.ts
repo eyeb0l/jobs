@@ -171,13 +171,19 @@ function previousDraftBlock(prev: TailoredCv): string {
   return `<previous_draft>\n${out.join("\n")}\n</previous_draft>\n\n`;
 }
 
-async function generateCv(jobId: string, opts: { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
+/** `fast` overrides the saved fast mode setting for this run. Models without fast mode ignore it. */
+export interface WriteOptions {
+  fast?: boolean;
+}
+
+async function generateCv(jobId: string, opts: WriteOptions & { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   if (!aiAvailable("cv_tailor")) throw new Error("Add an API key for the CV-tailoring model in Settings.");
   const { answers, previous } = opts;
   const revising = !!previous;
-  const { data, model } = await generateStructured({
+  const { data, model, fast } = await generateStructured({
     task: "cv_tailor",
+    fast: opts.fast,
     schema: TailorSchema,
     schemaName: "tailored_cv",
     system: `You tailor a candidate's CV to a specific job, using only their own facts.
@@ -248,6 +254,7 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     gaps: data.gaps.map((g) => g.trim()).filter(Boolean).slice(0, 8),
     clarifications: answers,
+    ...(fast ? { fastMode: true } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   doc.verification = await verifyStatements(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
@@ -256,8 +263,8 @@ ${UNTRUSTED_NOTE}`,
   return id;
 }
 
-export function tailorCv(jobId: string): Promise<string> {
-  return generateCv(jobId, { answers: latestClarifications(jobId), previous: null });
+export function tailorCv(jobId: string, opts: WriteOptions = {}): Promise<string> {
+  return generateCv(jobId, { ...opts, answers: latestClarifications(jobId), previous: null });
 }
 
 /**
@@ -265,14 +272,18 @@ export function tailorCv(jobId: string): Promise<string> {
  * Earlier answers for the same draft chain are kept, so nothing told to the writer is lost.
  * Answers marked saveToProfile are added to the CV's additional facts once the draft succeeds.
  */
-export async function reviseCv(documentId: string, input: { about: string | null; text: string; saveToProfile?: boolean }[]): Promise<string> {
+export async function reviseCv(
+  documentId: string,
+  input: { about: string | null; text: string; saveToProfile?: boolean }[],
+  opts: WriteOptions = {},
+): Promise<string> {
   const prev = getDocument(documentId);
   if (!prev || prev.content.kind !== "cv") throw new Error("Document not found.");
   const fresh: Clarification[] = input
     .map((a) => ({ id: `you-${newId().slice(0, 8)}`, about: a.about?.trim() || null, text: a.text.trim(), ...(a.saveToProfile ? { savedToProfile: true } : {}) }))
     .filter((a) => a.text);
   if (!fresh.length) throw new Error("Tell the writer at least one thing first.");
-  const id = await generateCv(prev.jobId, { answers: [...(prev.content.clarifications ?? []), ...fresh], previous: prev.content });
+  const id = await generateCv(prev.jobId, { ...opts, answers: [...(prev.content.clarifications ?? []), ...fresh], previous: prev.content });
   // Saved after the draft so a failed generation doesn't leave facts behind (and a retry can't duplicate them).
   const toSave = fresh.filter((a) => a.savedToProfile);
   if (toSave.length) {
@@ -288,12 +299,13 @@ export function latestClarifications(jobId: string): Clarification[] {
   return [];
 }
 
-export async function writeCoverLetter(jobId: string): Promise<string> {
+export async function writeCoverLetter(jobId: string, opts: WriteOptions = {}): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   const answers = latestClarifications(jobId);
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
-  const { data, model } = await generateStructured({
+  const { data, model, fast } = await generateStructured({
     task: "cover_letter",
+    fast: opts.fast,
     schema: CoverLetterSchema,
     schemaName: "cover_letter",
     system: `You write a cover letter for a candidate applying to a specific job, using only their own facts.
@@ -339,6 +351,7 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     // Kept on the letter so its citations still resolve if the CV draft they came from is deleted.
     ...(answers.length ? { clarifications: answers } : {}),
+    ...(fast ? { fastMode: true } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   // Direct listings can name the employer and role only in their heading.

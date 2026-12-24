@@ -55,6 +55,8 @@ export interface TailoredCv {
   gaps?: string[];
   /** Everything the candidate has told the writer for this job so far. */
   clarifications?: Clarification[];
+  /** The writer ran in fast mode. */
+  fastMode?: boolean;
   header: DocHeader;
   headline: Statement;
   summary: Statement;
@@ -89,6 +91,8 @@ export interface CoverLetter {
   notes: string[];
   /** What the candidate had told the writer for this job when the letter was written. */
   clarifications?: Clarification[];
+  /** The writer ran in fast mode. */
+  fastMode?: boolean;
   verification: VerificationMeta;
 }
 

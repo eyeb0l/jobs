@@ -242,7 +242,11 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     WHERE job_id = OLD.id;
   END;`);
   },
-  /* 10: bulk-apply packs. The items are also the work queue (see bulk-apply.ts). */ `
+  /* 10: which AI calls ran, and were charged, in fast mode */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(ai_usage)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "fast")) db.exec("ALTER TABLE ai_usage ADD COLUMN fast INTEGER NOT NULL DEFAULT 0");
+  },
+  /* 11: bulk-apply packs. The items are also the work queue (see bulk-apply.ts). */ `
   CREATE TABLE IF NOT EXISTS bulk_apply_batches (
     id TEXT PRIMARY KEY,
     stopped TEXT,

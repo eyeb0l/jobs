@@ -19,7 +19,7 @@ A private, single-user job search assistant, built around job hunting in Norther
 
 ## Models
 
-The default is **GPT-6.1 Terra** (`gpt-6.1-terra`) for every task. Each task (CV reading, job extraction, matching, CV tailoring, cover letters, fact-checking) can use any OpenAI or Anthropic model at its own reasoning effort. Change this under **Settings → AI models**. API keys are entered there and stored encrypted.
+The default is **GPT-6.1 Terra** (`gpt-6.1-terra`) for every task. Each task (CV reading, job extraction, matching, CV tailoring, cover letters, fact-checking) can use any OpenAI or Anthropic model at its own reasoning effort. CV tailoring and cover letters can also use fast mode on supported models, at twice the price. Change this under **Settings → AI models**. API keys are entered there and stored encrypted.
 
 ## Docs
 

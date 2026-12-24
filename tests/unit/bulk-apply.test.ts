@@ -65,10 +65,10 @@ function provider(reply: (title: string) => Response | void | Promise<Response |
   const supported = (input: string) => ({ results: [...input.matchAll(/<statement id="([^"]+)">/g)].map(m => ({ id: m[1], verdict: "supported", explanation: "" })) });
   delete process.env.JOBS_AI_PROVIDER;
   setSecret("openai_api_key", "sk-test-not-a-real-key");
-  saveConfig(c => { for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" }; });
+  saveConfig(c => { for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false }; });
   if (check) {
     setSecret("anthropic_api_key", "sk-ant-test-not-a-real-key");
-    saveConfig(c => { c.ai.routes.verify = { model: "claude-haiku-5-5", effort: "low" }; });
+    saveConfig(c => { c.ai.routes.verify = { model: "claude-haiku-5-5", effort: "low", fast: false }; });
   }
   globalThis.fetch = async (url, init) => {
     if (check && new URL(String(url)).host === "api.anthropic.com") {

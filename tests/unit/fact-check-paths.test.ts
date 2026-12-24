@@ -77,7 +77,7 @@ test("a fact-check with no key is reported, but one that's turned off or has not
   delete process.env.JOBS_AI_PROVIDER;
   try {
     for (const [model, key] of [["gpt-6.1-terra", /Add an OpenAI API key/], ["claude-haiku-5-5", /Add an Anthropic API key/]] as const) {
-      saveConfig(c => { c.ai.routes.verify = { model, effort: "low" }; });
+      saveConfig(c => { c.ai.routes.verify = { model, effort: "low", fast: false }; });
       const checked = statement();
       const meta = await check([checked]);
       assert.equal(meta.deterministic, true);
@@ -102,7 +102,7 @@ for (const flow of ["cv", "cover_letter", "form_answer"] as const) {
     setSecret("openai_api_key", "sk-test-not-a-real-key");
     saveConfig((config) => {
       for (const task of ["cv_tailor", "cover_letter", "form_answer", "verify"] as const)
-        config.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" };
+        config.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false };
     });
     try {
       for (const scenario of [...groundingCases, ...semanticCases]) {

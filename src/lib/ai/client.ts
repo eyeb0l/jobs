@@ -8,7 +8,7 @@ import type { z } from "zod";
 import { get, now, run } from "../db";
 import { isMockAI } from "../env";
 import { getConfig, getSecret } from "../settings";
-import { DECISIONS_MODEL, modelInfo, type DecisionTask, type Effort, type Task } from "./models";
+import { DECISIONS_MODEL, modelInfo, supportsFastMode, type DecisionTask, type Effort, type Task } from "./models";
 
 export class AIUnavailableError extends Error {}
 export class AIBudgetError extends Error {}
@@ -23,6 +23,8 @@ export interface StructuredRequest<T> {
   system: string;
   input: string;
   maxOutputTokens?: number;
+  /** Overrides the task's saved fast mode setting. Ignored where the task or model can't use fast mode. */
+  fast?: boolean;
   /** Deterministic output used when JOBS_AI_PROVIDER=mock (tests). Never used in production. */
   mock: () => T;
 }
@@ -31,6 +33,8 @@ export interface StructuredResult<T> {
   data: T;
   model: string;
   provider: string;
+  /** Whether the provider ran the call in fast mode, whatever was requested. */
+  fast: boolean;
 }
 
 export function aiStatus(): { openai: boolean; anthropic: boolean; mock: boolean } {
@@ -51,11 +55,13 @@ export function monthSpendUsd(): number {
   return get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ?", start.toISOString())?.s ?? 0;
 }
 
-function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, error?: string) {
+function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, { fast = false, error }: { fast?: boolean; error?: string } = {}) {
   const info = modelInfo(model);
-  const cost = (inTok * info.inputPerM + outTok * info.outputPerM) / 1_000_000;
+  // Fast mode costs twice the standard price on every model we know of, so assume that for one we don't.
+  const rates = !fast ? info : info.fastMode ?? { inputPerM: info.inputPerM * 2, outputPerM: info.outputPerM * 2 };
+  const cost = (inTok * rates.inputPerM + outTok * rates.outputPerM) / 1_000_000;
   run(
-    "INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, output_tokens, cost_usd, ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, output_tokens, cost_usd, ok, error, fast) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     now(),
     task,
     provider,
@@ -65,6 +71,7 @@ function record(task: Task | DecisionTask, provider: string, model: string, inTo
     cost,
     ok ? 1 : 0,
     error?.slice(0, 500) ?? null,
+    fast ? 1 : 0,
   );
 }
 
@@ -79,15 +86,16 @@ function checkBudget() {
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]);
 
 export async function generateStructured<T>(req: StructuredRequest<T>): Promise<StructuredResult<T>> {
+  const route = getConfig().ai.routes[req.task];
+  const info = modelInfo(route.model);
+  const useFast = (req.fast ?? route.fast) && supportsFastMode(info.id, req.task);
+
   if (isMockAI()) {
     const data = req.schema.parse(req.mock());
-    record(req.task, "mock", "mock", 0, 0, true);
-    return { data, model: "mock", provider: "mock" };
+    record(req.task, "mock", "mock", 0, 0, true, { fast: useFast });
+    return { data, model: "mock", provider: "mock", fast: useFast };
   }
 
-  const config = getConfig();
-  const route = config.ai.routes[req.task];
-  const info = modelInfo(route.model);
   checkBudget();
   const maxTokens = req.maxOutputTokens ?? 16000;
 
@@ -104,13 +112,18 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
         reasoning: { effort: route.effort as Effort },
         max_output_tokens: maxTokens,
         text: { format: zodTextFormat(req.schema as z.ZodType, req.schemaName) },
+        // Without a tier, OpenAI uses the project's default, which can itself be fast. So ask for standard explicitly.
+        ...(info.fastMode ? { service_tier: useFast ? ("fast" as const) : ("default" as const) } : {}),
       });
-      record(req.task, "openai", info.id, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, !!response.output_parsed);
+      // Charges follow the tier that served the call, which can differ from the one requested.
+      const tier = response.service_tier;
+      const fast = tier ? tier === "fast" || tier === "priority" : useFast;
+      record(req.task, "openai", info.id, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, !!response.output_parsed, { fast });
       if (!response.output_parsed) throw new Error(`The model returned no usable output (status: ${response.status}).`);
-      return { data: req.schema.parse(response.output_parsed), model: info.id, provider: "openai" };
+      return { data: req.schema.parse(response.output_parsed), model: info.id, provider: "openai", fast };
     } catch (err) {
       if (!(err instanceof Error && err.message.startsWith("The model returned"))) {
-        record(req.task, "openai", info.id, 0, 0, false, String(err));
+        record(req.task, "openai", info.id, 0, 0, false, { fast: useFast, error: String(err) });
       }
       throw friendlyError(err, "OpenAI");
     }
@@ -121,6 +134,8 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
   const client = new Anthropic({ apiKey, timeout: 300_000, maxRetries: 1 });
   const effort = route.effort === "none" ? "low" : route.effort;
   const useFallback = FALLBACK_MODELS.has(info.id);
+  const fastBeta = useFast ? info.fastMode?.beta : undefined;
+  const betas = [...(useFallback ? ["server-side-fallback-2026-07-01"] : []), ...(fastBeta ? [fastBeta] : [])];
   try {
     const response = await client.beta.messages.parse({
       model: info.id,
@@ -128,16 +143,25 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
       system: req.system,
       messages: [{ role: "user", content: req.input }],
       output_config: { effort, format: betaZodOutputFormat(req.schema as z.ZodType) },
-      ...(useFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      ...(betas.length ? { betas } : {}),
+      ...(useFallback ? { fallbacks: "default" as const } : {}),
+      ...(useFast ? { speed: "fast" as const } : {}),
     });
-    record(req.task, "anthropic", info.id, response.usage.input_tokens, response.usage.output_tokens, response.stop_reason !== "refusal");
+    // Charges follow the speed that served the call. A server-side fallback can run at standard speed.
+    const { speed } = response.usage;
+    const fast = speed ? speed === "fast" : useFast;
+    record(req.task, "anthropic", info.id, response.usage.input_tokens, response.usage.output_tokens, response.stop_reason !== "refusal", { fast });
     if (response.stop_reason === "refusal") throw new Error("The model declined this request.");
     if (response.stop_reason === "max_tokens") throw new Error("The model ran out of output tokens before finishing.");
     if (!response.parsed_output) throw new Error("The model returned no usable output.");
-    return { data: req.schema.parse(response.parsed_output), model: response.model, provider: "anthropic" };
+    return { data: req.schema.parse(response.parsed_output), model: response.model, provider: "anthropic", fast };
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith("The model"))) {
-      record(req.task, "anthropic", info.id, 0, 0, false, String(err));
+      record(req.task, "anthropic", info.id, 0, 0, false, { fast: useFast, error: String(err) });
+    }
+    // Fast mode has its own rate limit and capacity on Claude, so standard speed may still work.
+    if (useFast && err instanceof Anthropic.APIError && (err.status === 429 || err.status === 529)) {
+      throw new Error("Anthropic’s fast mode limit was reached. Try again shortly, or turn off Fast mode.");
     }
     throw friendlyError(err, "Anthropic");
   }
@@ -192,7 +216,7 @@ export async function decide(req: DecisionRequest): Promise<{ answers: DecisionA
     return { answers: res.answers, model };
   } catch (err) {
     if (!(err instanceof Error && err.message.startsWith("The model returned"))) {
-      record(req.task, "openai", DECISIONS_MODEL.id, 0, 0, false, String(err));
+      record(req.task, "openai", DECISIONS_MODEL.id, 0, 0, false, { error: String(err) });
     }
     throw friendlyError(err, "OpenAI");
   }

@@ -47,6 +47,15 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 7. **General CV export** (`cv/master.ts`, Profile → Export CV, `/api/profile/cv`): no model involved. Every line is a fact quoted under its own id, so it can't say anything the fact base doesn't. Additional facts and the postcode are left out. Nothing is stored; it is rebuilt from the saved profile on each request.
 8. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
 
+## Fast mode
+
+Tailored CVs and cover letters can use the provider's fast mode, which returns the same model's output sooner at twice the token price. `DOCUMENT_GENERATION_TASKS` and `ModelInfo.fastMode` in `ai/models.ts` decide where it is available: GPT-6.1 Terra, Claude Opus 5.5 and an exact-match list of custom IDs. Models without fast mode reject the request, so add an ID only after checking the provider's documentation for the API this app calls. Claude Opus 5.6 is left out because its fast mode is only on Google Cloud. Custom models use twice the app's conservative price estimate.
+
+- **Choice.** Settings → AI models stores a default per task (`ai.routes.<task>.fast`, off unless set). `ConfigSchema` drops it for any other task or model. The job page and the CV revision form start from that default and send the choice for that run. A hidden `fast_override` field marks the toggle as shown, so an unticked box means off rather than "use the default". When the CV and cover letter have different defaults, each gets its own box.
+- **Requests.** `generateStructured` checks the task and model again before asking for OpenAI's `service_tier: "fast"` or Anthropic's `speed: "fast"`. Claude Opus 5 also needs a beta header, which is sent alongside the refusal-fallback header. An OpenAI project can make Fast its default tier for requests that don't name one, so every other call to a listed OpenAI model sends `service_tier: "default"`. For unlisted OpenAI models the tier is left out and the project default applies.
+- **Cost.** `ai_usage.fast` and the cost follow the tier or speed the provider reports, whatever was requested, and fall back to the request only if it reports none. A model without a known fast price is charged at twice its standard one. Settings → Spend lists fast calls separately, and the document header says when the writer ran in fast mode. That label is kept by the server when edits are saved.
+- **Standard speed only.** The fact-check and every other task never ask for fast mode. Neither does auto-apply, whatever the default, because nobody is waiting for those drafts.
+
 ## Conversation preparation
 
 Moving a job to Screening or Interviewing from the job or Applications board assembles a briefing with the configured preparation model. A recruiter call can also start in Screening with an agency name and optional message, without a vacancy or an application date. The contact type determines whether the briefing focuses on the employer’s role or the recruiter’s search remit.
@@ -63,7 +72,7 @@ Submitted copies and briefing results are sealed per job. A briefing is reused f
 
 ## Data model (SQLite)
 
-`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `bulk_apply_batches` + `bulk_apply_items`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `bulk_apply_batches` + `bulk_apply_items`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget, including which calls ran in fast mode).
 
 ## Bulk apply
 
@@ -97,7 +106,7 @@ Matching requires the same normalised employer and role, compatible locations, h
 
 **Additional questions.** Up to two unambiguous Yes/No prompts in the additional questions section can use the profile's UK work eligibility, visa sponsorship and full driving licence choices. The extension sends only the recognised keys to Jobs. Unknown or negated questions, missing facts, declarations, conflicting selections and controls without a readable checked state require review. The extension verifies the pre-filled contact fields and the selected answers again before submission.
 
-**Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks. Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
+**Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks, always at standard speed (see [Fast mode](#fast-mode)). Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
 
 If the browser loses access to a site, the next poll for another active site holds the inaccessible ready draft for review and lets the queue continue. A one-off check of a single site preserves ready work on any other site the browser can still access.
 
