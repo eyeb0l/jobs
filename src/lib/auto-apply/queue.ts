@@ -6,7 +6,7 @@ import { eligibilityAnswers } from "../autofill";
 import { getProfile } from "../profile";
 import { all, get, now, run, tx } from "../db";
 import { getDocument, type DocumentRecord } from "../documents";
-import { listingSite, type ApplySite } from "../job-url";
+import { directListing, listingSite, type ApplySite } from "../job-url";
 import { AutoApplySchema, getConfig, saveConfig, type AutoApplyRule } from "../settings";
 import { storeSubmission, submittedCopy, type SubmittedDocument } from "../submissions";
 import { ukDayStart } from "../text";
@@ -92,6 +92,17 @@ export function currentAttempt(listing: string) {
   const latest = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE listing = ? AND state != 'archived'
     ORDER BY (state NOT IN ('checked','deferred')) DESC, updated_at DESC, rowid DESC LIMIT 1`, listing);
   return latest && withExpiry(latest);
+}
+
+export function attemptLabel({ state, listing }: Pick<Attempt, "state" | "listing">) {
+  return state === "unknown" ? "Check " + listingSite(listing) : states[state];
+}
+
+/** An automatic application that was sent, or may have been. Listings outlive a deleted job, and jobs outlive a changed link, so match on either. */
+export function possibleSubmission(jobId: string, url: string | null) {
+  const attempt = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE (job_id = ? OR listing = ?) AND state IN ('sending','unknown','sent')
+    ORDER BY state = 'sent', updated_at DESC, rowid DESC LIMIT 1`, jobId, directListing(url)?.listing ?? null);
+  return attempt && withExpiry(attempt);
 }
 
 export function recentAttempts() {

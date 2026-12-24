@@ -37,7 +37,7 @@ export function JobActions({ from }: { from: string }) {
   );
 }
 
-/** `bulk` adds a checkbox for bulk apply. */
+/** `bulk` adds a checkbox for bulk apply, or matching space on a recruiter call with no advert. */
 export function JobRow({ job, rankShift, from, bulk }: { job: Job; rankShift?: number; from: string; bulk?: { hasCv: boolean } }) {
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
@@ -45,7 +45,7 @@ export function JobRow({ job, rankShift, from, bulk }: { job: Job; rankShift?: n
   return (
     <li className="group relative grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 p-3 hover:bg-accent-soft/35 has-checked:bg-accent-soft/60 last:rounded-b-[0.8rem] sm:gap-x-4 sm:px-5 sm:py-4">
       <div className="flex items-center gap-3 sm:row-span-2 sm:gap-4">
-        {bulk && <SelectJob id={job.id} title={job.title} hasCv={bulk.hasCv} />}
+        {bulk && (job.hasVacancy ? <SelectJob id={job.id} title={job.title} hasCv={bulk.hasCv} /> : <span className="size-5" aria-hidden />)}
         <ScoreChip score={score} estimated={job.matchScore === null && score !== null} />
       </div>
       <div className="min-w-0 max-sm:col-span-2">

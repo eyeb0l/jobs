@@ -7,7 +7,7 @@ import { expect, login, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(...args: ["seed" | "clean" | "calls"] | ["running" | "failed" | "flag", string]) {
+function fixture(...args: ["seed" | "clean" | "calls"] | ["running" | "failed" | "flag" | "moved-back" | "auto-applied", string]) {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/bulk-apply.ts", ...args], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
@@ -45,7 +45,7 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
   try {
     // The proxy only checks that a cookie exists, so also try one the route itself has to reject.
     for (const headers of [{}, { cookie: "jobs_session=not-a-session" }] as Record<string, string>[]) {
-      for (const path of ["/api/bulk-apply/x", "/api/bulk-apply/x/zip?format=pdf"]) {
+      for (const path of ["/api/bulk-apply/x", "/api/bulk-apply/x/zip?format=pdf", "/api/bulk-apply/x/documents/y?format=pdf"]) {
         expect((await request.get(path, { headers })).status()).toBe(401);
       }
     }
@@ -130,6 +130,9 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     expect(pack.running).toBe(false);
     expect(pack.items.map(i => [i.status, i.document?.errors, i.document?.draft])).toEqual(Array(4).fill(["ready", 0, 1]));
 
+    const word1 = await page.request.get((await page.getByRole("link", { name: "Word CV for Slipway analyst", exact: true }).getAttribute("href"))!);
+    expect(word1.headers()["cache-control"]).toBe("no-store");
+    expect(unzip(await word1.body()).map(f => f.name)).toContain("word/document.xml");
     const pdf = await download(page, page.getByRole("link", { name: "PDF CV for Slipway analyst", exact: true }));
     expect(pdf.name).toBe("Alex-Example-CV-Lagan-Data.pdf");
     expect(pdf.data.subarray(0, 5).toString()).toBe("%PDF-");
@@ -161,10 +164,23 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     await page.getByRole("main").getByRole("link", { name: "Bulk apply pack" }).click();
     await expect(page).toHaveURL(new RegExp(`${packUrl}$`));
 
-    // An unsupported statement holds back that CV only, until it is reviewed.
-    fixture("flag", "Slipway planner");
-    await page.reload();
+    // An unsupported statement holds back that CV only, until it is reviewed. Links from before the change stop working too.
     const flagged = card(page, "Slipway planner");
+    const stale = new URL((await flagged.getByRole("link", { name: /^PDF/ }).getAttribute("href"))!, page.url());
+    fixture("flag", "Slipway planner");
+    const outdated = await page.request.get(stale.href);
+    expect([outdated.status(), await outdated.text()]).toEqual([409, expect.stringContaining("has changed")]);
+    stale.searchParams.delete("rev");
+    const unsafe = await page.request.get(stale.href);
+    expect([unsafe.status(), await unsafe.text()]).toEqual([409, expect.stringContaining("Fix or confirm the statements")]);
+    stale.searchParams.set("format", "txt");
+    expect((await page.request.get(stale.href)).status()).toBe(400);
+    const packId = packUrl.split("/").pop()!;
+    expect((await page.request.get(`/api/bulk-apply/${packId}/documents/missing`)).status()).toBe(404);
+    // The editor shows the flags, so its own export is still allowed.
+    const documentId = stale.pathname.split("/").pop()!;
+    expect((await page.request.get(`/api/documents/${documentId}/export?format=txt`)).status()).toBe(200);
+    await page.reload();
     await expect(flagged.getByText("Ready · 1 to check")).toBeVisible();
     await expect(flagged.getByRole("link", { name: /^(PDF|Word)/ })).toHaveCount(0);
     await expect(flagged.getByRole("button", { name: /Mark as applied/ })).toHaveCount(0);
@@ -207,6 +223,7 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
   fixture("seed");
   try {
     await login(page);
+    const steward = "Slipway data steward with a long title that has to wrap on a phone";
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/jobs?q=Slipway");
     await select(page, "Slipway analyst").check();
@@ -241,7 +258,11 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     const calls = fixture("calls").calls;
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/jobs?q=Slipway&view=all");
+    // A recruiter call with no advert is listed, but there is nothing to tailor a CV to.
+    await expect(page.getByRole("link", { name: "Slipway recruiter call" })).toBeVisible();
+    await expect(select(page, "Slipway recruiter call")).toHaveCount(0);
     await page.getByRole("checkbox", { name: "Select all on page" }).check();
+    await expect(bar(page)).toContainText("4 jobs selected");
     await bar(page).getByLabel("Reuse existing CVs (2)").check();
     await page.screenshot({ path: info.outputPath("phone-selected-dark.png"), caret: "initial" });
     await bar(page).getByRole("button", { name: /^Bulk apply/ }).click();
@@ -249,10 +270,21 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     expect(fixture("calls").calls).toBe(calls + 2);
     fixture("flag", "Slipway planner");
     fixture("failed", "Slipway analyst");
+    // An earlier submission is never replaced from here, and an uncertain automatic one is flagged before Apply.
+    fixture("moved-back", "Slipway reporting officer");
+    fixture("auto-applied", steward);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await page.reload();
       await expect(page.getByText("3 of 4 CVs ready")).toBeVisible();
+      await expect(page.getByText("1 to check · 1 not written · 1 applied")).toBeVisible();
+      const recorded = card(page, "Slipway reporting officer");
+      await expect(recorded.getByText(/already recorded/)).toBeVisible();
+      await expect(recorded.getByRole("button", { name: /Mark as applied/ })).toHaveCount(0);
+      await expect(recorded.getByRole("link", { name: /^Update application/ })).toHaveAttribute("href", /#application-settings$/);
+      const uncertain = card(page, steward);
+      await expect(uncertain.getByText("Check NIJobs", { exact: true })).toBeVisible();
+      await above(uncertain.getByText(/may have received this application/), uncertain.getByRole("link", { name: /^Apply for/ }));
       await fits(page);
       await shot(page, `bulk-pack-dark-${width}`, info.project.name);
     }
@@ -261,6 +293,11 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await expect(page.getByRole("link", { name: /Slipway/ })).toHaveCount(2);
     await shot(page, "bulk-packs-dark", info.project.name);
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+    await page.goBack();
+    await expect(page.getByText("Check NIJobs", { exact: true })).toBeVisible();
+    await shot(page, "bulk-pack-notices", info.project.name);
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/jobs?q=Slipway&view=all");
     await page.getByRole("checkbox", { name: "Select all on page" }).check();
     await expect(bar(page)).toHaveCSS("opacity", "1");

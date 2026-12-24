@@ -1,3 +1,4 @@
+import type { ApplySite } from "./job-url";
 import type { ApplicationStatus } from "./types";
 
 /** Client-safe shape of a bulk-apply pack, shared by the page, the status API and the server code. */
@@ -17,6 +18,12 @@ export interface BulkItem {
   /** Where to apply, or the advert if no separate application link is known. */
   link: string | null;
   applicationStatus: ApplicationStatus | null;
+  /** An application was made. A recruiter call or agency contact alone doesn't count. */
+  applied: boolean;
+  /** A submitted CV, or an earlier application, is already on record and mustn't be replaced from here. */
+  submissionRecorded: boolean;
+  /** An automatic application the employer has, or may have, received, unless it is already tracked as applied. */
+  autoApply: { site: ApplySite; label: string; message: string } | null;
   status: BulkItemStatus;
   error: string | null;
   document: {
@@ -46,7 +53,8 @@ export interface BulkPack {
 /** A CV with no unresolved errors, so it can be downloaded and sent straight from the pack. */
 export const readyToSend = (item: BulkItem) => item.status === "ready" && item.document?.errors === 0;
 
-export const hasApplied = (status: ApplicationStatus | null) => !!status && status !== "preparing";
+/** Tracked at any later stage, applied or not, so the pack mustn't move it back to applied. */
+export const pastPreparing = (status: ApplicationStatus | null) => !!status && status !== "preparing";
 
 export const canRetry = (item: BulkItem) => item.status === "failed" || item.status === "interrupted";
 
@@ -57,6 +65,9 @@ export function packCounts(items: BulkItem[]) {
   const retryable = count(canRetry);
   return {
     total: items.length, ready, sendable, toCheck: ready - sendable, retryable, finished: ready + retryable,
-    applied: count(i => hasApplied(i.applicationStatus)),
+    applied: count(i => i.applied),
   };
 }
+
+/** How long to wait before the next status check. Doubles after each failure in a row, up to 30 seconds. */
+export const pollDelay = (failures: number) => Math.min(1200 * 2 ** failures, 30_000);

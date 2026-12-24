@@ -4,14 +4,12 @@ import { ArrowUpRight, Check, Download, FileText, MapPin, RotateCcw, TriangleAle
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { markBulkAppliedAction, retryBulkApplyAction } from "@/app/actions/bulk-apply";
-import { canRetry, hasApplied, packCounts, readyToSend, type BulkItem, type BulkPack } from "@/lib/bulk-pack";
+import { canRetry, packCounts, pastPreparing, pollDelay, readyToSend, type BulkItem, type BulkPack } from "@/lib/bulk-pack";
 import { jobHref, withJobList } from "@/lib/job-search";
 import { APPLICATION_STATUSES } from "@/lib/types";
 import { ActionForm, Spinner, SubmitButton } from "./forms";
 import { ClosingDate, statusTone } from "./job-meta";
 import { Badge, EmptyState, LinkButton, Notice, ScoreChip, buttonClass } from "./ui";
-
-const POLL_MS = 1200;
 
 /** The newest snapshot from either the server render (after an action) or the status API. */
 function useLivePack(initial: BulkPack) {
@@ -23,6 +21,7 @@ function useLivePack(initial: BulkPack) {
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let busy = false;
+    let failures = 0;
     async function poll() {
       if (busy) return;
       busy = true;
@@ -34,14 +33,16 @@ function useLivePack(initial: BulkPack) {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         setLatest(await res.json() as BulkPack);
         setOffline(false);
+        failures = 0;
       } catch {
+        failures++;
         if (!abort.signal.aborted) setOffline(true);
       } finally {
         busy = false;
       }
-      if (running && !abort.signal.aborted) timer = setTimeout(poll, POLL_MS);
+      if (running && !abort.signal.aborted) timer = setTimeout(poll, pollDelay(failures));
     }
-    if (running) timer = setTimeout(poll, POLL_MS);
+    if (running) timer = setTimeout(poll, pollDelay(0));
     // A CV or application may have changed in another tab, including the one opened to apply.
     const onVisible = () => { if (document.visibilityState === "visible") void poll(); };
     document.addEventListener("visibilitychange", onVisible);
@@ -78,7 +79,7 @@ function StatusBadge({ item }: { item: BulkItem }) {
 function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: string }) {
   const { document: doc, title } = item;
   const sendable = readyToSend(item);
-  const applied = hasApplied(item.applicationStatus);
+  const canApply = sendable && !pastPreparing(item.applicationStatus);
   const review = doc && withJobList(`/documents/${doc.id}`, from);
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -86,7 +87,7 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
       {doc && sendable && (
         <>
           {(["pdf", "docx"] as const).map(format => (
-            <a key={format} href={`/api/documents/${doc.id}/export?format=${format}`} className={buttonClass("secondary", "sm")}
+            <a key={format} href={`/api/bulk-apply/${batch}/documents/${doc.id}?format=${format}&rev=${encodeURIComponent(doc.version)}`} className={buttonClass("secondary", "sm")}
               aria-label={`${format === "pdf" ? "PDF" : "Word"} CV for ${title}`}>
               <Download size={14} aria-hidden /> {format === "pdf" ? "PDF" : "Word"}
             </a>
@@ -100,12 +101,15 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
         </LinkButton>
       )}
       {item.link && (
-        <a href={item.link} target="_blank" rel="noopener noreferrer" className={buttonClass(sendable && !applied ? "primary" : "secondary", "sm")}
-          aria-label={`${sendable && !applied ? "Apply for" : "View advert for"} ${title} (opens in a new tab)`}>
-          {sendable && !applied ? "Apply" : "View advert"} <ArrowUpRight size={14} aria-hidden />
+        <a href={item.link} target="_blank" rel="noopener noreferrer" className={buttonClass(canApply && !item.autoApply ? "primary" : "secondary", "sm")}
+          aria-label={`${canApply ? "Apply for" : "View advert for"} ${title} (opens in a new tab)`}>
+          {canApply ? "Apply" : "View advert"} <ArrowUpRight size={14} aria-hidden />
         </a>
       )}
-      {doc && sendable && !applied && (
+      {canApply && item.submissionRecorded && (
+        <LinkButton href={`${jobHref(item.jobId, from)}#application-settings`} size="sm" aria-label={`Update application for ${title}`}>Update application</LinkButton>
+      )}
+      {doc && canApply && !item.submissionRecorded && (
         <ActionForm action={markBulkAppliedAction} className="contents">
           <input type="hidden" name="batch" value={batch} />
           <input type="hidden" name="job" value={item.jobId} />
@@ -154,6 +158,17 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
           <p className="mt-1.5 text-[0.88rem] text-warn">
             {doc.errors === 1 ? "One statement isn’t" : `${doc.errors} statements aren’t`} backed by your CV. Fix or confirm {doc.errors === 1 ? "it" : "them"} before sending.
           </p>
+        )}
+        {item.submissionRecorded && !pastPreparing(item.applicationStatus) && (
+          <p className="mt-1.5 text-[0.88rem] text-muted">An earlier application or submitted CV is already recorded. If you apply again, update it on the job.</p>
+        )}
+        {item.autoApply && (
+          <Notice tone="warn" className="mt-2 w-fit">
+            <p className="font-medium">
+              <Link href="/settings?tab=auto-apply#activity" className="underline">{item.autoApply.site} auto-apply</Link>: <span>{item.autoApply.label}</span>
+            </p>
+            <p>{item.autoApply.message}</p>
+          </Notice>
         )}
         {item.error && <p className={`mt-1.5 text-[0.88rem] ${item.status === "failed" ? "text-bad" : "text-warn"}`}>{item.error}</p>}
       </div>

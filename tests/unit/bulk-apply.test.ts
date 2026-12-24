@@ -15,17 +15,17 @@ for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[ke
 
 // Imports follow isolation setup: no production database or encryption key is opened.
 const { all, db, get, run } = await import("../../src/lib/db");
-const { getApplication, setStatus } = await import("../../src/lib/applications");
-const { bulkBlocker, bulkPackFiles, createBulkBatch, followRevision, getBulkPack, markPackApplied, recentBulkPacks, retryBulkBatch, runBulkQueue, uniqueNames } =
+const { getApplication, setStatus, updateApplicationDetails } = await import("../../src/lib/applications");
+const { bulkBlocker, bulkPackFiles, createBulkBatch, followRevision, getBulkPack, markPackApplied, packCv, recentBulkPacks, retryBulkBatch, runBulkQueue, uniqueNames } =
   await import("../../src/lib/bulk-apply");
-const { MAX_BULK_JOBS, packCounts } = await import("../../src/lib/bulk-pack");
+const { MAX_BULK_JOBS, packCounts, pollDelay } = await import("../../src/lib/bulk-pack");
 const { reviseCv, tailorCv } = await import("../../src/lib/cv/generate");
 const { deleteDocument, getDocument, jobsWithCv, listDocuments, updateDocument } = await import("../../src/lib/documents");
-const { deleteJob, insertJob, updateJobDetails } = await import("../../src/lib/jobs");
+const { deleteJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
 const { saveCv, saveProfile } = await import("../../src/lib/profile");
 const { saveConfig, setSecret } = await import("../../src/lib/settings");
 const { cleanupStaleRuns } = await import("../../src/lib/sources");
-const { submittedDocuments } = await import("../../src/lib/submissions");
+const { submissionRecords, submittedDocuments } = await import("../../src/lib/submissions");
 const { ProfileSchema, emptyCv } = await import("../../src/lib/types");
 const { zip } = await import("../../src/lib/zip");
 
@@ -50,18 +50,27 @@ beforeEach(() => {
   globalThis.fetch = originalFetch;
   process.env.JOBS_AI_PROVIDER = "mock";
   setSecret("openai_api_key", null);
-  for (const table of ["bulk_apply_batches", "jobs", "ai_usage"]) run(`DELETE FROM ${table}`);
+  setSecret("anthropic_api_key", null);
+  for (const table of ["bulk_apply_batches", "auto_apply_attempts", "jobs", "ai_usage"]) run(`DELETE FROM ${table}`);
   saveCv(candidateCv);
   saveProfile(ProfileSchema.parse({ fullName: "Test Candidate" }));
   saveConfig(c => { c.ai.monthlyBudgetUsd = 20; c.ai.autoVerify = true; });
 });
 
-/** Use the real provider adapter, answering every request locally. `reply` sees the advert title of each CV request. */
-function provider(reply: (title: string) => Response | void | Promise<Response | void>, tokens = 0) {
+/**
+ * Use the real provider adapter, answering every request locally. `reply` sees the advert title of each CV request.
+ * With `check`, fact-checking has its own provider and key, and that answers instead.
+ */
+function provider(reply: (title: string) => Response | void | Promise<Response | void>, tokens = 0, check?: () => Response) {
   delete process.env.JOBS_AI_PROVIDER;
   setSecret("openai_api_key", "sk-test-not-a-real-key");
   saveConfig(c => { for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" }; });
+  if (check) {
+    setSecret("anthropic_api_key", "sk-ant-test-not-a-real-key");
+    saveConfig(c => { c.ai.routes.verify = { model: "claude-haiku-5-5", effort: "low" }; });
+  }
   globalThis.fetch = async (url, init) => {
+    if (check && new URL(String(url)).host === "api.anthropic.com") return check();
     assert.equal(String(url), "https://api.openai.com/v1/responses");
     const req = JSON.parse(String(init?.body)) as { input: string; text: { format: { name: string } } };
     let data: unknown;
@@ -227,6 +236,77 @@ test("a rejected key, or a key or CV removed part-way, stops the rest of the bat
   assert.match(getBulkPack(emptied)!.stopped!, /Add your CV/);
 });
 
+test("a fact-check model that can't run stops the batch and keeps the CVs already written", async () => {
+  const names = ["A", "B", "C", "D", "E", "F", "G", "H"];
+  for (const [status, reason] of [[401, /Anthropic rejected the API key \(401\)/], [403, /Anthropic rejected the API key \(403\)/], [404, /recognise the configured model/]] as const) {
+    run("DELETE FROM ai_usage");
+    provider(() => {}, 0, () => refused(status));
+    const id = createBulkBatch(names.map(n => addJob(`Role ${n}`)));
+    await runBulkQueue();
+    const pack = getBulkPack(id)!;
+    assert.deepEqual(pack.items.map(i => i.status), [...Array(3).fill("ready"), ...Array(5).fill("interrupted")], `only calls already in flight finish after a ${status}`);
+    assert.equal(calls("cv_tailor"), 3);
+    assert.match(pack.stopped!, /^The AI fact-check couldn’t run\./);
+    assert.match(pack.stopped!, reason);
+    assert.match(pack.items[7]!.error!, /^Not attempted: The AI fact-check/);
+    const kept = pack.items.slice(0, 3).map(i => i.document!);
+    assert.ok(kept.every(d => d.factCheckFailed));
+    assert.match(getDocument(kept[0]!.id)!.content.verification.aiError!, reason, "the draft keeps its warning");
+
+    provider(() => {});
+    assert.equal(retryBulkBatch(id), 5);
+    await runBulkQueue();
+    assert.deepEqual(new Set(statuses(id)), new Set(["ready"]));
+    assert.deepEqual(getBulkPack(id)!.items.slice(0, 3).map(i => i.document!.id), kept.map(d => d.id));
+  }
+});
+
+test("reaching the budget at the fact-check stops the batch, but a one-off fact-check failure doesn't", async () => {
+  provider(() => {}, 10_000_000);
+  saveConfig(c => { c.ai.monthlyBudgetUsd = 1; });
+  const over = createBulkBatch(["A", "B", "C", "D", "E"].map(n => addJob(`Role ${n}`)));
+  await runBulkQueue();
+  assert.deepEqual(statuses(over), ["ready", "ready", "ready", "interrupted", "interrupted"]);
+  assert.match(getBulkPack(over)!.stopped!, /fact-check couldn’t run\. Monthly AI budget of \$1\.00 reached/);
+
+  run("DELETE FROM ai_usage");
+  provider(() => {}, 0, () => refused(400));
+  const flaky = createBulkBatch(["F", "G", "H", "I", "J"].map(n => addJob(`Role ${n}`)));
+  await runBulkQueue();
+  assert.deepEqual(new Set(statuses(flaky)), new Set(["ready"]));
+  assert.equal(getBulkPack(flaky)!.stopped, null);
+  assert.ok(getBulkPack(flaky)!.items.every(i => i.document!.factCheckFailed));
+});
+
+/** A recruiter's call as recorded in the app, optionally with an advert attached later. */
+const addCall = (title: string, advert: { url?: string; description?: string } = {}) => insertJob({
+  source: "recruiter", externalId: null, url: advert.url ?? null, title, company: "Example Agency", location: null, remote: "unknown", description: advert.description ?? "",
+}, { locationOk: true, filterReason: null, prescore: null, coverLetterRequested: null });
+
+test("a recruiter call needs an advert before a CV is tailored to it", async () => {
+  const call = addCall("Recruiter call");
+  const linked = addCall("Role L", { url: "https://example.invalid/linked" });
+  const pasted = addCall("Role P", { description: "Payroll administration." });
+  assert.deepEqual(new Map(listJobs().map(j => [j.id, j.hasVacancy])), new Map([[call, false], [linked, true], [pasted, true]]));
+
+  assert.throws(() => createBulkBatch([call]), /no advert to tailor a CV to/);
+  assert.equal(all("SELECT 1 FROM bulk_apply_batches").length, 0);
+  const id = createBulkBatch([call, linked, pasted]);
+  assert.deepEqual(getBulkPack(id)!.items.map(i => i.jobId), [linked, pasted]);
+
+  // The advert can also be removed after the job was queued.
+  updateJobDetails(pasted, { description: "" });
+  await runBulkQueue();
+  assert.deepEqual(statuses(id), ["ready", "failed"]);
+  assert.match(getBulkPack(id)!.items[1]!.error!, /no advert/);
+  assert.equal(getBulkPack(id)!.stopped, null);
+  assert.equal(calls("cv_tailor"), 1);
+  updateJobDetails(pasted, { description: "Payroll administration." });
+  assert.equal(retryBulkBatch(id), 1);
+  await runBulkQueue();
+  assert.deepEqual(statuses(id), ["ready", "ready"]);
+});
+
 test("a restart marks unfinished CVs as interrupted, keeps finished ones and allows a retry", async () => {
   const id = createBulkBatch(["A", "B", "C"].map(n => addJob(`Role ${n}`)));
   await runBulkQueue();
@@ -365,4 +445,134 @@ test("marking as applied freezes the CV shown and refuses stale, flagged or repe
   assert.equal(getApplication(b), null);
   assert.throws(() => markPackApplied("missing", c, third!.version), /no longer in the pack/);
   assert.equal(all("SELECT 1 FROM applications").length, 1);
+});
+
+test("marking as applied never replaces a submission that is already recorded", async () => {
+  const sent = { cv: { choice: "paste", text: "The CV I actually sent" } };
+  const undated = { appliedAt: null, method: null, nextAction: null, nextActionAt: null };
+  const history: Record<string, (job: string) => void> = {
+    "applied with a pasted CV, then moved back": job => { setStatus(job, "applied", { submissions: sent }); setStatus(job, "preparing"); },
+    "applied with nothing recorded, then moved back": job => { setStatus(job, "applied", { submissions: {} }); setStatus(job, "preparing"); },
+    "moved back and the applied date cleared": job => { setStatus(job, "applied"); updateApplicationDetails(job, undated); setStatus(job, "preparing"); },
+    "preparing with a CV already recorded": job => setStatus(job, "preparing", { submissions: sent }),
+    "preparing with the CV deliberately left out": job => setStatus(job, "preparing", { submissions: { cv: { choice: "remove" } } }),
+  };
+  const jobs = Object.values(history).map((record, i) => { const job = addJob(`Role ${i}`); record(job); return job; });
+  const id = createBulkBatch(jobs);
+  await runBulkQueue();
+  for (const [i, name] of Object.keys(history).entries()) {
+    const item = getBulkPack(id)!.items[i]!;
+    const before = [submissionRecords(item.jobId), getApplication(item.jobId)];
+    assert.equal(item.submissionRecorded, true, name);
+    assert.equal(item.applied, false, name);
+    assert.throws(() => markPackApplied(id, item.jobId, item.document!.version), /already recorded\. Update it in the job’s application details/, name);
+    assert.deepEqual([submissionRecords(item.jobId), getApplication(item.jobId)], before, name);
+  }
+
+  // A cover letter recorded early doesn't get in the way, and is kept.
+  const letter = addJob("Role L");
+  setStatus(letter, "preparing", { submissions: { cover_letter: { choice: "paste", text: "Dear Hiring Manager" } } });
+  const pack = createBulkBatch([letter]);
+  await runBulkQueue();
+  const [item] = getBulkPack(pack)!.items;
+  assert.equal(item!.submissionRecorded, false);
+  markPackApplied(pack, letter, item!.document!.version);
+  const records = submittedDocuments(letter);
+  assert.deepEqual(records.map(d => [d.kind, d.source]), [["cover_letter", "pasted"], ["cv", "document"]]);
+});
+
+test("only real applications count as applied, but every later stage is protected", async () => {
+  const stages: Record<string, [(job: string) => void, applied: boolean]> = {
+    agency: [job => setStatus(job, "agency_contact", { conversation: "agency" }), false],
+    screening: [job => setStatus(job, "screening", { conversation: "agency" }), false],
+    interviewing: [job => setStatus(job, "interviewing"), true],
+    applied: [job => setStatus(job, "applied"), true],
+    undated: [job => { setStatus(job, "applied"); updateApplicationDetails(job, { appliedAt: null, method: null, nextAction: null, nextActionAt: null }); }, true],
+    rejected: [job => { setStatus(job, "applied"); setStatus(job, "rejected"); }, true],
+  };
+  const jobs = Object.values(stages).map(([record], i) => { const job = addJob(`Role ${i}`); record(job); return job; });
+  const id = createBulkBatch([...jobs, addJob("Role U")]);
+  await runBulkQueue();
+  const { items } = getBulkPack(id)!;
+  assert.deepEqual(items.map(i => i.applied), [...Object.values(stages).map(([, applied]) => applied), false]);
+  assert.equal(packCounts(items).applied, 4);
+  assert.equal(recentBulkPacks()[0]!.applied, 4);
+  for (const item of items.slice(0, -1)) assert.throws(() => markPackApplied(id, item.jobId, item.document!.version), /Already tracked as/);
+});
+
+test("quick downloads check the CV itself, not the page that linked to it", async () => {
+  const [a, b] = [addJob("Role A", "Acme"), addJob("Role B")];
+  const id = createBulkBatch([a]);
+  const other = createBulkBatch([b]);
+  assert.deepEqual(packCv(id, "missing", null), { status: 404, message: "This CV isn’t in the pack. Reload the pack for the latest version." });
+  await runBulkQueue();
+  const doc = getBulkPack(id)!.items[0]!.document!;
+  const refusal = (batch: string, document: string, version: string | null) => {
+    const result = packCv(batch, document, version);
+    return "status" in result ? [result.status, result.message] as const : null;
+  };
+  const served = packCv(id, doc.id, doc.version);
+  assert.ok("content" in served && served.company === "Acme" && served.content.kind === "cv");
+  assert.equal(refusal(id, doc.id, null), null);
+
+  // CVs from another pack, another draft of this job or no pack at all.
+  assert.equal(refusal(id, getBulkPack(other)!.items[0]!.document!.id, null)?.[0], 404);
+  assert.equal(refusal(other, doc.id, null)?.[0], 404);
+  assert.equal(refusal("missing", doc.id, null)?.[0], 404);
+  assert.equal(refusal(id, await tailorCv(a), null)?.[0], 404);
+
+  await new Promise(resolve => setTimeout(resolve, 5));
+  flag(doc.id);
+  assert.match(refusal(id, doc.id, doc.version)![1], /has changed/);
+  const flagged = getBulkPack(id)!.items[0]!.document!;
+  for (const version of [flagged.version, null]) {
+    const [status, message] = refusal(id, doc.id, version)!;
+    assert.equal(status, 409);
+    assert.match(message, /Fix or confirm the statements/);
+  }
+
+  const next = await reviseCv(doc.id, [{ about: "Events", text: "I ran the annual book sale." }]);
+  followRevision(doc.id, next);
+  assert.equal(refusal(id, doc.id, null)?.[0], 404, "a link to a superseded draft doesn't serve the old CV");
+  assert.equal(refusal(id, next, null), null);
+  deleteDocument(next);
+  assert.equal(refusal(id, next, null)?.[0], 404);
+});
+
+test("a pack warns about automatic applications the employer may already have", () => {
+  const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
+  const attempt = (listing: string, state: string, jobId: string | null, updatedAt = minutesAgo(0)) => run(
+    `INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, started_at, updated_at) VALUES (?, ?, ?, 'browser', '{}', 'basis', ?, ?, ?)`,
+    listing, jobId, listing, state, updatedAt, updatedAt,
+  );
+  const cases: [state: string, expected: string | null, message?: RegExp][] = [
+    ["sending", "Awaiting confirmation", /sending an application now/], ["unknown", "Check NIJobs"], ["sent", "Applied", /already sent/],
+    ["checked", null], ["review", null], ["archived", null],
+  ];
+  const jobs = cases.map(([state], i) => { const job = addJob(`Role ${i}`); attempt(String(900_000_100 + i), state, job); return job; });
+  // No confirmation for two minutes means it may have gone through.
+  const stale = addJob("Role S");
+  attempt("nijobfinder:900000200", "sending", stale, minutesAgo(3));
+  // The attempt outlives a job that was deleted and saved again.
+  const again = addJob("Role R");
+  updateJobDetails(again, { url: "https://www.nijobs.com/job/900000300" });
+  attempt("900000300", "sent", null);
+  const tracked = addJob("Role T");
+  attempt("900000400", "sent", tracked);
+  setStatus(tracked, "applied");
+
+  const { items } = getBulkPack(createBulkBatch([...jobs, stale, again, tracked]))!;
+  for (const [i, [state, label, message]] of cases.entries()) {
+    assert.equal(items[i]!.autoApply?.label ?? null, label, state);
+    if (message) assert.match(items[i]!.autoApply!.message, message);
+  }
+  const [expired, reimported, confirmed] = items.slice(cases.length);
+  assert.deepEqual([expired!.autoApply?.site, expired!.autoApply?.label], ["NIJobFinder", "Check NIJobFinder"]);
+  assert.match(expired!.autoApply!.message, /may have received this application/);
+  assert.equal(reimported!.autoApply?.label, "Applied");
+  assert.equal(confirmed!.autoApply, null, "already shown as applied");
+});
+
+test("status checks slow down while Jobs can't be reached", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 500].map(pollDelay), [1200, 2400, 4800, 9600, 19200, 30000, 30000]);
 });

@@ -6,12 +6,17 @@ if (!dir || !/^e2e-\d+$/.test(path.basename(dir)) || path.dirname(path.resolve(d
     process.env.JOBS_AI_PROVIDER !== "mock" || process.env.JOBS_KEY_FILE) {
   throw new Error("Bulk-apply fixtures require the local Playwright database, mock AI and its own test key.");
 }
-const { all, get, run, tx } = await import("../../../src/lib/db");
+const { all, get, now, run, tx } = await import("../../../src/lib/db");
+const { setStatus } = await import("../../../src/lib/applications");
 const { getDocument, updateDocument } = await import("../../../src/lib/documents");
 const { insertJob } = await import("../../../src/lib/jobs");
 
 const source = "bulk-fixture";
 const [command, title] = process.argv.slice(2);
+
+const call = "Slipway recruiter call";
+const listing = "900009999";
+const job = () => get<{ id: string }>("SELECT id FROM jobs WHERE source = ? AND title = ?", source, title!)!.id;
 
 /** Newest pack entry for a seeded job. */
 const entry = () => get<{ rowid: number; document_id: string | null }>(
@@ -19,7 +24,8 @@ const entry = () => get<{ rowid: number; document_id: string | null }>(
    WHERE j.source = ? AND j.title = ? ORDER BY i.queued_at DESC LIMIT 1`, source, title!)!;
 
 function clean() {
-  run("DELETE FROM jobs WHERE source = ?", source);
+  run("DELETE FROM jobs WHERE source = ? OR (source = 'recruiter' AND title = ?)", source, call);
+  run("DELETE FROM auto_apply_attempts WHERE listing = ?", listing);
   run("DELETE FROM bulk_apply_batches WHERE id NOT IN (SELECT batch_id FROM bulk_apply_items)");
 }
 
@@ -41,6 +47,9 @@ switch (command) {
         }, { prescore: 80 - i, filterReason: null, coverLetterRequested: !!job.letter, locationOk: true });
       }
     });
+    // Recorded the same way as in the app. There is no vacancy to tailor a CV to.
+    setStatus(insertJob({ source: "recruiter", externalId: null, url: null, title: call, company: "Example Agency", location: null, remote: "unknown", description: "" },
+      { prescore: null, filterReason: null, coverLetterRequested: null, locationOk: true }), "screening", { conversation: "agency" });
     break;
   // Hold an entry mid-generation, then settle it, to watch the page update without reloading.
   case "running":
@@ -56,6 +65,15 @@ switch (command) {
     updateDocument(doc.id, content);
     break;
   }
+  case "moved-back":
+    setStatus(job(), "applied");
+    setStatus(job(), "preparing");
+    break;
+  case "auto-applied":
+    run(`INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, reason, started_at, updated_at)
+      VALUES (?, ?, ?, '', '{}', '', 'unknown', 'NIJobs may have received this application. Check My Applications before taking any action. Jobs won’t retry.', ?, ?)`,
+      listing, job(), listing, now(), now());
+    break;
   case "clean":
     clean();
     break;

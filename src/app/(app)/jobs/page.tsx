@@ -85,6 +85,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
   const withCv = jobsWithCv(jobs.map(job => job.id));
+  const selectable = jobs.filter(job => job.hasVacancy).map(job => ({ id: job.id, hasCv: withCv.has(job.id) }));
   const last = lastRun();
   const canScore = aiAvailable("job_match");
   const clear = jobsHref({ view, sort });
@@ -133,12 +134,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       <TriageList key={jobsHref(requested)} empty={!jobs.length}>
         {jobs.length ? (
           <div className="panel">
-            <div className="border-b border-line px-3 py-1 sm:px-5">
-              <SelectPage jobs={jobs.map(job => ({ id: job.id, hasCv: withCv.has(job.id) }))} />
-            </div>
+            {selectable.length > 0 && <div className="border-b border-line px-3 py-1 sm:px-5"><SelectPage jobs={selectable} /></div>}
             <ul className="divide-y divide-line">
               {jobs.map(job => (
-                <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)} bulk={{ hasCv: withCv.has(job.id) }} />
+                <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)}
+                  bulk={selectable.length ? { hasCv: withCv.has(job.id) } : undefined} />
               ))}
             </ul>
           </div>

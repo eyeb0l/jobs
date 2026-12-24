@@ -2,7 +2,7 @@ import Link from "next/link";
 import { reviewAutoApplyAction, stopAutoApplyAction } from "@/app/actions/settings";
 import { listApiTokens } from "@/lib/api-tokens";
 import { inputs, setupIssue } from "@/lib/auto-apply/eligibility";
-import { queuePreview, recentAttempts, states, usedToday, type Attempt } from "@/lib/auto-apply/queue";
+import { attemptLabel, queuePreview, recentAttempts, states, usedToday, type Attempt } from "@/lib/auto-apply/queue";
 import { listingSite } from "@/lib/job-url";
 import type { AutoApplyRule } from "@/lib/settings";
 import { formatDate } from "@/lib/text";
@@ -12,7 +12,7 @@ import { Badge, Notice, ScoreChip, Section } from "./ui";
 
 export function AttemptBadge({ state, listing }: Pick<Attempt, "state" | "listing">) {
   return <Badge tone={state === "sent" ? "good" : state === "unknown" || state === "review" ? "warn" : "accent"}>
-    {state === "unknown" ? "Check " + listingSite(listing) : states[state]}
+    {attemptLabel({ state, listing })}
   </Badge>;
 }
 
