@@ -13,7 +13,7 @@ const { db, get, run } = await import("../../src/lib/db");
 const { byRole, compareListings, compareText, employerKey, fingerprintOf, sameRole, vacancyReference } = await import("../../src/lib/dedupe");
 const { changeCopies, copyRequest, dismissible, duplicateGroups, duplicatesOf } = await import("../../src/lib/duplicate-review");
 const { canonicalJobUrl, directListing, jobListing, linkKey, urlDedupeKey } = await import("../../src/lib/job-url");
-const { findByUrl, findDuplicate, findForApplicationPage, findTrackedListing, getJob, insertJob, jobCounts, matchingJobs, saveMatch, updateJobDetails } = await import("../../src/lib/jobs");
+const { findByUrl, findDuplicate, findForApplicationPage, findTrackedListing, getJob, insertJob, jobCounts, matchingJobs, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
 const { saveImportedJob } = await import("../../src/lib/capture");
 const { getApplication, setStatus } = await import("../../src/lib/applications");
 const { possibleDuplicateId } = await import("../../src/lib/auto-apply/duplicates");
@@ -134,6 +134,33 @@ test("titles that matched as written still match once pay and terms are tidied",
   // Grades and levels are not pay.
   for (const [a, b] of [["Data Analyst Grade 7", "Data Analyst"], ["Data Analyst 2", "Data Analyst 3"], ["Data Analyst Band 35", "Data Analyst £35k"]] as const) {
     assert.equal(sameRole(role(a), role(b)), false, `${a} / ${b}`);
+  }
+});
+
+const paid = ["£12.50ph", "£12.50 ph", "£12.50p.h.", "£12.50 per hour", "£12.50per hour", "£12.50an hour", "£12-£15ph", "£12to£15ph", "£12.50 - £13.75ph",
+  "£35k", "£35,000", "£35,000pa", "£35,000 p.a.", "£35kpa", "£35kper annum", "£35,000–£40,000", "£35,000 - £40,000 pa", "£35k-£40kpa", "£35k to£40k", "£35kto £40k",
+  "up to £40k", "from £12.50ph", "circa £35,000pa"];
+test("pay in a title never hides a copy from the review", () => {
+  for (const pay of paid) {
+    for (const title of [`Data Analyst ${pay}`, `Data Analyst (${pay})`, `${pay} - Data Analyst`]) {
+      assert.ok(sameRole(role("Data Analyst"), role(title)), title);
+      assert.equal(byRole([role("Data Analyst"), role(title)]).length, 1, title);
+    }
+  }
+  assert.equal(byRole([role("Data Analyst"), role("£12.50 per hourData Analyst"), role("£35kData Analyst")]).length, 1);
+  assert.equal(byRole([role("Senior Co-ordinator"), role("£35kSr Coordinator"), role("£9 per hourSenior Coordinator")]).length, 1);
+  assert.equal(byRole([role("Data Analyst"), ...paid.map(pay => role(`Data Analyst ${pay}`))]).length, 1);
+  assert.equal(byRole([role("Data Analyst £12.50ph"), role("Data Engineer £12.50ph")]).length, 2);
+
+  for (const pay of paid) {
+    run("DELETE FROM jobs");
+    const plain = add(), priced = add({ title: `Data Analyst ${pay}` });
+    // The job's page and the review list agree.
+    for (const id of [plain, priced]) {
+      const group = duplicatesOf(getJob(id)!)!;
+      assert.deepEqual([group.keep, ...group.extras].map(c => c.id).sort(), [plain, priced].sort(), pay);
+    }
+    assert.deepEqual(duplicateGroups().map(g => [g.keep, ...g.extras].map(c => c.id).sort()), [[plain, priced].sort()], pay);
   }
 });
 
@@ -508,6 +535,34 @@ test("two tabs can't dismiss every copy between them", () => {
   // A copy outside your area isn't in your lists, so it doesn't count as the one you kept.
   insertJob(job(), { ...meta, locationOk: false });
   assert.equal(changeCopies([dismiss(d)]), null);
+});
+
+test("a dismissed copy that you then track doesn't count as the one left in your lists", () => {
+  const [a, b] = [add(), add()] as [string, string];
+  const triage = (...ids: string[]) => ids.map(id => getJob(id)!.triage);
+  const stale = dismiss(b);
+  assert.ok(changeCopies([dismiss(a)], b));
+  setStatus(a, "applied");
+  assert.deepEqual([getJob(a)!.triage, getJob(a)!.applicationStatus], ["dismissed", "applied"]);
+  for (const keep of [undefined, a]) assert.equal(changeCopies([stale], keep), null);
+  assert.deepEqual(triage(a, b), ["dismissed", "new"]);
+  // So the review doesn't offer it. The remaining copy's page still says that you applied.
+  assert.deepEqual(duplicateGroups(), []);
+  assert.equal(duplicatesOf(getJob(a)!), null);
+  const group = duplicatesOf(getJob(b)!)!;
+  assert.deepEqual([group.keep.id, group.reason, group.extras.map(c => [c.id, c.applicationStatus])], [b, "You haven’t dismissed this one", [[a, "applied"]]]);
+
+  // With a third copy, everything the review offers still works.
+  const c = add();
+  const [next] = duplicateGroups();
+  assert.ok(![next!.keep.id, ...dismissible(next!.extras).map(copy => copy.id)].includes(a));
+  assert.equal(dismissible(next!.extras).length, 1);
+  assert.ok(changeCopies(dismissible(next!.extras).map(copy => dismiss(copy.id)), next!.keep.id));
+  assert.equal(triage(b, c).filter(t => t === "dismissed").length, 1);
+  // Restoring the tracked copy puts it back in your lists, so it counts again.
+  setTriage(a, "saved");
+  assert.ok(changeCopies([dismiss(next!.keep.id)], a));
+  assert.deepEqual(triage(a, b, c), ["saved", "dismissed", "dismissed"]);
 });
 
 test("undo leaves every copy alone once you've started tracking one", () => {

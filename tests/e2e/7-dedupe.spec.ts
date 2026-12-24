@@ -167,7 +167,28 @@ test("dedupe: later pages of the review are reachable, and two tabs can't dismis
     await expect(pages).toHaveCount(0);
     await other.getByRole("button", { name: /from Adzuna/ }).click();
     await expect(other.getByText(/changed elsewhere. Nothing was dismissed/)).toBeVisible();
+
+    // Tracking the dismissed copy doesn't put it back in the lists, so the other one still has to stay.
+    for (const tab of [page, other]) await tab.goto("/jobs/duplicates");
+    const training = (tab: Page) => tab.getByRole("region", { name: "Training Officer" });
+    const remaining = await training(page).getByTestId("duplicate-copy").filter({ hasText: "Adzuna" }).getByRole("link").getAttribute("href");
+    const tracked = await training(page).getByTestId("duplicate-copy").filter({ hasText: "Reed" }).getByRole("link").getAttribute("href");
+    await training(page).getByRole("button", { name: /from Reed/ }).click();
+    await expect(page.getByText(/^Dismissed “Training Officer/)).toBeVisible();
+    fixture("track", tracked!.split(/[/?]/)[2]!);
+    await training(other).getByRole("button", { name: /from Adzuna/ }).click();
+    await expect(other.getByText(/changed elsewhere. Nothing was dismissed/)).toBeVisible();
+    await expect(training(other)).toHaveCount(0);
     await other.close();
+    await page.goto(remaining!);
+    const notice = page.getByRole("region", { name: "Another listing looks like this vacancy" });
+    await expect(notice).toContainText("This looks like the best copy to keep: you haven’t dismissed this one.");
+    await expect(notice).toContainText("In Applications");
+    await expect(notice.getByRole("button")).toHaveCount(0);
+    for (const [width, scheme] of [[1440, "dark"], [390, "light"]] as const) {
+      await look(page, width, scheme);
+      await shot(page, `duplicate-notice-tracked-${width}-${scheme}`, info.project.name);
+    }
     await page.goto("/jobs?q=Accounts+Officer");
     await expect(page.getByRole("link", { name: "Accounts Officer" })).toHaveCount(1);
   } finally {

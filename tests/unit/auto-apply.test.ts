@@ -25,6 +25,7 @@ const { jobFromJsonLd } = await import("../../src/lib/import");
 const { assessJob } = await import("../../src/lib/matching/assess");
 const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
 const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
+const { submissionHistory } = await import("../../src/lib/auto-apply/duplicates");
 const { applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
 const { collectDocuments, prepareDocuments } = await import("../../src/lib/auto-apply/documents");
 
@@ -396,6 +397,57 @@ for (const [title, variant] of [["Data Analyst £35k", "Data Analyst 35k"], ["Da
     assert.ok(!nextTask(browser)?.task);
   });
 }
+
+// Boards run words together when they drop a line break or an element.
+for (const [difference, one, two] of [
+  ["employers", { company: "CaféNI" }, { company: "Café NI" }],
+  ["employers with a suffix", { company: "Café Ltd" }, { company: "The CaféNI Group" }],
+  ["titles", { title: "Data Analyst, CaféRemote" }, { title: "Data Analyst, Café Remote" }],
+  ["locations", { location: "Belfast, CaféNI" }, { location: "Belfast, Café NI" }],
+] as const) {
+  for (const [mine, theirs] of [[one, two], [two, one]]) {
+    test(`${difference} written ${Object.values(mine)[0]} and ${Object.values(theirs)[0]} still hold at the queue and the submission grant`, async () => {
+      const job = await save(url, duties, mine);
+      const otherBoard = await save(finder, duties, theirs);
+      configure();
+      const id = await editing();
+      assert.ok(await collectDocuments(browser, id, form));
+      assert.equal(candidateFor(job, inputs())!.duplicateId ?? null, null);
+      setStatus(otherBoard, "applied");
+      assert.equal(grantSubmit(browser, id), false);
+      assert.equal(currentAttempt(listing)?.state, "review");
+      assert.equal(candidateFor(job, inputs())!.duplicateId, otherBoard);
+      assert.ok(retryCheck(id, getConfig().autoApply.revision));
+      assert.ok(!nextTask(browser)?.task);
+    });
+  }
+}
+
+test("an employer is found with or without its accents", async () => {
+  const older = await save(finder, duties, { company: "Café Quay Ltd" });
+  const newer = await save("https://www.nijobfinder.co.uk/job/2061050/data-analyst/", duties, { company: "Cafe Quay" });
+  run("UPDATE jobs SET created_at = '2020-01-01T00:00:00Z' WHERE id = ?", older);
+  for (const id of [older, newer]) setStatus(id, "applied");
+  assert.deepEqual(submissionHistory().get("cafequay")?.map(other => other.id), [newer, older]);
+  assert.deepEqual(submissionHistory().get("caféquay")?.map(other => other.id), [older]);
+  const job = await save(url, duties, { company: "Café Quay" });
+  configure("check");
+  assert.equal(candidateFor(job, inputs())!.duplicateId, newer);
+  updateJobDetails(newer, { title: "Head Chef" });
+  assert.equal(candidateFor(job, inputs())!.duplicateId, older);
+  updateJobDetails(older, { title: "Head Chef" });
+  assert.equal(candidateFor(job, inputs())!.duplicateId ?? null, null);
+});
+
+test("an advert numbered with emoji still holds the same advert numbered plainly", async () => {
+  const lines = ["Build weekly dashboards for branch managers", "Reconcile supplier payments against purchase orders", "Write SQL against our warehouse",
+    "Check source data for errors", "Present findings to senior colleagues"];
+  const tracked = await save(finder, lines.map((line, i) => `${i + 1}. ${line}`).join("\n"));
+  setStatus(tracked, "applied");
+  const job = await save(url, lines.map((line, i) => `${i + 1}\uFE0F\u20E3${line}`).join("\n"));
+  configure("check");
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+});
 
 test("a post labelled Contract is separate from a permanent one", async () => {
   const tracked = await save(finder, duties, { title: "Data Analyst – Permanent" });

@@ -38,17 +38,24 @@ function memo<K extends object, V>(derive: (key: K) => V) {
   };
 }
 
-function words(text: string | null | undefined) {
-  return decodeEntities(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
-    .replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
-}
+type Text = string | null | undefined;
+const plain = (text: string) => text.toLowerCase().replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
+const words = (text: Text) => plain(decodeEntities(text ?? "").normalize("NFKD").replace(/\p{M}/gu, ""));
+/** Auto-apply's original reading, which keeps accents. In a regular expression `\b` ends a word at "é",
+ * so "CaféNI" and "Café NI" are only the same this way. */
+const accented = (text: Text) => plain(decodeEntities(text ?? "").normalize("NFKC"));
 
 const phrase = (text: string) => ` ${text} `;
 const contains = (text: string, part: string) => phrase(text).includes(phrase(part));
 
-export function employerKey(company: string | null) {
-  return words(company).replace(/^the /, "").replace(/\b(?:ltd|limited|plc|llp|llc|inc|group|northern ireland|uk|ni)\b/g, "").replaceAll(" ", "");
-}
+const employerName = (company: string) =>
+  company.replace(/^the /, "").replace(/\b(?:ltd|limited|plc|llp|llc|inc|group|northern ireland|uk|ni)\b/g, "").replaceAll(" ", "");
+
+export const employerKey = (company: string | null) => employerName(words(company));
+
+/** Every name auto-apply finds an employer under: the one above and its original one. */
+export const employerKeys = (company: string | null) =>
+  [...new Set([employerKey(company), employerName(accented(company))])].filter(Boolean);
 
 /** Stored with each job. Employers are looked up by the part before the bar. */
 export function fingerprintOf({ company, title }: Pick<Vacancy, "company" | "title">) {
@@ -107,17 +114,22 @@ const contractorNote = (title: string) =>
 
 interface Heading { title: string; employment: string; contractor: boolean; place: string }
 
+function asWritten(job: Vacancy, read: (text: Text) => string): Heading {
+  const title = job.title.replace(reference, "");
+  return {
+    title: read(title), employment: read(job.contractType), contractor: contractorNote(title),
+    place: read(job.location).replace(/\b(?:northern ireland|united kingdom|uk|ni|hybrid|remote|on site|onsite)\b/g, "").replace(/\s+/g, " ").trim(),
+  };
+}
+
 /** Each heading as written, and tidied to remove what boards add to titles. */
 const vacancyFacts = memo((job: Vacancy) => {
-  const raw = job.title.replace(reference, ""), unpaid = raw.replace(pay, " ");
-  const employment = words(job.contractType), place = placeOf(job.location);
-  const written: Heading = {
-    title: words(raw), employment, contractor: contractorNote(raw),
-    place: words(job.location).replace(/\b(?:northern ireland|united kingdom|uk|ni|hybrid|remote|on site|onsite)\b/g, "").replace(/\s+/g, " ").trim(),
-  };
-  const tidy: Heading = { title: terms(local(words(unpaid))), employment: terms(employment), contractor: contractorNote(unpaid), place: place.all };
+  const written = asWritten(job, words), place = placeOf(job.location);
+  const unpaid = job.title.replace(reference, "").replace(pay, " ");
+  const tidy: Heading = { title: terms(local(words(unpaid))), employment: terms(written.employment), contractor: contractorNote(unpaid), place: place.all };
   return { written, tidy, place };
 });
+const originalHeading = memo((job: Vacancy) => asWritten(job, accented));
 
 interface Role { name: string; contracts: Set<string>; hours: Set<string>; length: Set<string> }
 
@@ -166,13 +178,15 @@ function tidyRoles(a: Vacancy, b: Vacancy) {
 }
 
 /** Auto-apply's original rule. Leave it as it is: the tidier comparison may add matches, but must never
- * release an application that this one held. */
+ * release an application that this one held. Auto-apply also runs it on the original reading, below. */
 function sameWrittenRole(a: Heading, b: Heading) {
   if (!agree(a.place, b.place)) return false;
   const shared = (a.place.length < b.place.length ? a.place : b.place) || a.place || b.place;
   const [one, two] = [a, b].map(heading => roleOf(heading, [heading.place, shared].filter(Boolean), false)) as [Role, Role];
   return !!one.name && one.name === two.name && !termsConflict(one, two);
 }
+
+export const sameOriginalRole = (a: Vacancy, b: Vacancy) => sameWrittenRole(originalHeading(a), originalHeading(b));
 
 /** The same role in a compatible place, with no conflicting contract, hours or contract length. */
 export function sameRole(a: Vacancy, b: Vacancy) {
@@ -186,24 +200,27 @@ export function sameRole(a: Vacancy, b: Vacancy) {
 const removable = "permanent temporary fixed term full part time fulltime parttime ftc contract contractor hybrid remote on site onsite and immediate start " +
   "months co county northern ireland united kingdom great britain uk ni gb up to from circa per annum pa p a an hour ph h k";
 
-// Compares single words, because sameWrittenRole ignores their order.
-const plainWord = (word: string) => terms(word).replace(/^londonderry$/, "derry").replace(/^co(?=ordinat|operat)/, "").replace(/^month$/, "months");
+// Compares single words, because sameWrittenRole ignores their order. Pay can be joined to its unit or to
+// the next word: "£12.50ph" is read as "12 50ph", and "£35kto £40k" as "35kto 40k".
+const joinedPay = /^(?:hour|annum|(?:to)?\d+k?(?:to$)?)+/;
+const plainWord = (word: string) => terms(word.replace(joinedPay, "")).replace(/^londonderry$/, "derry").replace(/^co(?=ordinat|operat)/, "").replace(/^month$/, "months");
 
 /** Splits jobs so that sameRole can only be true within a group, without comparing every pair. */
 export function byRole<T extends Vacancy>(jobs: T[]): T[][] {
   // Ignore every word that sameRole might strip from one of these titles, including pay and contract lengths.
   const ignored = new Set([removable, ...jobs.flatMap(job => [vacancyFacts(job).place.all, vacancyFacts(job).written.place])].join(" ").split(" ").map(plainWord));
   const role = (job: T) => [...new Set(vacancyFacts(job).written.title.split(" ").map(plainWord))]
-    .filter(word => !ignored.has(word) && !/^\d+k?$/.test(word)).sort().join(" ");
+    .filter(word => word && !ignored.has(word)).sort().join(" ");
   return [...Map.groupBy(jobs, role).values()];
 }
 
-const phrases = memo(({ description }: Advert) => {
-  const tokens = words(description).split(" ");
+const phrasesOf = (read: (text: Text) => string) => memo(({ description }: Advert) => {
+  const tokens = read(description).split(" ");
   const result = new Set<string>();
   for (let i = 2; i < tokens.length; i++) result.add(tokens[i - 2] + " " + tokens[i - 1] + " " + tokens[i]);
   return result;
 });
+const phrases = phrasesOf(words), originalPhrases = phrasesOf(accented);
 
 const MIN_SHARED = 12;
 const SUBSTANTIAL = 40;
@@ -223,6 +240,13 @@ export function compareText(a: Advert, b: Advert): "same" | "different" | "uncle
   if (shared >= MIN_SHARED && shared >= 0.7 * large) return "same";
   if (shared >= SUBSTANTIAL && shared >= 0.8 * small && cut[left.size < right.size ? 0 : 1]) return "same";
   return !cut.includes(true) && small >= SUBSTANTIAL && shared < 0.3 * small ? "different" : "unclear";
+}
+
+/** Auto-apply's original text rule, on its original reading. */
+export function sameOriginalText(a: Advert, b: Advert) {
+  const left = originalPhrases(a), right = originalPhrases(b);
+  const shared = left.intersection(right).size;
+  return shared >= MIN_SHARED && shared >= 0.7 * Math.max(left.size, right.size);
 }
 
 type Linked = Pick<Listing, "source" | "externalId" | "url" | "applyUrl">;

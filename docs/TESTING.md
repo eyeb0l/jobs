@@ -82,7 +82,7 @@ JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=of
 E2E_BUILT=1 E2E_PORT=3511 E2E_ARTIFACT_DIR=artifacts/dedupe pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|dedupe:|cross-board duplicate review|browser extension:'
 ```
 
-`7-dedupe.spec.ts` seeds synthetic listings in the managed test database and removes them afterwards. It dismisses single and extra copies, undoes both, opens the second page of the review, starts tracking a job or dismisses the other copy in another tab, and pastes an advert that is already stored. Inspect `artifacts/dedupe/screens/desktop-chromium-duplicate*.png`, taken at 1440 and 390 pixels in light and dark, and each test’s `browser-health.json`.
+`7-dedupe.spec.ts` seeds synthetic listings in the managed test database and removes them afterwards. It dismisses single and extra copies, undoes both, opens the second page of the review, tracks or dismisses the other copy in another tab, and pastes an advert that is already stored. Inspect `artifacts/dedupe/screens/desktop-chromium-duplicate*.png`, taken at 1440 and 390 pixels in light and dark, and each test’s `browser-health.json`.
 
 ### Search, editing and mobile usability (no spend)
 

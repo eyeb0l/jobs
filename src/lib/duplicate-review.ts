@@ -33,6 +33,8 @@ const details = (job: Job) => [job.location, job.salaryText ?? job.salaryMin, jo
 
 // Most important first. Your own work comes before anything the listing offers.
 const preferences: [(copy: Copy) => number, (copy: Copy) => string][] = [
+  // A dismissed copy is only here because you're tracking it. It can't be the one left in your lists.
+  [c => Number(c.triage !== "dismissed"), () => "You haven’t dismissed this one"],
   [c => Number(c.held), c => c.applicationStatus ? "You’re tracking this application" : "An application may have been sent"],
   [c => Number(c.documents > 0), () => "Has documents you’ve drafted"],
   [c => Number(!c.descriptionTruncated && c.description.length >= 200), () => "Has the full advert"],
@@ -115,17 +117,17 @@ function findGroups(): DuplicateGroup[] {
     for (const copy of pending) if (members.every(m => matches.get(m.id)!.has(copy.id))) members.push(copy);
     if (members.length < 2) continue;
     for (const copy of members) pending.delete(copy);
-    // Nothing to tidy up when you're tracking every copy.
-    if (!dismissible(members).length) continue;
+    // Nothing to tidy up when you're tracking every copy, or only one is left in your lists.
+    if (!dismissible(members).length || members.filter(c => c.triage !== "dismissed").length < 2) continue;
     groups.push(group(members, members.some(a => members.some(b => matches.get(a.id)!.get(b.id) === "possible"))));
   }
   const newest = (g: DuplicateGroup) => [g.keep, ...g.extras].map(c => c.createdAt).sort().at(-1)!;
   return groups.sort((a, b) => newest(b).localeCompare(newest(a)));
 }
 
-/** This job and its likely copies, or null if there are none in your lists. */
+/** This job and its likely copies, or null if there are none in your lists or Applications. */
 export function duplicatesOf(job: Job): DuplicateGroup | null {
-  if (job.triage === "dismissed" && !job.applicationStatus) return null;
+  if (job.triage === "dismissed") return null;
   const matches = new Map(matchingJobs(job, job.id).map(m => [m.id, m.match]));
   const others = copiesOf([...matches.keys()]).filter(c => c.locationOk && (c.triage !== "dismissed" || c.applicationStatus));
   if (!others.length) return null;
@@ -152,8 +154,8 @@ class Stale extends Error {}
 
 /**
  * Applies every change or none. Copies with an application, or that were edited or dismissed in another
- * tab, are left alone. Each dismissed job must leave a matching copy in your lists: the one named by
- * `keep`, or any other. Otherwise two tabs could each dismiss the copy the other one kept.
+ * tab, are left alone. Each dismissed job must leave a matching copy that you haven't dismissed: the one
+ * named by `keep`, or any other. Otherwise two tabs could each dismiss the copy the other one kept.
  */
 export function changeCopies(changes: TriageChange[], keep?: string): { title: string; undo: TriageChange[] } | null {
   try {
@@ -166,7 +168,7 @@ export function changeCopies(changes: TriageChange[], keep?: string): { title: s
         if (!copy || copy.held) throw new Stale();
         if (to !== "dismissed") continue;
         const group = duplicatesOf(copy);
-        const staying = group ? [group.keep, ...group.extras].filter(c => !changing.has(c.id)) : [];
+        const staying = group ? [group.keep, ...group.extras].filter(c => !changing.has(c.id) && c.triage !== "dismissed") : [];
         if (!staying.some(c => keep === undefined || c.id === keep)) throw new Stale();
       }
       let title = "";
