@@ -5,6 +5,7 @@ import { useDeferredValue, useMemo, useRef, useState, useTransition, type Compon
 import { deleteDocumentAction, refreshHeaderAction, reviseCvAction, saveDocumentAction } from "@/app/actions/documents";
 import { statementsOf, unresolvedFlags, warningCount, type DocContent, type Statement, type TailoredCv } from "@/lib/cv/doc-types";
 import { renderHtml } from "@/lib/cv/render";
+import { FastModeToggle, type WriterRoutes } from "./fast-mode";
 import { ActionForm, DeleteAction, EditorFields, Spinner, SubmitButton } from "./forms";
 import { Badge, Button, Field, Notice, PageHeader, Textarea, buttonClass, cx } from "./ui";
 import { useUnsavedChanges } from "./use-unsaved-changes";
@@ -58,7 +59,7 @@ function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet
         <ul className="mx-2 mb-2 flex flex-col gap-1.5 rounded-[6px] bg-sunken px-3 py-2 text-[0.82rem] text-ink-2">
           {s.sourceIds.map((id) => (
             <li key={id}>
-              {id === "job" ? <em className="text-muted">The job advert</em> : id === "goals" ? <><em className="text-muted">Your goals:</em> {sources.goals}</> : sources[id] ?? <span className="text-bad">Unknown fact “{id}”</span>}
+              {id === "job" ? <em className="text-muted">The job advert</em> : id === "goals" ? <><em className="text-muted">Your goals:</em> {sources.goals}</> : id === "preferences" ? <><em className="text-muted">Your preferences:</em> {sources.preferences}</> : sources[id] ?? <span className="text-bad">Unknown fact “{id}”</span>}
             </li>
           ))}
         </ul>
@@ -97,7 +98,7 @@ function SaveToProfile({ name }: { name: string }) {
 }
 
 /** Lets the candidate tell the writer about requirements they meet that the fact base doesn't show, then write the next draft. */
-function MissedSomething({ id, from, doc, dirty, revision }: { id: string; from: string; doc: TailoredCv; dirty: boolean; revision: string }) {
+function MissedSomething({ id, from, doc, dirty, revision, cvRoute }: { id: string; from: string; doc: TailoredCv; dirty: boolean; revision: string; cvRoute: WriterRoutes["cv"] }) {
   const gaps = doc.gaps ?? [];
   const told = doc.clarifications ?? [];
   const next = (doc.draft ?? 1) + 1;
@@ -144,6 +145,7 @@ function MissedSomething({ id, from, doc, dirty, revision }: { id: string; from:
             </ul>
           </div>
         )}
+        <FastModeToggle routes={{ cv: cvRoute }} />
         <div className="flex flex-wrap items-center gap-3">
           <SubmitButton variant="primary" pendingText="Writing… (up to a minute)" disabled={dirty}>
             Write draft {next}
@@ -155,7 +157,7 @@ function MissedSomething({ id, from, doc, dirty, revision }: { id: string; from:
   );
 }
 
-export function DocumentEditor({ id, from, initial, initialRevision, status, sources, quotable: quotableIds, heading, deleteDescription }: {
+export function DocumentEditor({ id, from, initial, initialRevision, status, sources, quotable: quotableIds, cvRoute, heading, deleteDescription }: {
   id: string;
   from: string;
   initial: DocContent;
@@ -163,6 +165,7 @@ export function DocumentEditor({ id, from, initial, initialRevision, status, sou
   status: "draft" | "final";
   sources: Sources;
   quotable: string[];
+  cvRoute: WriterRoutes["cv"];
   heading: Omit<ComponentProps<typeof PageHeader>, "actions">;
   deleteDescription: string;
 }) {
@@ -389,7 +392,7 @@ export function DocumentEditor({ id, from, initial, initialRevision, status, sou
               </ul>
             </section>
           )}
-          {doc.kind === "cv" && <MissedSomething id={id} from={from} doc={doc} dirty={dirty || pending} revision={revision} />}
+          {doc.kind === "cv" && <MissedSomething id={id} from={from} doc={doc} dirty={dirty || pending} revision={revision} cvRoute={cvRoute} />}
         </EditorFields>
 
         <div className={cx("min-w-0 lg:sticky lg:top-36", view !== "preview" && "hidden lg:block")}>

@@ -12,6 +12,7 @@ import { getConfig, getMeta, getSecret, setMeta } from "../settings";
 import type { NormalisedJob } from "../types";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./ats";
 import { fetchHscni, fetchJobApplyNI, fetchNics } from "./ni";
+import { boardPlan } from "./plan";
 import { fetchHimalayas, fetchRemotive } from "./remote";
 import { fetchAdzuna, fetchReed } from "./uk";
 
@@ -128,12 +129,13 @@ async function doFetch(): Promise<RunSummary> {
   if (s.nics.enabled) tasks.push({ source: "nics", run: () => fetchNics(known("nics")) });
   if (s.hscni.enabled) tasks.push({ source: "hscni", run: fetchHscni });
 
+  const { searches } = boardPlan(keywords, search, profile);
   if (s.adzuna.enabled) {
     const appKey = getSecret("adzuna_app_key");
     tasks.push({
       source: "adzuna",
       skip: !s.adzuna.appId || !appKey ? "Missing Adzuna app ID/key" : !keywords.length ? "No search keywords" : undefined,
-      run: () => fetchAdzuna({ appId: s.adzuna.appId, appKey: appKey!, keywords, location: search.location, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays }),
+      run: () => fetchAdzuna({ appId: s.adzuna.appId, appKey: appKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays }),
     });
   }
   if (s.reed.enabled) {
@@ -141,7 +143,7 @@ async function doFetch(): Promise<RunSummary> {
     tasks.push({
       source: "reed",
       skip: !apiKey ? "Missing Reed API key" : !keywords.length ? "No search keywords" : undefined,
-      run: () => fetchReed({ apiKey: apiKey!, keywords, location: search.location, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays }),
+      run: () => fetchReed({ apiKey: apiKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, known: known("reed") }),
     });
   }
   for (const [name, fn] of [
@@ -306,6 +308,8 @@ export function lastRun() {
 export function cleanupStaleRuns() {
   run("UPDATE fetch_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
   run("UPDATE skipped_screen_batches SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
+  run(`UPDATE bulk_apply_items SET status = 'interrupted', error = 'Jobs restarted before this CV was written.', finished_at = ?
+    WHERE status IN ('queued', 'running')`, now());
 }
 
 export function hasAnyRun(): boolean {

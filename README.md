@@ -14,11 +14,12 @@ A private, single-user job search assistant, built around job hunting in Norther
 - **Fit assessment**: employer requirements are treated as a **wishlist, not a checklist**. A missing "essential" lowers the score but never disqualifies on its own; only genuine legal or licensing blockers are called out.
 - **Application tracking**: statuses from Preparing to Offer/Accepted/Rejected, timeline, notes, next steps, and automatic follow-up reminders.
 - **Auto-apply** can send a tailored CV for qualifying saved vacancies on NIJobs and NIJobFinder. Choose the sites, connected browser, fit threshold and shared daily limit in **Settings → Auto-apply**. Start with **Check forms only** and follow the [extension instructions](extension/README.md#auto-apply). NIJobs supports direct forms and signed-in Smart Apply, with separate permission for deleting an attached CV. NIJobFinder supports guest forms with a required cover message and leaves CV sharing, alerts and marketing off. Submission tests use simulated forms.
+- **Bulk apply**: tick several jobs and get a tailored CV for each, written in the background and lined up with downloads, apply links and one-click tracking. You still submit each application yourself.
 - **Tailored CVs and cover letters** that never invent details. Every generated statement cites the facts it came from. Each document is checked for invented numbers, new terms, overstated verbs and unknown citations, then fact-checked by a second AI pass. You review the flags, then export to A4 PDF or Word.
 
 ## Models
 
-The default is **GPT-6.1 Terra** (`gpt-6.1-terra`) for every task. Each task (CV reading, job extraction, matching, CV tailoring, cover letters, fact-checking) can use any OpenAI or Anthropic model at its own reasoning effort. Change this under **Settings → AI models**. API keys are entered there and stored encrypted.
+The default is **GPT-6.1 Terra** (`gpt-6.1-terra`) for every task. Each task (CV reading, job extraction, matching, CV tailoring, cover letters, fact-checking) can use any OpenAI or Anthropic model at its own reasoning effort. CV tailoring and cover letters can also use fast mode on supported models, at twice the price. Change this under **Settings → AI models**. API keys are entered there and stored encrypted.
 
 ## Docs
 

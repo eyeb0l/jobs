@@ -1,5 +1,5 @@
 import "server-only";
-import { aiAvailable, generateStructured } from "../ai/client";
+import { SETUP_PROBLEM, aiAvailable, generateStructured } from "../ai/client";
 import { MATCH_SYSTEM, factBase, jobBlock, preferencesBlock } from "../ai/prompts";
 import { sha256 } from "../crypto";
 import { getJob, saveMatch, saveMatchError, type Job } from "../jobs";
@@ -10,10 +10,6 @@ import { MatchSchema, type MatchResult } from "./schema";
 
 function verdictFor(score: number): MatchResult["verdict"] {
   return score >= 85 ? "excellent" : score >= 70 ? "strong" : score >= 50 ? "worth_considering" : score >= 30 ? "long_shot" : "poor";
-}
-
-function asNormalised(job: Job): NormalisedJob {
-  return { ...job, externalId: job.externalId, remoteRegions: [] };
 }
 
 /** Bind the assessment to the inputs read before the model call. Editing a link
@@ -39,7 +35,7 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
       input: `<candidate_preferences>\n${preferencesBlock(profile)}\n</candidate_preferences>\n\n<candidate_fact_base>\n${factBase(cv) || "(empty — the candidate has not added a CV yet)"}\n</candidate_fact_base>\n\n${jobBlock(job)}`,
       maxOutputTokens: 6000,
       mock: (): MatchResult => {
-        const p = prescore(asNormalised(job), profile, cv);
+        const p = prescore(job, profile, cv);
         const score = Math.max(15, Math.min(95, p.score + 20));
         return {
           score,
@@ -84,7 +80,7 @@ export async function assessMany(ids: string[], concurrency = 3): Promise<{ scor
           failed++;
           if (errors.length < 3 && !errors.includes(r.error)) errors.push(r.error);
           // Stop early on configuration problems rather than burning through the queue.
-          if (/API key|budget|recognise the configured model/i.test(r.error)) queue.length = 0;
+          if (SETUP_PROBLEM.test(r.error)) queue.length = 0;
         }
       }
     }),

@@ -10,7 +10,7 @@ pnpm exec playwright install chromium   # no-op on squiggle (browser already pre
 ## Unit tests, typecheck, build
 
 ```sh
-pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, quick screening, location rules, prescoring, parsing, crypto
+pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, quick screening, location and relocation rules, prescoring, parsing, crypto
 pnpm typecheck
 pnpm build       # writes .next/ — does not touch the production .next-prod/
 ```
@@ -84,6 +84,18 @@ E2E_BUILT=1 E2E_PORT=3511 E2E_ARTIFACT_DIR=artifacts/dedupe pnpm test:e2e --proj
 
 `7-dedupe.spec.ts` seeds synthetic listings in the managed test database and removes them afterwards. It dismisses single and extra copies, undoes both, opens the second page of the review, tracks or dismisses the other copy in another tab, and pastes an advert that is already stored. Inspect `artifacts/dedupe/screens/desktop-chromium-duplicate*.png`, taken at 1440 and 390 pixels in light and dark, and each test’s `browser-health.json`.
 
+### Bulk apply (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/bulk-apply.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3513 E2E_ARTIFACT_DIR=artifacts/bulk-apply pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|bulk apply'
+```
+
+The unit tests cover limits, concurrency, partial failure, budget and key errors from the writer or a separate fact-check model, a fact-check key that is missing at launch or removed part-way, restarts, retries, shared jobs, reused CVs, recruiter calls, flagged or outdated downloads, automatic applications and the submitted copy, including earlier submissions that mustn't be replaced. Provider calls are intercepted, and ZIPs are checked with Word files so no browser is needed. `tests/fixtures/unzip.ts` reads archives back and verifies their checksums.
+
+`7-bulk-apply.spec.ts` checks selection against the row link, Save, Dismiss and Undo, then launches a batch, downloads one PDF and both ZIPs, marks a job as applied, checks that old links to a flagged CV are refused, fixes it and retries a failure. The phone test also covers a recruiter call, an earlier submission and an uncertain automatic application. Mock CVs finish almost instantly, so its fixture holds an entry in progress to prove the page updates without reloading. Inspect `artifacts/bulk-apply/screens/` and the `*-selected*.png` files in the phone test's own folder. Those show the visible screen, because a full-page capture misplaces fixed bars.
+
 ### Search, editing and mobile usability (no spend)
 
 Use a free port and the matching isolated data directory. The first-run test supplies the profile used by the editor checks. The focused suite runs at desktop, 393px and 320px widths in headless Chromium, including a dark-mode check.
@@ -98,7 +110,7 @@ Playwright starts the built app on loopback, waits for the health endpoint and s
 
 Inspect `artifacts/usability/screens/` for narrow dark job results, the mobile security page, warning review, document preview and the extension. Check each test’s `browser-health.json` and inspect the trace and screenshot on failure. For the full suite, including the Pixel 7 project, use the same command without `--project` or `--grep` and its pattern.
 
-Use the same build to check the first-run experience when no provider is available. This separate Pixel 7 run clears all keys, skips the mock provider and uses a fresh local database. It exercises manual CV entry, saving a pasted advert and tracking a job as Preparing without recording an application date. It also checks that a connected browser cannot enable automatic submissions without the required models. It refuses an external server or live-source mode.
+Use the same build to check the first-run experience when no provider is available. This separate Pixel 7 run clears all keys, skips the mock provider and uses a fresh local database. It exercises manual CV entry, saving a pasted advert and tracking a job as Preparing without recording an application date. It also checks that bulk apply is disabled and names the missing key, and that a connected browser cannot enable automatic submissions without the required models. Last, it saves a placeholder key for the writer only, to check that bulk apply stays disabled until fact-checking is turned off. No batch is launched, so the placeholder is never sent. It refuses an external server or live-source mode.
 
 ```sh
 E2E_NO_KEYS=1 E2E_BUILT=1 E2E_PORT=3767 E2E_ARTIFACT_DIR=artifacts/no-keys pnpm test:e2e
@@ -168,6 +180,18 @@ missing credentials, reused output directories and estimates above US$1 includin
 retries. This is a checker evaluation; it does not call writer models or submit
 applications. It is never run by `pnpm test` or CI.
 
+### Fast mode (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/fast-mode.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3514 E2E_ARTIFACT_DIR=artifacts/fast-mode pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|fast mode'
+```
+
+The unit tests answer every `fetch` locally. They check the exact OpenAI and Anthropic parameters and beta headers, the explicit standard tier when fast mode is off, the cost and label for each served tier or speed (including fast when nobody asked for it), the saved default against per-run overrides, rejected settings, the `ai_usage` migration, and that saving a document can't change its fast mode label. They run the real server actions, with only `next/cache`, `next/headers` and `next/navigation` stubbed through `registerHooks`. The auto-apply suite checks that background drafts ask for standard speed.
+
+In mock mode a run still records whether fast mode was chosen, at zero cost. `7-fast-mode.spec.ts` uses this to cover the settings toggle for each kind of model, repeated saves without a reload, switching to an unsupported model and back after a save or a rejected save, the per-run toggle on the job and revision forms, the document header and the spend table. It restores the default models and deletes its job afterwards. Inspect `artifacts/fast-mode/screens/desktop-chromium-fast-mode-*.png`, which include 390px and dark views, and each test's `browser-health.json`. None of this measures real speed or shows that an account has fast mode access.
+
 ### Screening calls and interview preparation
 
 Use the pinned install above and an available worktree-local port.
@@ -195,6 +219,16 @@ For a read-only live check, run the following after the build. This sends the te
 ```sh
 E2E_BUILT=1 E2E_PORT=43952 E2E_NI_LIVE=1 E2E_ARTIFACT_DIR=artifacts/ni-live pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NI sources:'
 ```
+
+### Relocation (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/relocation.test.ts tests/unit/location.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3512 E2E_ARTIFACT_DIR=artifacts/relocation pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|relocat'
+```
+
+The unit tests intercept every request, so Adzuna, Reed and the AI providers are never contacted. They cover place matching and namesakes, remote jobs limited to a country, advert wording about help with relocating, search limits, overlapping searches, Reed detail limits, partial failures, the location filter, prompt contents, cover-letter citations and their stored evidence, and which form questions are answered or left. The browser test sets preferences on the profile, checks the searched places in Settings, filters `/jobs`, and writes a cover letter that cites the preferences, can be marked final and keeps its evidence after the profile changes. Its fixture requires the managed test database and mock AI, and it removes its jobs and preferences afterwards. Inspect `artifacts/relocation/screens/desktop-chromium-relocation-{profile,profile-local,sources,jobs,jobs-filtered,job,letter}{,-mobile}.png` (1440 and 390 pixels) and `browser-health.json`.
 
 ### Live sources (opt-in, real network)
 

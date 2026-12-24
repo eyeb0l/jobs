@@ -1,6 +1,6 @@
 import { crc32, deflateRawSync } from "node:zlib";
 
-/** A minimal ZIP writer (deflate, no ZIP64): enough to package the browser extension for download. */
+/** A minimal ZIP writer (deflate, no ZIP64): enough for the browser extension and packs of CVs. */
 export function zip(files: { name: string; data: Buffer; mtime?: Date }[]): Buffer {
   const locals: Buffer[] = [];
   const centrals: Buffer[] = [];

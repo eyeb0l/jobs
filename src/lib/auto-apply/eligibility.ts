@@ -5,7 +5,7 @@ import { all, get } from "../db";
 import { isMockAI } from "../env";
 import { directListing } from "../job-url";
 import { findTrackedListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
-import { assessLocation } from "../location";
+import { assessLocation, relocationSupportIn } from "../location";
 import { matchBasis } from "../matching/assess";
 import { COVER_LETTER_MENTION, prescore } from "../matching/heuristic";
 import { getCv, getProfile } from "../profile";
@@ -59,7 +59,9 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
       (job.matchModel === "mock") !== isMockAI() || !(job.match.score >= 0 && job.match.score <= 100) ||
       job.matchScore !== Math.round(job.match.score)) return "Needs a full fit assessment.";
   if (job.match.hardBlockers.length || (job.screenBlocker ?? 0) >= SCREEN_BLOCKER_CUTOFF) return "Possible hard blocker.";
-  if (!job.locationOk || job.match.locationFit === "poor" || !assessLocation(job, profile, search).ok || prescore(job, profile, cv).excluded) return "Outside your preferences.";
+  const place = assessLocation(job, profile, search);
+  if (!job.locationOk || job.match.locationFit === "poor" || !place.ok || prescore(job, profile, cv).excluded) return "Outside your preferences.";
+  if (profile.relocationSupport === "required" && place.relocation !== "none" && relocationSupportIn(job.description) === "refused") return "Refuses the relocation help you need.";
   if (matchBasis(job, profile, cv) !== job.matchBasis) return "Reassess against the current advert and profile.";
   if (get("SELECT 1 FROM documents WHERE job_id = ? AND status = 'final'", job.id)) return "You already approved a document for this job.";
   if (findTrackedListing(listing)) return "Already in Applications.";

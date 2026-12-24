@@ -7,9 +7,10 @@ import { unresolvedFlags, type CoverLetter, type Flag, type Statement } from "./
 import { verifyStatements } from "./cv/generate";
 import { sourceMap } from "./cv/verify";
 import { listDocuments } from "./documents";
-import type { Job } from "./jobs";
+import { jobPlacer, type Job } from "./jobs";
+import { needsMove, wouldMoveFor, type JobLocation } from "./location";
 import { getCv, getProfile } from "./profile";
-import { cvIsEmpty, type Cv, type Profile } from "./types";
+import { cvIsEmpty, relocationMode, type Cv, type Profile } from "./types";
 
 /**
  * Filling in online application forms from the browser extension.
@@ -167,10 +168,68 @@ export function eligibilityAnswers(profile: Profile) {
 }
 
 /**
+ * The only questions about relocating that are answered, matched whole. Anything extra (a "not", a condition, a
+ * deadline, a place, who repays what) can change what "Yes" means, so it takes the question out of these lists.
+ */
+const RELOCATE = "relocat(?:e|ing|ion)";
+const FOR_THIS_JOB = "(?: for (?:this|the) (?:role|job|position|post|vacancy|opportunity))?";
+const WHETHER_WILLING = new RegExp(
+  `^(?:(?:(?:are|would) you (?:be )?|(?:i am|i'm|i would be) )?(?:willing|open|prepared|happy) to (?:consider )?${RELOCATE}|would you (?:consider )?${RELOCATE}|willingness to relocate)${FOR_THIS_JOB}$`,
+);
+const WHETHER_HELP = new RegExp(
+  `^(?:(?:do|will|would) you (?:need|require) (?:any )?(?:relocation (?:assistance|support|help)|a relocation package|(?:assistance|support|help) (?:with |to )(?:your )?${RELOCATE}(?: costs| expenses)?)|(?:is )?relocation (?:assistance|support|help) (?:required|needed))${FOR_THIS_JOB}$`,
+);
+const WHICH_PLACES = new RegExp(
+  `^(?:(?:what are |please (?:list|state|give) )?(?:your )?preferred (?:relocation (?:locations?|destinations?|places?|areas?|cities|city)|(?:locations?|destinations?|places?|areas?|cities|city) (?:for relocation|to relocate to))|(?:where|(?:which|what) (?:locations?|places?|areas?|cities|city)) would you (?:like|prefer|be willing|be open|be prepared|be happy|consider) (?:to )?relocat(?:e|ing)(?: to)?)$`,
+);
+
+/** The question on its own, without a required mark, "(Yes/No)" or closing punctuation. */
+const plainQuestion = (label: string) =>
+  lc(label).replace(/’/g, "'").replace(/\((?:required|optional|yes ?\/ ?no|y ?\/ ?n)\)/g, " ").replace(/\s+/g, " ").replace(/^[\s*]+|[\s*?.:]+$/g, "");
+
+/** The job a form is for: where it is relative to home and the relocation places, and how it's worked. */
+type FormJob = { place: JobLocation } & Pick<Job, "remote">;
+
+/** Answers a question about relocating if it's one of those above and the profile settles it. Otherwise it's left alone, never guessed. */
+function relocationAnswer(field: FormField, question: string, profile: Profile, job: FormJob | null, text: (value: string, note: string) => Match | null): Match {
+  const asked = plainQuestion(question);
+  const unsettled = { skip: "Questions about relocating are only answered when your profile settles them exactly, so this one is left for you." };
+  // "Yes, within two weeks" isn't a plain yes, and a ticked box can say something the question doesn't.
+  const plain = (o: { label: string }) => /^\s*(?:yes|no|y|n|true|false)\s*$/i.test(o.label);
+  const answer = (yes: boolean, note: string) => {
+    if (field.kind === "checkbox") return field.options.every((o) => plain(o) || /^on$/i.test(o.label) || plainQuestion(o.label) === asked) ? yesNo(field, yes, note) ?? unsettled : unsettled;
+    return yesNo({ ...field, options: field.options.filter(plain) }, yes, note) ?? unsettled;
+  };
+  const mode = relocationMode(profile);
+  const wouldMove = !!job && wouldMoveFor(job.place, job.remote, profile);
+
+  if (WHETHER_HELP.test(asked)) {
+    const help = profile.relocationSupport;
+    if (help === "unspecified" || (help === "required" && mode === "no")) return { skip: "Your profile says whether you'd relocate, not whether you'd need help to, so this is left for you." };
+    if (help === "preferred") return { skip: "Your profile says you'd prefer help with relocating but don't need it, so this is left for you." };
+    if (help === "required" && job && !wouldMove) return { skip: "This job isn't clearly one you'd move for, so whether you'd need help relocating is left for you." };
+    return answer(help === "required", "From your profile: help with relocating");
+  }
+  if (WHETHER_WILLING.test(asked)) {
+    // A yes has to hold for a job that's outside their preferences or means a move, and for one the question asks about.
+    const thisJob = / for (?:this|the) \w+$/.test(asked) || (job && (!job.place.ok || needsMove(job.place)));
+    if (mode !== "no" && thisJob && !wouldMove) return { skip: "Your profile doesn't say you'd move for this particular job, so this is left for you." };
+    return answer(mode !== "no", "From your profile: willing to relocate");
+  }
+  if (WHICH_PLACES.test(asked)) {
+    if (mode === "no") return { skip: "Your profile says you're not relocating, so this is left for you." };
+    if (!profile.relocationLocations.length) return { skip: "Your profile doesn't name any relocation places, so this is left for you." };
+    return field.kind === "date" || field.kind === "number" ? unsettled : text(profile.relocationLocations.join(", "), "From your profile: relocation places") ?? unsettled;
+  }
+  return unsettled;
+}
+
+/**
  * Fills a field from the profile (or the CV's role metadata) by code, or says why it's left alone.
  * Returns null when the field is something else, e.g. an open question for the model.
+ * `job` is the saved job the form is for, when that's known.
  */
-export function matchField(field: FormField, profile: Profile, cv: Cv): Match | null {
+export function matchField(field: FormField, profile: Profile, cv: Cv, job: FormJob | null = null): Match | null {
   const label = lc(field.label);
   const all = lc([field.label, field.hints, field.placeholder].join(" "));
   const hint = lc(field.autocomplete).replace(/^section-\S+\s+/, "").replace(/^(shipping|billing)\s+/, "").replace(/^(home|work|mobile)\s+/, "");
@@ -197,7 +256,10 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
   for (const [re, why] of SENSITIVE) if (re.test(label) || re.test(lc(field.hints)) || re.test(section)) return { skip: why };
   if (THIRD_PARTY.test(label) || THIRD_PARTY.test(section) || (!label && THIRD_PARTY.test(all))) return { skip: "This asks for someone else's details, so it's left for you." };
   if (field.kind === "checkbox" && CONSENT.test(all)) return { skip: "Consent and declaration boxes are left for you to tick." };
-  if (/how did you (hear|find)|where did you (hear|see|find)|referr(al|ed)|source of application/.test(all)) return { skip: "Only you know how you found this job." };
+  if (/how did you (hear|find)|where did you (hear|see|find)|(?<!p)referr(al|ed)|source of application/.test(all)) return { skip: "Only you know how you found this job." };
+
+  // Before anything else that could match: "Preferred relocation city" isn't asking where you live now.
+  if (/relocat/.test(label || all) || (!ac && is(/relocat/))) return relocationAnswer(field, label || all, profile, job, text);
 
   const name = words(profile.fullName);
   const notPersonal = /company|employer|organi[sz]ation|school|universit|college|institution|referee|reference|manager|emergency|user ?name|file|project|course|qualification|degree|job|role|position|recruiter|agency/;
@@ -253,8 +315,6 @@ export function matchField(field: FormField, profile: Profile, cv: Cv): Match | 
     const yes = eligibilityAnswers(profile).fullLicence;
     return yesNo(field, yes, "From your profile: driving licence") ?? (yes === null ? { skip: "Set your driving licence on your profile to answer this." } : null);
   }
-  if (is(/relocat/) && /assist|support|package|allowance|cost|expens|help|fund|pay/.test(label)) return { skip: "Your profile says whether you'd relocate, not whether you'd need help to, so this is left for you." };
-  if (is(/relocat/)) return yesNo(field, profile.willingToRelocate, "From your profile: willing to relocate");
   if (contact(/notice period|period of notice|how much notice/) || /^what is your notice period\??$/.test(label.trim())) return text(profile.noticePeriod, "From your profile: notice period");
 
   // Your current role comes from the CV's own role metadata, not a model.
@@ -316,7 +376,7 @@ Application form specifics:
 - Answer the question asked, directly, in the first person ("I…"). No greeting or sign-off.
 - Length: for a short text box, a phrase or one sentence. For a large text box, 80-200 words unless the question asks for less. Always stay well inside any character limit given.
 - "Why this role / company" questions may draw on the candidate's goals (cite "goals") and on the advert (cite "job"). Don't claim knowledge of the employer beyond the advert, and don't invent reasons for wanting the job.
-- Facts in <candidate_preferences> (notice period, right to work, work modes, locations) can be cited as "preferences".
+- Facts in <candidate_preferences> (notice period, right to work, work modes, locations, relocation) can be cited as "preferences".
 - Choice questions list their options. Pick one only when the cited facts clearly settle it, and return that option's exact value in choice. Leave answer empty for choice questions.
 - If the facts don't let you answer honestly (it asks for something they don't contain, such as years with a tool, availability, a personal circumstance or an opinion the candidate hasn't given), set status "needs_you" with a short reason. Never guess, and never answer just to fill the box.
 - Return exactly one entry per question key.
@@ -365,6 +425,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
   const { cv } = getCv();
   const out = new Map<string, FieldAnswer>();
   const questions: FormField[] = [];
+  const formJob = job && { place: jobPlacer()(job), remote: job.remote };
   const none = (key: string, note: string): FieldAnswer => ({ key, value: "", source: "none", note, flags: [], basis: [] });
   const letter = job ? coverLetterFor(job.id) : null;
   const tooLong = (f: FormField, value: string): FieldAnswer["flags"] =>
@@ -372,7 +433,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
 
   for (const f of req.fields) {
     if (out.has(f.key)) continue;
-    const m = matchField(f, profile, cv);
+    const m = matchField(f, profile, cv, formJob);
     if (m && "skip" in m) out.set(f.key, none(f.key, m.skip));
     else if (m) out.set(f.key, { key: f.key, value: m.value, source: m.source, note: m.note, flags: tooLong(f, m.value), basis: [] });
     else if (/cover(ing)? letter|letter of application|supporting (statement|letter)/i.test(f.label) && f.kind === "textarea") {
@@ -411,8 +472,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
           mock: () => mockAnswers(asked, cv),
         });
         model = used;
-        const sources = sourceMap(cv, { job: job?.description, goals: profile.goals });
-        sources.set("preferences", prefs);
+        const sources = sourceMap(cv, { job: job?.description, goals: profile.goals, preferences: prefs });
         const byKey = new Map<string, ModelAnswer>();
         for (const a of data.answers) if (!byKey.has(a.key)) byKey.set(a.key, a);
 

@@ -64,7 +64,8 @@ export async function saveAiAction(_: ActionResult, fd: FormData): Promise<Actio
         const chosen = model === "__custom" ? custom : model;
         const effort = String(fd.get(`effort_${t}`) ?? c.ai.routes[t].effort) as Effort;
         if (!modelInfo(chosen).efforts.includes(effort)) throw new Error("Unsupported reasoning effort");
-        c.ai.routes[t] = { model: chosen, effort };
+        // ConfigSchema turns this off unless both the task and the chosen model can use fast mode.
+        c.ai.routes[t] = { model: chosen, effort, fast: fd.get(`fast_${t}`) === "on" };
       }
       c.ai.autoScore = fd.get("autoScore") === "on";
       c.ai.autoVerify = fd.get("autoVerify") === "on";
@@ -122,6 +123,7 @@ export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<
       c.search.maxAgeDays = num(fd, "maxAgeDays");
       c.search.includeRemote = fd.get("includeRemote") === "on";
       c.search.includeROI = fd.get("includeROI") === "on";
+      c.search.includeRelocationLocations = fd.get("includeRelocationLocations") === "on";
       for (const k of ["jobapplyni", "nics", "hscni"] as const) {
         c.sources[k].enabled = fd.get(k) === "on";
       }

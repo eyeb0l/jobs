@@ -1,14 +1,15 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable, generateStructured } from "../ai/client";
-import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock } from "../ai/prompts";
+import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock, relocationPreferences } from "../ai/prompts";
 import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
-import { getJob } from "../jobs";
+import { getJob, jobPlacer } from "../jobs";
+import { wouldMoveFor } from "../location";
 import { getConfig } from "../settings";
 import { getCv, getProfile, saveCv } from "../profile";
-import { cvIsEmpty, type Cv } from "../types";
+import { cvIsEmpty, relocationMode, type Cv } from "../types";
 import type { Clarification, CoverLetter, Statement, TailoredCv } from "./doc-types";
 import { headerFrom } from "./master";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
@@ -75,14 +76,17 @@ function preconditions(jobId: string) {
   return { job, profile, cv };
 }
 
-/** Run deterministic checks, then (optionally) the AI fact-check, attaching flags to each statement. */
+/**
+ * Run deterministic checks, then the AI fact-check unless it's turned off, attaching flags to each statement.
+ * A fact-check that can't run, including for want of a key, is recorded in `aiError` so it's never skipped silently.
+ */
 export async function verifyStatements(statements: Statement[], sources: FactSources, allowJobTerms: boolean) {
   for (const s of statements) {
     if (s.origin !== "ai") continue;
     s.flags = checkStatement(s, sources, { allowJobTerms });
   }
   const meta = { deterministic: true, aiModel: null as string | null, aiError: null as string | null, checkedAt: new Date().toISOString() };
-  if (!getConfig().ai.autoVerify || !aiAvailable("verify")) return meta;
+  if (!getConfig().ai.autoVerify) return meta;
   const items = statements.filter((s) => s.origin === "ai" && s.text.trim());
   if (!items.length) return meta;
   try {
@@ -168,13 +172,19 @@ function previousDraftBlock(prev: TailoredCv): string {
   return `<previous_draft>\n${out.join("\n")}\n</previous_draft>\n\n`;
 }
 
-async function generateCv(jobId: string, opts: { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
+/** `fast` overrides the saved fast mode setting for this run. Models without fast mode ignore it. */
+export interface WriteOptions {
+  fast?: boolean;
+}
+
+async function generateCv(jobId: string, opts: WriteOptions & { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   if (!aiAvailable("cv_tailor")) throw new Error("Add an API key for the CV-tailoring model in Settings.");
   const { answers, previous } = opts;
   const revising = !!previous;
-  const { data, model } = await generateStructured({
+  const { data, model, fast } = await generateStructured({
     task: "cv_tailor",
+    fast: opts.fast,
     schema: TailorSchema,
     schemaName: "tailored_cv",
     system: `You tailor a candidate's CV to a specific job, using only their own facts.
@@ -245,6 +255,7 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     gaps: data.gaps.map((g) => g.trim()).filter(Boolean).slice(0, 8),
     clarifications: answers,
+    ...(fast ? { fastMode: true } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   doc.verification = await verifyStatements(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
@@ -253,8 +264,8 @@ ${UNTRUSTED_NOTE}`,
   return id;
 }
 
-export function tailorCv(jobId: string): Promise<string> {
-  return generateCv(jobId, { answers: latestClarifications(jobId), previous: null });
+export function tailorCv(jobId: string, opts: WriteOptions = {}): Promise<string> {
+  return generateCv(jobId, { ...opts, answers: latestClarifications(jobId), previous: null });
 }
 
 /**
@@ -262,14 +273,18 @@ export function tailorCv(jobId: string): Promise<string> {
  * Earlier answers for the same draft chain are kept, so nothing told to the writer is lost.
  * Answers marked saveToProfile are added to the CV's additional facts once the draft succeeds.
  */
-export async function reviseCv(documentId: string, input: { about: string | null; text: string; saveToProfile?: boolean }[]): Promise<string> {
+export async function reviseCv(
+  documentId: string,
+  input: { about: string | null; text: string; saveToProfile?: boolean }[],
+  opts: WriteOptions = {},
+): Promise<string> {
   const prev = getDocument(documentId);
   if (!prev || prev.content.kind !== "cv") throw new Error("Document not found.");
   const fresh: Clarification[] = input
     .map((a) => ({ id: `you-${newId().slice(0, 8)}`, about: a.about?.trim() || null, text: a.text.trim(), ...(a.saveToProfile ? { savedToProfile: true } : {}) }))
     .filter((a) => a.text);
   if (!fresh.length) throw new Error("Tell the writer at least one thing first.");
-  const id = await generateCv(prev.jobId, { answers: [...(prev.content.clarifications ?? []), ...fresh], previous: prev.content });
+  const id = await generateCv(prev.jobId, { ...opts, answers: [...(prev.content.clarifications ?? []), ...fresh], previous: prev.content });
   // Saved after the draft so a failed generation doesn't leave facts behind (and a retry can't duplicate them).
   const toSave = fresh.filter((a) => a.savedToProfile);
   if (toSave.length) {
@@ -285,12 +300,15 @@ export function latestClarifications(jobId: string): Clarification[] {
   return [];
 }
 
-export async function writeCoverLetter(jobId: string): Promise<string> {
+export async function writeCoverLetter(jobId: string, opts: WriteOptions = {}): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   const answers = latestClarifications(jobId);
+  // Only for a move they've said they'd make. Otherwise the letter stays silent on it.
+  const relocation = wouldMoveFor(jobPlacer()(job), job.remote, profile) ? relocationPreferences(profile) : undefined;
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
-  const { data, model } = await generateStructured({
+  const { data, model, fast } = await generateStructured({
     task: "cover_letter",
+    fast: opts.fast,
     schema: CoverLetterSchema,
     schemaName: "cover_letter",
     system: `You write a cover letter for a candidate applying to a specific job, using only their own facts.
@@ -304,11 +322,16 @@ Cover letter specifics:
 - Structure: why this role (grounded in the advert and, if given, the candidate's goals — cite "goals"); two short paragraphs evidencing the most relevant requirements with specific facts; a brief, confident close.
 - Statements about the employer must come from the advert (cite "job"). Don't claim knowledge of the company beyond the advert, and don't invent reasons for admiring it.
 - Address gaps honestly by pointing to genuinely transferable experience; never claim experience the facts don't show.
-- 250-400 words. First person. Warm, professional, specific.
+- 250-400 words. First person. Warm, professional, specific.${
+      relocation
+        ? `
+- This job would mean relocating, and <candidate_preferences> says how the candidate feels about that. You may address it once, briefly and naturally, in a sentence that cites "preferences". Say only what it states. Never invent or imply a moving date, housing, travel or family arrangements, ties to the area, or that the employer has offered or will fund the move. Don't ask for help with relocating or name other places they'd consider.`
+        : ""
+    }
 ${profile.writingNotes ? `\nThe candidate's writing preferences: ${profile.writingNotes}` : ""}
 
 ${UNTRUSTED_NOTE}`,
-    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${jobBlock(job)}`,
+    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}${relocation ? `<candidate_preferences id="preferences">\n${relocation}\n</candidate_preferences>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${jobBlock(job)}`,
     maxOutputTokens: 8000,
     mock: () => ({
       recipientName: null,
@@ -316,6 +339,7 @@ ${UNTRUSTED_NOTE}`,
         { text: `I am writing to apply for the ${job.title} role${job.company ? ` at ${job.company}` : ""}.`, sourceIds: ["job"] },
         ...cv.experience.slice(0, 2).flatMap((e) => (e.bullets[0] ? [{ text: e.bullets[0].text, sourceIds: [e.bullets[0].id] }] : [])),
         ...answers.map((a) => ({ text: a.text, sourceIds: [a.id] })),
+        ...(relocation ? [{ text: `I am ${relocationMode(profile) === "seeking" ? "actively looking" : "open"} to relocate for this role.`, sourceIds: ["preferences"] }] : []),
         { text: "I would welcome the opportunity to discuss how my experience could contribute to your team.", sourceIds: ["job"] },
       ],
       notes: ["Mock cover letter."],
@@ -336,12 +360,15 @@ ${UNTRUSTED_NOTE}`,
     notes: data.notes,
     // Kept on the letter so its citations still resolve if the CV draft they came from is deleted.
     ...(answers.length ? { clarifications: answers } : {}),
+    ...(relocation ? { relocationEvidence: relocation } : {}),
+    ...(fast ? { fastMode: true } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
   // Direct listings can name the employer and role only in their heading.
   // Give the checker the same identity as the writer, as advert evidence.
-  const advert = [job.title, job.company, job.description].filter(Boolean).join("\n");
-  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: advert, goals: profile.goals }), true);
+  // The same goes for the place they'd be moving to.
+  const advert = [job.title, job.company, relocation && job.location, job.description].filter(Boolean).join("\n");
+  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: advert, goals: profile.goals, preferences: relocation }), true);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, "Cover letter created");
   return id;

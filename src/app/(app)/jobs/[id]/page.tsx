@@ -1,5 +1,5 @@
 import { requireAuth } from "@/lib/auth";
-import { AlertTriangle, ArrowLeft, ArrowUpRight, Bookmark, BookmarkCheck, Check, CircleDashed, FileText, Mail, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowUpRight, Bookmark, BookmarkCheck, Check, CircleDashed, FileText, Mail, MapPin, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -12,8 +12,9 @@ import {
   updateAppDetailsAction,
   updateJobAction,
 } from "@/app/actions/jobs";
+import { FastModeToggle } from "@/components/fast-mode";
 import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
-import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
+import { ClosingDate, REMOTE_LABEL, RelocationBadges, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
 import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
 import { DuplicateNotice } from "@/components/duplicates";
@@ -32,9 +33,10 @@ import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
-import { getJob } from "@/lib/jobs";
+import { getJob, jobPlacer } from "@/lib/jobs";
+import { relocationSummary } from "@/lib/location";
 import { VERDICT_LABELS, type ScreenResult } from "@/lib/matching/schema";
-import { getCv } from "@/lib/profile";
+import { getCv, getProfile } from "@/lib/profile";
 import { SOURCE_LABELS } from "@/lib/sources";
 import { dateInput, formatDate, relativeDays } from "@/lib/text";
 import { APPLICATION_STATUSES, cvIsEmpty, type ApplicationStatus } from "@/lib/types";
@@ -73,7 +75,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
   const hasCv = !cvIsEmpty(getCv().cv);
+  const { cv_tailor: cvRoute, cover_letter: letterRoute } = getConfig().ai.routes;
   const salary = salaryLabel(job);
+  const place = jobPlacer()(job);
+  const relocation = relocationSummary(job, place, getProfile());
 
   return (
     <div className="pb-16">
@@ -117,6 +122,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             {REMOTE_LABEL[job.remote] && !job.location?.toLowerCase().includes(REMOTE_LABEL[job.remote].toLowerCase()) && <Badge>{REMOTE_LABEL[job.remote]}</Badge>}
             {salary && <span>{salary}</span>}
             {job.contractType && <span>{job.contractType}</span>}
+            <RelocationBadges place={place} description={job.description} />
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.85rem] text-muted">
             <span>{SOURCE_LABELS[job.source] ?? job.source}</span>
@@ -193,6 +199,17 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 {job.matchError && !m && <p className="mt-2 text-[0.88rem] text-bad">Last attempt failed: {job.matchError}</p>}
               </div>
             </div>
+
+            {relocation.length > 0 && (
+              <section aria-labelledby="relocation-h" className="mt-5 flex items-start gap-2.5 rounded-lg bg-sunken px-4 py-3 text-[0.91rem] leading-relaxed">
+                <MapPin size={16} className="mt-1 shrink-0 text-muted" aria-hidden />
+                <div className="min-w-0">
+                  <h3 id="relocation-h" className="font-medium">Relocation</h3>
+                  <p className="text-ink-2">{relocation.join(" ")}</p>
+                  <Link href="/profile?tab=preferences#relocation" className="mt-1 inline-block text-[0.86rem] font-medium text-accent hover:underline">Edit relocation preferences</Link>
+                </div>
+              </section>
+            )}
 
             {m && (
               <div className="mt-6 grid gap-6">
@@ -329,9 +346,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </p>
             )}
             <div className="mt-4 flex flex-col gap-2">
-              <ActionForm action={generateAction} leavesPage className="flex flex-col gap-2">
+              <ActionForm action={generateAction} leavesPage className="flex flex-col gap-3">
                 <input type="hidden" name="from" value={back.href} />
                 <input type="hidden" name="id" value={job.id} />
+                {hasCv && <FastModeToggle routes={{ cv: canWrite ? cvRoute : undefined, cover_letter: canWriteLetter ? letterRoute : undefined }} />}
                 <SubmitButton name="kind" value="cv" variant="primary" pendingText="Writing… (up to a minute)" disabled={!canWrite || !hasCv}>
                   <FileText size={15} aria-hidden /> Tailor my CV
                 </SubmitButton>

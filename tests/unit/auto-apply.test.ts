@@ -166,6 +166,27 @@ test("both boards share a fit-ordered queue, constrained by the browser's site p
   assert.equal(claim().site, "NIJobs");
 });
 
+test("a job that refuses relocation help someone requires is left for them", async () => {
+  const moving = { ...getProfile(), relocation: "open" as const, relocationLocations: ["Edinburgh"] };
+  const reason = async (relocationSupport: "required" | "preferred", location: string, line: string) => {
+    db().exec("DELETE FROM jobs");
+    saveProfile({ ...moving, relocationSupport });
+    return candidateFor(await save(url, `${advert} ${line}`, { location }), inputs())!.reason;
+  };
+  configure("check");
+  const refusal = "We cannot offer relocation support.";
+  assert.equal(await reason("required", "Edinburgh", refusal), "Refuses the relocation help you need.");
+  for (const line of ["Relocation is not provided.", "No relocation available.", "Relocation will not be funded.", "Relocation expenses must be paid by you.",
+    "We cannot provide financial assistance to relocate.", "We are unable to help you relocate.", "We do not offer support to relocate."]) {
+    assert.equal(await reason("required", "Edinburgh", line), "Refuses the relocation help you need.", line);
+    assert.equal(await reason("required", "Edinburgh", `We offer a relocation package to directors. ${line}`), "Refuses the relocation help you need.", line);
+  }
+  assert.equal(await reason("required", "Edinburgh", "You must already live in Scotland. Relocation is not possible."), null, "having to live nearby isn't about who pays");
+  assert.equal(await reason("preferred", "Edinburgh", refusal), null);
+  assert.equal(await reason("required", "Edinburgh", "A relocation package is available."), null);
+  assert.equal(await reason("required", "Belfast", refusal), null, "no move, so no help needed");
+});
+
 test("revoked access holds a ready packet without blocking the other site, while a one-off filter preserves it", async () => {
   await save(finder);
   configure("send", { sites: ["NIJobs", "NIJobFinder"] });
@@ -1015,6 +1036,7 @@ test("writing and verification use the shared model path, with no release after 
     const schema = req.text.format.name;
     calls.push(schema);
     assert.doesNotMatch(req.input, /alex@example\.com|Alex Example/);
+    assert.equal(req.service_tier, "default", "background work opts out of fast mode, including a project default");
     const ids = [...String(req.input).matchAll(/<statement id="([^"]+)">/g)].map(m => m[1]);
     const verdicts = ids.map(id => ({ id, verdict: response === "flag" ? "overstated" : "supported", explanation: "Fixture" }));
     const data = schema === "tailored_cv"
@@ -1031,7 +1053,7 @@ test("writing and verification use the shared model path, with no release after 
   try {
     setSecret("openai_api_key", "sk-test-not-a-real-key");
     saveConfig(c => {
-      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" };
+      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: true };
     });
     configure();
     for (response of ["missing", "duplicate", "flag"]) {
@@ -1051,6 +1073,17 @@ test("writing and verification use the shared model path, with no release after 
   } finally {
     process.env.JOBS_AI_PROVIDER = "mock";
   }
+});
+
+test("background drafts run at standard speed even when Settings turns fast mode on", async () => {
+  const jobId = await save();
+  saveConfig(c => { for (const task of ["cv_tailor", "cover_letter"] as const) c.ai.routes[task].fast = true; });
+  assert.ok(getConfig().ai.routes.cv_tailor.fast);
+  configure();
+  await editing(true);
+  assert.deepEqual(listDocuments(jobId).map(d => [d.kind, d.content.fastMode]).sort(), [["cover_letter", undefined], ["cv", undefined]]);
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM ai_usage WHERE task IN ('cv_tailor', 'cover_letter')")!.n, 2);
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM ai_usage WHERE fast = 1")!.n, 0);
 });
 
 test("a new letter requirement on a resumed form prevents even opening the preselected CV menu", async () => {

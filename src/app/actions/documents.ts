@@ -4,8 +4,10 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { followRevision } from "@/lib/bulk-apply";
+import { fastChoice } from "@/components/fast-mode";
 import type { ActionResult } from "@/components/forms";
-import { unresolvedFlags, type DocContent } from "@/lib/cv/doc-types";
+import { keepEvidence, unresolvedFlags, type DocContent } from "@/lib/cv/doc-types";
 import { reviseCv } from "@/lib/cv/generate";
 import { headerFrom } from "@/lib/cv/master";
 import { deleteDocument, getDocument, updateDocument } from "@/lib/documents";
@@ -56,6 +58,7 @@ const DocSchema = z.discriminatedUnion("kind", [
     signOff: z.string(),
     notes: z.array(z.string()),
     clarifications,
+    relocationEvidence: z.string().optional(),
     verification,
   }),
 ]);
@@ -75,8 +78,10 @@ export async function saveDocumentAction(id: string, json: string, revision: str
   if (content.kind !== existing.kind || (status !== undefined && status !== "draft" && status !== "final")) {
     return { ok: false as const, message: "Invalid document or status." };
   }
+  // How the document was written isn't the editor's to change, so ignore what it sent.
+  content.fastMode = existing.content.fastMode;
   if (status === "final" && unresolvedFlags(content)) return { ok: false as const, message: "Resolve all errors before marking this document final." };
-  const updated = updateDocument(id, content, status, revision);
+  const updated = updateDocument(id, keepEvidence(content, existing.content), status, revision);
   if (!updated) return conflict;
   revalidatePath(`/documents/${id}`);
   revalidatePath(`/jobs/${existing.jobId}`);
@@ -123,7 +128,8 @@ export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<Act
   if (!answers.length) return { ok: false, message: "Answer at least one gap, or add something under “Anything else”.", at: Date.now() };
   let next: string;
   try {
-    next = await reviseCv(id, answers);
+    next = await reviseCv(id, answers, { fast: fastChoice(fd, "cv") });
+    followRevision(id, next);
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "Couldn't write the new draft.", at: Date.now() };
   }
