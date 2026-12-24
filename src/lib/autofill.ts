@@ -187,8 +187,11 @@ const WHICH_PLACES = new RegExp(
 const plainQuestion = (label: string) =>
   lc(label).replace(/’/g, "'").replace(/\((?:required|optional|yes ?\/ ?no|y ?\/ ?n)\)/g, " ").replace(/\s+/g, " ").replace(/^[\s*]+|[\s*?.:]+$/g, "");
 
+/** The job a form is for: where it is relative to home and the relocation places, and how it's worked. */
+type FormJob = { place: JobLocation } & Pick<Job, "remote">;
+
 /** Answers a question about relocating if it's one of those above and the profile settles it. Otherwise it's left alone, never guessed. */
-function relocationAnswer(field: FormField, question: string, profile: Profile, place: JobLocation | null, text: (value: string, note: string) => Match | null): Match {
+function relocationAnswer(field: FormField, question: string, profile: Profile, job: FormJob | null, text: (value: string, note: string) => Match | null): Match {
   const asked = plainQuestion(question);
   const unsettled = { skip: "Questions about relocating are only answered when your profile settles them exactly, so this one is left for you." };
   // "Yes, within two weeks" isn't a plain yes, and a ticked box can say something the question doesn't.
@@ -198,17 +201,19 @@ function relocationAnswer(field: FormField, question: string, profile: Profile, 
     return yesNo({ ...field, options: field.options.filter(plain) }, yes, note) ?? unsettled;
   };
   const mode = relocationMode(profile);
+  const wouldMove = !!job && wouldMoveFor(job.place, job.remote, profile);
 
   if (WHETHER_HELP.test(asked)) {
     const help = profile.relocationSupport;
     if (help === "unspecified" || (help === "required" && mode === "no")) return { skip: "Your profile says whether you'd relocate, not whether you'd need help to, so this is left for you." };
     if (help === "preferred") return { skip: "Your profile says you'd prefer help with relocating but don't need it, so this is left for you." };
-    if (help === "required" && place && !needsMove(place)) return { skip: "This job doesn't clearly mean moving, so whether you'd need help relocating is left for you." };
+    if (help === "required" && job && !wouldMove) return { skip: "This job isn't clearly one you'd move for, so whether you'd need help relocating is left for you." };
     return answer(help === "required", "From your profile: help with relocating");
   }
   if (WHETHER_WILLING.test(asked)) {
-    const thisJob = / for (?:this|the) \w+$/.test(asked) || (place && needsMove(place));
-    if (mode !== "no" && thisJob && !(place && wouldMoveFor(place, profile))) return { skip: "Your profile doesn't say you'd move for this particular job, so this is left for you." };
+    // A yes has to hold for a job that's outside their preferences or means a move, and for one the question asks about.
+    const thisJob = / for (?:this|the) \w+$/.test(asked) || (job && (!job.place.ok || needsMove(job.place)));
+    if (mode !== "no" && thisJob && !wouldMove) return { skip: "Your profile doesn't say you'd move for this particular job, so this is left for you." };
     return answer(mode !== "no", "From your profile: willing to relocate");
   }
   if (WHICH_PLACES.test(asked)) {
@@ -222,9 +227,9 @@ function relocationAnswer(field: FormField, question: string, profile: Profile, 
 /**
  * Fills a field from the profile (or the CV's role metadata) by code, or says why it's left alone.
  * Returns null when the field is something else, e.g. an open question for the model.
- * `place` says where the job is relative to home and the relocation places, when the job is known.
+ * `job` is the saved job the form is for, when that's known.
  */
-export function matchField(field: FormField, profile: Profile, cv: Cv, place: JobLocation | null = null): Match | null {
+export function matchField(field: FormField, profile: Profile, cv: Cv, job: FormJob | null = null): Match | null {
   const label = lc(field.label);
   const all = lc([field.label, field.hints, field.placeholder].join(" "));
   const hint = lc(field.autocomplete).replace(/^section-\S+\s+/, "").replace(/^(shipping|billing)\s+/, "").replace(/^(home|work|mobile)\s+/, "");
@@ -254,7 +259,7 @@ export function matchField(field: FormField, profile: Profile, cv: Cv, place: Jo
   if (/how did you (hear|find)|where did you (hear|see|find)|(?<!p)referr(al|ed)|source of application/.test(all)) return { skip: "Only you know how you found this job." };
 
   // Before anything else that could match: "Preferred relocation city" isn't asking where you live now.
-  if (/relocat/.test(label || all) || (!ac && is(/relocat/))) return relocationAnswer(field, label || all, profile, place, text);
+  if (/relocat/.test(label || all) || (!ac && is(/relocat/))) return relocationAnswer(field, label || all, profile, job, text);
 
   const name = words(profile.fullName);
   const notPersonal = /company|employer|organi[sz]ation|school|universit|college|institution|referee|reference|manager|emergency|user ?name|file|project|course|qualification|degree|job|role|position|recruiter|agency/;
@@ -420,7 +425,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
   const { cv } = getCv();
   const out = new Map<string, FieldAnswer>();
   const questions: FormField[] = [];
-  const place = job && jobPlacer()(job);
+  const formJob = job && { place: jobPlacer()(job), remote: job.remote };
   const none = (key: string, note: string): FieldAnswer => ({ key, value: "", source: "none", note, flags: [], basis: [] });
   const letter = job ? coverLetterFor(job.id) : null;
   const tooLong = (f: FormField, value: string): FieldAnswer["flags"] =>
@@ -428,7 +433,7 @@ export async function answerForm(req: Pick<AutofillRequest, "fields">, job: Job 
 
   for (const f of req.fields) {
     if (out.has(f.key)) continue;
-    const m = matchField(f, profile, cv, place);
+    const m = matchField(f, profile, cv, formJob);
     if (m && "skip" in m) out.set(f.key, none(f.key, m.skip));
     else if (m) out.set(f.key, { key: f.key, value: m.value, source: m.source, note: m.note, flags: tooLong(f, m.value), basis: [] });
     else if (/cover(ing)? letter|letter of application|supporting (statement|letter)/i.test(f.label) && f.kind === "textarea") {

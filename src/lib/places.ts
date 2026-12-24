@@ -138,7 +138,7 @@ const POSTCODE = /\b([A-Z]{1,2})\d[A-Z\d]?\s*\d[A-Z]{2}\b|(?:^|,)\s*([A-Z]{1,2})
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Names that begin or end a different place's name: "ireland" must not match "Northern Ireland".
 const PARTIAL: Record<string, string> = {
-  ireland: "(?<!northern |n\\. |n )ireland",
+  ireland: "(?<!northern |(?<![a-z])n\\.? )ireland",
   newcastle: "newcastle(?![ -]under)",
   bury: "bury(?! st)",
 };
@@ -177,7 +177,7 @@ function names(location: string, re: RegExp): boolean {
 function bare(text: string): string {
   return text
     .toLowerCase()
-    .replace(/\b(?:anywhere|somewhere|elsewhere) in\b|\b(?:across|throughout|within|all of|mainland|the|hybrid|remote|remotely|on-?site|based|residents?|citizens?|nationwide|(?:various|multiple) locations?|wide|only)\b/g, " ")
+    .replace(/\b(?:anywhere|somewhere|elsewhere) (?:in|within|across|from|inside|throughout|around)\b|\b(?:across|throughout|within|all of|mainland|the|hybrid|remote|remotely|on-?site|based|residents?|citizens?|nationwide|(?:various|multiple) locations?|wide|only)\b/g, " ")
     .replace(/[()[\]]/g, " ")
     .replace(/\s+/g, " ")
     .replace(/^(?:[\s,.:\-–]|in\b)+|[\s,\-–]+$/g, "");
@@ -243,7 +243,7 @@ export function ukSearchCities(place: string): string[] {
 
 // Place names shared with somewhere in Great Britain, when the advert says which one it means.
 const GB_NAMESAKES = /\bbangor\b(?=.*\b(?:wales|gwynedd)\b)|\bsydenham\b(?=.*\blondon\b)|\bhillsborough\b(?=.*\b(?:sheffield|yorkshire)\b)|\bmoira\b(?=.*\b(?:leicester|derby|swadlincote))/gi;
-const NI = termsRe(["northern ireland", ...NI_PLACES]);
+const NI = termsRe(termsOf("northern ireland"));
 
 export function isNI(location: string | null | undefined): boolean {
   if (!location) return false;

@@ -290,7 +290,7 @@ export async function writeCoverLetter(jobId: string): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   const answers = latestClarifications(jobId);
   // Only for a move they've said they'd make. Otherwise the letter stays silent on it.
-  const relocation = wouldMoveFor(jobPlacer()(job), profile) ? relocationPreferences(profile) : undefined;
+  const relocation = wouldMoveFor(jobPlacer()(job), job.remote, profile) ? relocationPreferences(profile) : undefined;
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
   const { data, model } = await generateStructured({
     task: "cover_letter",

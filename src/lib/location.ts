@@ -1,10 +1,13 @@
 import { isAnywhere, isNI, isROI, knownPlace, mightCover, placeCovers } from "./places";
-import { relocationMode, type NormalisedJob, type Profile } from "./types";
+import { relocationMode, type NormalisedJob, type Profile, type RemoteType } from "./types";
 
 export { isNI, isROI };
 
 /** Wide enough to include someone in the UK. The EU isn't, unless it's only about working hours. */
-const BROAD = /(?<![a-z])(?:worldwide|anywhere|global|europe|emea|european(?! (?:union|economic area))|international|gmt|(?:eu|european union)(?=[\s-]*(?:time|hours)))(?![a-z])/i;
+const BROAD = /(?<![a-z])(?:worldwide|global|europe|emea|european(?! (?:union|economic area))|international|gmt|(?:eu|european union)(?=[\s-]*(?:time|hours)))(?![a-z])/i;
+/** "Anywhere" on its own or "in the world", not "anywhere in the EU" or "Anywhere, USA". */
+const ANYWHERE = /(?<![a-z])anywhere(?![a-z])(?!\s+(?:in|within|across|from|inside|throughout|around)\s+(?!(?:the\s+)?(?:world|globe)(?![a-z])))/i;
+const isBroad = (area: string) => BROAD.test(area) || (ANYWHERE.test(area) && !knownPlace(area));
 const EU = /(?<![a-z])(?:eu|eea|european (?:union|economic area))(?![a-z])/i;
 
 type RemoteArea = Pick<NormalisedJob, "remoteRegions" | "location">;
@@ -22,7 +25,7 @@ function remoteAreas(job: RemoteArea): string[] {
  */
 export function remoteEligibleFromUK(job: RemoteArea, opts: { includeROI?: boolean } = {}): { ok: boolean; reason?: string } {
   const areas = remoteAreas(job);
-  if (!areas.length || areas.some((area) => BROAD.test(area) || placeCovers("UK", area) || (opts.includeROI && isROI(area)))) return { ok: true };
+  if (!areas.length || areas.some((area) => isBroad(area) || placeCovers("UK", area) || (opts.includeROI && isROI(area)))) return { ok: true };
   return { ok: false, reason: `Remote, but restricted to ${areas.join(", ")}` };
 }
 
@@ -51,11 +54,13 @@ export const needsMove = (place: Pick<JobLocation, "kind" | "relocation">) => pl
 
 /**
  * Whether a job means a move they've said they'd make: somewhere they named, or anywhere if they named nowhere,
- * and a way of working they accept. A vague "United Kingdom" isn't enough when they only want Edinburgh.
+ * and a way of working they ticked. Stricter than keeping the job in the list, because letters and forms say it for
+ * them: a vague "United Kingdom" isn't enough when they only want Edinburgh, nor a hybrid job when they only ticked on-site.
  */
-export function wouldMoveFor(place: LocationVerdict, profile: Pick<Profile, "relocationLocations">): boolean {
-  const { relocationLocations: places } = profile;
-  return place.ok && (place.relocation === "target" || (place.relocation === "open" && (!places.length || places.some(isAnywhere))));
+export function wouldMoveFor(place: LocationVerdict, remote: RemoteType, profile: Pick<Profile, "relocationLocations" | "workModes">): boolean {
+  const { relocationLocations: places, workModes } = profile;
+  const accepted = remote === "unknown" || !workModes.length || workModes.includes(remote);
+  return place.ok && accepted && (place.relocation === "target" || (place.relocation === "open" && (!places.length || places.some(isAnywhere))));
 }
 
 /** Where a job sits relative to where the user lives and would move to. */
@@ -82,7 +87,7 @@ export function classifyJobLocation(job: LocatedJob, profile: LocationPreference
     if (elig.ok) return { ...remote, ok: true, reason: null };
     // Restricted to somewhere they plan to live, so it's open to them once they've moved.
     const areas = remoteAreas(job);
-    const listed = areas.flatMap((area) => area.split(/[,/;|&+]|\s(?:and|or)\s/)).filter(knownPlace);
+    const listed = areas.flatMap((area) => area.split(/[,/;|&+()]|\s[–-]\s|\s(?:and|or)\s/)).filter(knownPlace);
     const moveTo = areas.map(targetFor).find(Boolean) ?? targets.find((t) => listed.some((area) => mightCover(area, t)));
     if (moveTo) return { kind: "remote", ok: true, reason: null, relocation: "target", target: moveTo };
     // Moving anywhere includes Ireland, which British and Irish citizens can move to freely. Other countries need naming.
@@ -135,12 +140,15 @@ const SUPPORT_MENTION = new RegExp(
 const DUTY_BEFORE = /\b(?:manag|administ|co-?ordinat|process|overse|handl|arrang)\w*\s+(?:[\w-]+\s+){0,3}$/i;
 const DUTY_AFTER = /^\s+(?:to|for)\s+(?:our\s+|the\s+)?(?:clients|customers|families|refugees|residents|tenants|service users|patients|households|assignees)\b/i;
 /** Negatives that say nothing about the offer itself: "If you're not local, we offer…". */
-const IDIOMS = /\b(?:not only|no matter|whether or not|not local(?:ly)?|no problem)\b|\b(?:if|where|when|unless)\b[^,:–—]*[,:–—]/gi;
+const IDIOMS = /\b(?:not only|no matter|whether or not|not local(?:ly)?|no problem|(?:do\s+not|don['’]t)\s+(?:worry|hesitate))\b|\b(?:if|where|when|unless)\b[^,:–—]*[,:–—]/gi;
 
 const MOVE = String.raw`(?:relocat(?:ion|ing)|(?:moving|removals?)\s+(?:costs?|expenses?))`;
 const GIVEN = String.raw`(?:offered|provided|available|covered|funded|paid|reimbursed|included|supported|subsidised|applicable|on\s+offer)`;
 const NOT = String.raw`(?:\b(?:not|cannot|unable|never)\b|n['’]t\b)`;
 const CANDIDATE = String.raw`(?:the\s+)?(?:successful\s+|appointed\s+)?(?:candidates?|applicants?|employees?|you(?:rself)?)\b`;
+const PERSON = String.raw`(?:you|(?:the\s+)?(?:successful\s+)?(?:candidates?|applicants?|employees?|staff))`;
+/** "assistance to relocate", "help with relocating", "support for candidates to relocate" */
+const HELP_TO_MOVE = String.raw`${SUPPORT}\s+(?:(?:with|for|towards?|in)\s+)?(?:(?:your|any|the|${PERSON})\s+)?(?:to\s+)?relocat(?:e|ion|ing)`;
 const words = (max: number) => String.raw`(?:[\w/'’-]+,?\s+){0,${max}}?`;
 /**
  * Adverts that won't pay for a move, whether or not they also mention help. What has to come between the words
@@ -150,21 +158,27 @@ const words = (max: number) => String.raw`(?:[\w/'’-]+,?\s+){0,${max}}?`;
 const REFUSALS: { re: RegExp; gap?: RegExp }[] = [
   // "we do not offer visa sponsorship or relocation support", "unable to fund relocation"
   {
-    re: new RegExp(String.raw`${NOT}\s+(?<gap>${words(3)}(?:offer|provid|cover|pay|support|help|assist|includ|fund|reimburs|subsidis|giv|contribut|eligib|entitl|qualif|com[ei])\w*\s+${words(8)})${MOVE}(?!(?:\s+${SUPPORT})?\s+(?:of|is|are|was|were|will|has|may|can|must)\b)`, "gi"),
+    re: new RegExp(String.raw`${NOT}\s+(?<gap>${words(5)}(?:offer|provid|cover|pay|support|help|assist|includ|fund|reimburs|subsidis|sponsor|guarantee|facilitat|giv|contribut|eligib|entitl|qualif|com[ei])\w*\s+${words(8)})${MOVE}(?!(?:\s+${SUPPORT})?\s+(?:of|is|are|was|were|will|has|may|can|must)\b)`, "gi"),
     gap: /\b(?:need|have)\s+to\b|\b(?:we|there|you(?:['’]ll|\s+will|\s+can))\b/i,
+  },
+  // "cannot provide financial assistance to relocate", "unable to help you relocate", "won't pay for candidates to relocate".
+  // Something has to be about help: "we don't offer remote work, so you must relocate" isn't.
+  {
+    re: new RegExp(String.raw`${NOT}\s+(?<gap>${words(5)}(?:(?:help|assist|support|enabl|pay|fund|sponsor)\w*\s+${words(6)}|(?:offer|provid|giv|includ|guarantee|contribut|eligib|entitl|qualif|com[ei])\w*\s+${words(6)}${SUPPORT}\s+${words(6)}))relocate\b`, "gi"),
+    gap: /^(?:need|have)\s+to\b|\b(?:we|there|so|because|therefore|must|should|will|expect\w*|you(?:['’]ll|\s+(?:can|need|have)))\b|(?:,|\band)\s+(?:you|candidates?|applicants?|employees?)\b/i,
   },
   // "no visa sponsorship or relocation support", "no relocation available", "without help with relocating"
   {
-    re: new RegExp(String.raw`\b(?:no|without|nor|neither|excluding|zero)\s+(?<gap>(?:[\w/-]+\s+){0,6}?)(?:${MOVE}(?:\s*(?:,|and|or|&|\/)\s*[\w-]+)?\s+(?:(?:is|are|will\s+be|currently)\s+)*(?:${SUPPORT}|${GIVEN})|${SUPPORT}\s+(?:with|for|towards?|to)\s+(?:(?:your|any|the)\s+)?relocat(?:e|ion|ing))\b`, "gi"),
+    re: new RegExp(String.raw`\b(?:no|without|nor|neither|excluding|zero)\s+(?<gap>(?:[\w/-]+\s+){0,6}?)(?:${MOVE}(?:\s*(?:,|and|or|&|\/)\s*[\w-]+)?\s+(?:(?:is|are|will\s+be|currently)\s+)*(?:${SUPPORT}|${GIVEN})|${HELP_TO_MOVE})\b`, "gi"),
     gap: /\b(?:we|there|you|required|needed|necessary|essential)\b/i,
   },
   // "relocation is not provided", "relocation will not be funded"; not "costs are not paid by the candidate"
   {
-    re: new RegExp(String.raw`\b${MOVE}\b(?<gap>[^,]{0,60}?)(?:${NOT}\s+(?:(?!(?:required|needed|necessary|essential|mandatory|only|just|and)\b)[\w-]+\s+){0,4}?(?:${GIVEN}\b(?!\s+by\s+${CANDIDATE})|we\s+(?:can\s+|currently\s+)?(?:offer|provide)\b)|\b(?:unavailable|unfunded|self[-\s]funded)\b)`, "gi"),
-    gap: new RegExp(String.raw`\b${GIVEN}\b`, "i"),
+    re: new RegExp(String.raw`\b(?:${MOVE}|${HELP_TO_MOVE})\b(?<gap>[^,]{0,60}?)(?:${NOT}\s+(?:(?!(?:required|needed|necessary|essential|mandatory|only|just|and)\b)[\w-]+\s+){0,4}?(?:${GIVEN}\b(?!\s+by\s+${CANDIDATE})|we\s+(?:can\s+|currently\s+)?(?:offer|provide)\b)|\b(?:unavailable|unfunded|self[-\s]funded)\b)`, "gi"),
+    gap: new RegExp(String.raw`\b(?:${GIVEN}|because|since|so|(?<!well\s)as(?!\s+well))\b`, "i"),
   },
   // "relocation assistance: none"
-  { re: new RegExp(String.raw`\b${MOVE}\s+${SUPPORT}\s*[:–-]\s*(?:no|none|n\/a|not)\b(?!\s+(?:required|needed|necessary|essential|problem)\b)`, "gi") },
+  { re: new RegExp(String.raw`\b(?:${MOVE}\s+${SUPPORT}|${HELP_TO_MOVE})\s*[:–-]\s*(?:no|none|n\/a|not)\b(?!\s+(?:required|needed|necessary|essential|problem)\b)`, "gi") },
   // "relocation expenses must be paid by you", "relocate at your own expense"
   {
     re: new RegExp(String.raw`(?:\b${MOVE}|\brelocate)\b(?<gap>[^,]{0,60}?)\b(?:at\s+(?:your|their)\s+own\s+(?:cost|expense)|(?:responsibility\s+of|(?:met|borne|paid|covered|funded|arranged)\s+by)\s+${CANDIDATE}|your\s+(?:own\s+)?responsibility\b)`, "gi"),

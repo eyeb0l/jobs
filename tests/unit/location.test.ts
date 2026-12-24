@@ -9,7 +9,8 @@ test("recognises Northern Ireland places and postcodes", () => {
   for (const l of ["Belfast", "Derry~Londonderry", "Lisburn, County Antrim", "BT3 9DT", "Newry, Northern Ireland", "Craigavon"]) assert.ok(isNI(l), l);
   for (const l of ["London", "Dublin", "Manchester"]) assert.ok(!isNI(l), l);
   assert.ok(isROI("Dublin, Ireland"));
-  assert.ok(!isROI("Belfast, Northern Ireland"));
+  for (const l of ["Belfast, Northern Ireland", "Northern Ireland", "N Ireland", "N. Ireland", "Remote (NI)"]) assert.ok(isNI(l) && !isROI(l), l);
+  for (const l of ["Anywhere in Ireland", "Within Ireland", "Ireland"]) assert.ok(isROI(l) && !isNI(l), l);
 });
 
 test("remote eligibility from the UK", () => {
@@ -68,6 +69,15 @@ test("a remote job limited to the EU or the Republic of Ireland isn't open to ev
     assert.deepEqual(verdict(roi, ["Berlin"]), barred, roi);
   }
   assert.deepEqual(verdict("Remote (London, Ontario)", null), barred);
+  // "Anywhere" is only worldwide when nothing narrows it.
+  for (const wide of ["Remote (Anywhere)", "Anywhere", "Worldwide", "Anywhere in the world", "Anywhere in Europe", "Anywhere in the UK", "Work from anywhere"]) {
+    for (const places of [null, ["Leeds"], ["Berlin"]]) assert.deepEqual(verdict(wide, places), eligible, wide);
+  }
+  for (const [narrow, inside] of [["Remote (Anywhere in the EU)", "Germany"], ["Remote (Anywhere in the EU)", "EU"], ["Anywhere in Germany", "Berlin"], ["Anywhere (Germany)", "Berlin"], ["Remote, anywhere within Ireland", "Dublin"], ["Anywhere across the United States", "United States"], ["Anywhere, USA", "United States"]] as const) {
+    assert.deepEqual(verdict(narrow, null), barred, narrow);
+    assert.deepEqual(verdict(narrow, ["Leeds"]), barred, narrow);
+    assert.deepEqual(verdict(narrow, [inside]), ["remote", true, "target", inside], `${narrow} for ${inside}`);
+  }
 });
 
 test("each country a remote job lists is judged on its own", () => {

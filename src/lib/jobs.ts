@@ -99,7 +99,29 @@ interface JobRow {
   application_status?: string | null;
 }
 
-const regionsOf = (r: Pick<JobRow, "remote_regions">): string[] => (r.remote_regions ? JSON.parse(r.remote_regions) : []);
+/** Room for every country in the world, in one entry or many. Only a malformed feed would reach it. */
+const MAX_REGION_CHARS = 10_000;
+
+function regionsJson(regions: string[] | undefined): string | null {
+  let room = MAX_REGION_CHARS;
+  const kept: string[] = [];
+  for (const region of regions ?? []) {
+    if (room <= 0) break;
+    kept.push(region.slice(0, room));
+    room -= region.length;
+  }
+  return kept.length ? JSON.stringify(kept) : null;
+}
+
+/** Anything unreadable counts as no list, so the job is placed by its location text instead. */
+function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[] {
+  try {
+    const regions: unknown = JSON.parse(remote_regions ?? "[]");
+    return Array.isArray(regions) ? regions.filter((region) => typeof region === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 function toJob(r: JobRow): Job {
   return {
@@ -283,7 +305,7 @@ export function insertJob(
     meta.prescore,
     meta.coverLetterRequested === null ? null : meta.coverLetterRequested ? 1 : 0,
     j.foundNear ?? null,
-    j.remoteRegions?.length ? JSON.stringify(j.remoteRegions.map((region) => region.slice(0, 100)).slice(0, 300)) : null,
+    regionsJson(j.remoteRegions),
     ts,
     ts,
   );
