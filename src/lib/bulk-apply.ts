@@ -13,20 +13,30 @@ import { getDocument, listDocuments } from "./documents";
 import { listingSite } from "./job-url";
 import { hasVacancy } from "./jobs";
 import { getCv, getProfile } from "./profile";
+import { getConfig } from "./settings";
 import { suggestedDocument, suggestedSelections } from "./submissions";
 import { APPLICATION_STATUSES, cvIsEmpty, type ApplicationStatus } from "./types";
 
 /** What has to be set up before any CV can be tailored, with where to fix it. */
 export function bulkBlocker(): { message: string; href: string; action: string } | null {
-  if (cvIsEmpty(getCv().cv)) return { message: "Tailored CVs are built only from your own facts.", href: "/profile?tab=cv", action: "Add your CV" };
-  if (!getProfile().fullName) return { message: "Your CV needs a name at the top.", href: "/profile?tab=details", action: "Add your name" };
+  if (cvIsEmpty(getCv().cv)) return { message: "Tailored CVs are built only from the facts in your profile.", href: "/profile?tab=cv", action: "Add your CV" };
+  if (!getProfile().fullName) return { message: "Your profile has no name for the top of your CV.", href: "/profile?tab=details", action: "Add your name" };
   if (!aiAvailable("cv_tailor")) return { message: "The CV-tailoring model has no API key.", href: "/settings?tab=ai", action: "Add a key" };
+  // Turning fact-checking off is a choice. A missing key isn't, and would leave a whole pack unchecked.
+  if (getConfig().ai.autoVerify && !aiAvailable("verify")) {
+    return { message: "The fact-check model has no API key.", href: "/settings?tab=ai", action: "Add a key or turn off fact-checking" };
+  }
   return null;
 }
 
-function requireSetup() {
+function setupProblem(): string | null {
   const blocker = bulkBlocker();
-  if (blocker) throw new Error(`${blocker.message} ${blocker.action} first.`);
+  return blocker && `${blocker.message} ${blocker.action}.`;
+}
+
+function requireSetup() {
+  const problem = setupProblem();
+  if (problem) throw new Error(problem);
 }
 
 /** Save a batch, ready for `runBulkQueue`. Jobs deleted since they were selected, and recruiter calls with no advert, are left out. */
@@ -91,6 +101,17 @@ function stopBatch(batchId: string, reason: string) {
     `Not attempted: ${reason}`, now(), batchId);
 }
 
+/** The next CV to write. If a key, CV or name was removed since launch, every waiting pack is stopped instead. */
+function next() {
+  const problem = setupProblem();
+  if (problem) {
+    tx(() => {
+      for (const { batch_id } of all<{ batch_id: string }>("SELECT DISTINCT batch_id FROM bulk_apply_items WHERE status = 'queued'")) stopBatch(batch_id, problem);
+    });
+  }
+  return claim();
+}
+
 async function write(item: Claim) {
   const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => run(
     "UPDATE bulk_apply_items SET status = ?, document_id = ?, error = ?, finished_at = ? WHERE batch_id = ? AND job_id = ?",
@@ -113,7 +134,7 @@ async function write(item: Claim) {
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
     tx(() => {
       finish("failed", null, message);
-      if (SETUP_PROBLEM.test(message) || bulkBlocker()) stopBatch(item.batch_id, message);
+      if (SETUP_PROBLEM.test(message)) stopBatch(item.batch_id, message);
     });
   }
 }
@@ -121,7 +142,7 @@ async function write(item: Claim) {
 async function work() {
   queue.active++;
   try {
-    for (let item = claim(); item; item = claim()) await write(item);
+    for (let item = next(); item; item = next()) await write(item);
   } finally {
     queue.active--;
   }

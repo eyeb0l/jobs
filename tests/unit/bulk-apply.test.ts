@@ -59,9 +59,10 @@ beforeEach(() => {
 
 /**
  * Use the real provider adapter, answering every request locally. `reply` sees the advert title of each CV request.
- * With `check`, fact-checking has its own provider and key, and that answers instead.
+ * With `check`, fact-checking has its own provider and key. That answers instead, supporting every statement unless told otherwise.
  */
-function provider(reply: (title: string) => Response | void | Promise<Response | void>, tokens = 0, check?: () => Response) {
+function provider(reply: (title: string) => Response | void | Promise<Response | void>, tokens = 0, check?: () => Response | void) {
+  const supported = (input: string) => ({ results: [...input.matchAll(/<statement id="([^"]+)">/g)].map(m => ({ id: m[1], verdict: "supported", explanation: "" })) });
   delete process.env.JOBS_AI_PROVIDER;
   setSecret("openai_api_key", "sk-test-not-a-real-key");
   saveConfig(c => { for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" }; });
@@ -70,12 +71,18 @@ function provider(reply: (title: string) => Response | void | Promise<Response |
     saveConfig(c => { c.ai.routes.verify = { model: "claude-haiku-5-5", effort: "low" }; });
   }
   globalThis.fetch = async (url, init) => {
-    if (check && new URL(String(url)).host === "api.anthropic.com") return check();
+    if (check && new URL(String(url)).host === "api.anthropic.com") {
+      const { messages } = JSON.parse(String(init?.body)) as { messages: { content: string }[] };
+      return check() ?? Response.json({
+        id: "msg_test", type: "message", role: "assistant", model: "claude-haiku-5-5", stop_reason: "end_turn",
+        content: [{ type: "text", text: JSON.stringify(supported(messages[0]!.content)) }], usage: { input_tokens: 0, output_tokens: 0 },
+      });
+    }
     assert.equal(String(url), "https://api.openai.com/v1/responses");
     const req = JSON.parse(String(init?.body)) as { input: string; text: { format: { name: string } } };
     let data: unknown;
     if (req.text.format.name === "fact_check") {
-      data = { results: [...req.input.matchAll(/<statement id="([^"]+)">/g)].map(m => ({ id: m[1], verdict: "supported", explanation: "" })) };
+      data = supported(req.input);
     } else {
       const title = req.input.match(/(Role [A-Z0-9]+)/)![1]!;
       const response = await reply(title);
@@ -233,7 +240,8 @@ test("a rejected key, or a key or CV removed part-way, stops the rest of the bat
   const emptied = createBulkBatch(jobs);
   await runBulkQueue();
   assert.equal(statuses(emptied)[6], "interrupted");
-  assert.match(getBulkPack(emptied)!.stopped!, /Add your CV/);
+  assert.match(getBulkPack(emptied)!.stopped!, /profile\. Add your CV/, "the page links to the profile when the reason names it");
+  assert.equal(statuses(emptied).filter(s => s === "failed").length, 0, "nothing is attempted without a CV");
 });
 
 test("a fact-check model that can't run stops the batch and keeps the CVs already written", async () => {
@@ -259,6 +267,98 @@ test("a fact-check model that can't run stops the batch and keeps the CVs alread
     assert.deepEqual(new Set(statuses(id)), new Set(["ready"]));
     assert.deepEqual(getBulkPack(id)!.items.slice(0, 3).map(i => i.document!.id), kept.map(d => d.id));
   }
+});
+
+test("a missing fact-check key blocks launch and retry, unless fact-checking is turned off", async () => {
+  const flaky = new Set(["Role B", "Role C"]);
+  provider(title => flaky.has(title) ? refused(400) : undefined, 0, () => {});
+  const jobs = ["A", "B", "C"].map(n => addJob(`Role ${n}`));
+  const id = createBulkBatch(jobs);
+  await runBulkQueue();
+  assert.deepEqual(statuses(id), ["ready", "failed", "failed"]);
+  assert.equal(getBulkPack(id)!.items[0]!.document!.factCheckFailed, false);
+  assert.equal(getDocument(getBulkPack(id)!.items[0]!.document!.id)!.content.verification.aiModel, "claude-haiku-5-5");
+
+  flaky.clear();
+  run("DELETE FROM ai_usage");
+  setSecret("anthropic_api_key", null);
+  assert.deepEqual(bulkBlocker(), { message: "The fact-check model has no API key.", href: "/settings?tab=ai", action: "Add a key or turn off fact-checking" });
+  assert.throws(() => createBulkBatch(jobs), /fact-check model has no API key\. Add a key or turn off fact-checking\./);
+  assert.throws(() => retryBulkBatch(id), /fact-check model has no API key/);
+  assert.throws(() => retryBulkBatch(id, jobs[1]), /fact-check model has no API key/);
+  await runBulkQueue();
+  assert.equal(get<{ n: number }>("SELECT COUNT(*) AS n FROM bulk_apply_batches")!.n, 1);
+  assert.deepEqual(statuses(id), ["ready", "failed", "failed"]);
+  assert.equal(all("SELECT 1 FROM ai_usage").length, 0, "nothing is spent");
+
+  // Turned off deliberately: the CVs are written, with no fact-check and no warning about one.
+  saveConfig(c => { c.ai.autoVerify = false; });
+  assert.equal(bulkBlocker(), null);
+  assert.equal(retryBulkBatch(id), 2);
+  const launched = createBulkBatch([addJob("Role D")]);
+  await runBulkQueue();
+  assert.deepEqual([...statuses(id), ...statuses(launched)], Array(4).fill("ready"));
+  assert.equal(getBulkPack(launched)!.items[0]!.document!.factCheckFailed, false);
+  assert.equal(getBulkPack(launched)!.stopped, null);
+  assert.equal(calls("cv_tailor"), 3);
+  assert.equal(calls("verify"), 0);
+
+  // The writer's own key is still needed.
+  setSecret("openai_api_key", null);
+  assert.throws(() => createBulkBatch(jobs), /CV-tailoring model has no API key/);
+});
+
+test("removing the fact-check key while CVs are being written keeps them with a warning and stops the rest", async () => {
+  let checks = 0;
+  provider(title => { if (title === "Role A") setSecret("anthropic_api_key", null); }, 0, () => { checks++; });
+  const id = createBulkBatch(["A", "B", "C", "D", "E", "F", "G", "H"].map(n => addJob(`Role ${n}`)));
+  await runBulkQueue();
+  const pack = getBulkPack(id)!;
+  assert.deepEqual(pack.items.map(i => i.status), [...Array(3).fill("ready"), ...Array(5).fill("interrupted")]);
+  assert.equal(calls("cv_tailor"), 3, "only CVs already being written are paid for");
+  assert.equal(checks, 0);
+  assert.match(pack.stopped!, /^The AI fact-check couldn’t run\. Add an Anthropic API key in Settings/);
+  assert.match(pack.items[7]!.error!, /^Not attempted: .*API key/);
+  const kept = pack.items.slice(0, 3).map(i => i.document!);
+  for (const { id: documentId, factCheckFailed } of kept) {
+    assert.equal(factCheckFailed, true);
+    const { verification } = getDocument(documentId)!.content;
+    assert.equal(verification.aiModel, null);
+    assert.match(verification.aiError!, /Add an Anthropic API key in Settings/);
+  }
+  assert.throws(() => retryBulkBatch(id), /fact-check model has no API key/);
+
+  provider(() => {}, 0, () => { checks++; });
+  assert.equal(retryBulkBatch(id), 5);
+  await runBulkQueue();
+  assert.deepEqual(new Set(statuses(id)), new Set(["ready"]));
+  assert.equal(checks, 5);
+  assert.deepEqual(getBulkPack(id)!.items.slice(0, 3).map(i => i.document!.id), kept.map(d => d.id), "finished CVs aren't written again");
+});
+
+test("removing the fact-check key between CVs stops every waiting pack before anything else is written", async () => {
+  // Each check in progress gets its verdict, so no CV has an error to report: only the check before the next claim can stop the queue.
+  provider(() => {}, 0, () => setSecret("anthropic_api_key", null));
+  const first = createBulkBatch(["A", "B", "C", "D", "E"].map(n => addJob(`Role ${n}`)));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const second = createBulkBatch(["F", "G"].map(n => addJob(`Role ${n}`)));
+  await runBulkQueue();
+  const packs = [first, second].map(id => getBulkPack(id)!);
+  const items = packs.flatMap(p => p.items);
+  const written = items.filter(i => i.status === "ready");
+  assert.ok(written.length >= 1 && written.length <= 3);
+  assert.ok(written.some(i => !i.document!.factCheckFailed));
+  assert.equal(calls("cv_tailor"), written.length);
+  assert.deepEqual(items.slice(3).map(i => i.status), Array(4).fill("interrupted"));
+  assert.equal(packs[1]!.stopped, "The fact-check model has no API key. Add a key or turn off fact-checking.");
+  assert.ok(packs.every(p => p.stopped && !p.running));
+
+  // Turning fact-checking off is enough to carry on.
+  saveConfig(c => { c.ai.autoVerify = false; });
+  retryBulkBatch(first);
+  retryBulkBatch(second);
+  await runBulkQueue();
+  assert.deepEqual(new Set([...statuses(first), ...statuses(second)]), new Set(["ready"]));
 });
 
 test("reaching the budget at the fact-check stops the batch, but a one-off fact-check failure doesn't", async () => {
