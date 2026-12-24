@@ -199,7 +199,7 @@ test("saving AI settings keeps fast mode only for a document task on a supported
 
 test("OpenAI: fast requests use the fast tier and are charged at the rate actually served", async () => {
   route("cv_tailor", OPENAI, true);
-  for (const [tier, fast] of [["priority", true], ["fast", true], [undefined, true], [null, true], ["default", false], ["flex", false]] as const) {
+  for (const [tier, fast] of [["priority", true], ["fast", true], [undefined, true], [null, true], ["default", false], ["flex", false], ["scale", false]] as const) {
     served = tier;
     const result = await call("cv_tailor");
     assert.equal(result.fast, fast, String(tier));
@@ -243,7 +243,41 @@ test("Claude Opus 5 sends the fast mode beta header alongside the fallback, and 
   assert.ok(![FALLBACK_BETA, FAST_BETA].some((b) => sent.at(-1)!.betas.includes(b)));
 });
 
-test("nothing is added to the request when fast mode is off, unsupported or not a document task", async () => {
+test("a call served in fast mode without being asked is still recorded, charged and labelled as fast", async () => {
+  // An OpenAI project can default to Fast. The unknown model has no listed fast price, so it is charged at 2×.
+  const cases: [Task, string, string, number][] = [
+    ["cv_tailor", OPENAI, "priority", 12],
+    ["cover_letter", OPENAI, "fast", 12],
+    ["verify", OPENAI, "priority", 12],
+    ["cv_tailor", "gpt-7-unknown", "priority", 120],
+    ["cv_tailor", "gpt-7-unknown", "default", 60],
+    ["cover_letter", CLAUDE, "fast", 48],
+    ["job_match", CLAUDE, "fast", 48],
+    ["cv_tailor", "claude-unknown", "fast", 120],
+    ["cv_tailor", CLAUDE, "standard", 24],
+  ];
+  for (const [task, model, reported, cost] of cases) {
+    const label = `${task} ${model} ${reported}`;
+    const fast = reported === "fast" || reported === "priority";
+    route(task, model, false);
+    served = reported;
+    run("DELETE FROM ai_usage");
+    assert.equal((await call(task)).fast, fast, label);
+    assert.ok(!askedForFast(sent.at(-1)!), label);
+    assert.deepEqual({ ...usage()[0]! }, { task, model, fast: fast ? 1 : 0, cost_usd: cost, ok: 1 }, label);
+  }
+  for (const [model, reported] of [[OPENAI, "priority"], [OPENAI, "fast"], [CLAUDE, "fast"]] as const) {
+    route("cv_tailor", model, false);
+    route("cover_letter", model, false);
+    served = reported;
+    const cv = await tailorCv(jobId, { fast: false });
+    const next = await reviseCv(cv, [{ about: null, text: "Ran weekly inductions." }], { fast: false });
+    const letter = await writeCoverLetter(jobId, { fast: false });
+    for (const id of [cv, next, letter]) assert.equal(getDocument(id)!.content.fastMode, true, `${model} ${reported}`);
+  }
+});
+
+test("no call asks for fast mode when it is off, unsupported or not a document task", async () => {
   const cases: [Task, string, boolean, boolean | undefined][] = [
     ["cv_tailor", OPENAI, false, undefined],
     ["cv_tailor", OPENAI, true, false],
@@ -258,7 +292,10 @@ test("nothing is added to the request when fast mode is off, unsupported or not 
     run("DELETE FROM ai_usage");
     const result = await call(task, override);
     const { body, betas } = sent.at(-1)!;
-    assert.ok(!("service_tier" in body) && !("speed" in body), label);
+    assert.ok(!("speed" in body), label);
+    // Fast-capable OpenAI models name the standard tier, so a project that defaults to Fast can't apply it.
+    if (model === OPENAI) assert.equal(body.service_tier, "default", label);
+    else assert.ok(!("service_tier" in body), label);
     assert.ok(!betas.includes(FAST_BETA), label);
     assert.equal(result.fast, false, label);
     const { inputPerM, outputPerM } = modelInfo(model);
@@ -339,16 +376,31 @@ test("unticking a default-on toggle turns fast mode off for that run", async () 
   assert.equal(await revise([shown, ["fast", "cv"]]), true);
   assert.equal(await revise([]), true);
 
-  // Editing keeps the label, and documents written before it existed still save.
-  const saved = await saveDocumentAction(cv.id, JSON.stringify(cv.content), cv.updatedAt);
-  assert.ok(saved.ok);
-  assert.equal(getDocument(cv.id)!.content.fastMode, true);
-  const { fastMode: _, ...older } = cv.content;
-  assert.ok((await saveDocumentAction(cv.id, JSON.stringify(older), saved.revision)).ok);
-
   assert.ok(usage().every((u) => u.cost_usd === 0 && u.model === "mock"));
   assert.ok(usage().some((u) => u.fast === 1) && usage().some((u) => u.fast === 0));
   assert.equal(sent.length, 0, "mock mode makes no requests");
+});
+
+test("saving a document can't remove or fake how it was written", async () => {
+  process.env.JOBS_AI_PROVIDER = "mock";
+  for (const write of [tailorCv, writeCoverLetter]) {
+    for (const wroteFast of [true, false]) {
+      const id = await write(jobId, { fast: wroteFast });
+      const before = getDocument(id)!;
+      assert.equal(before.content.fastMode, wroteFast || undefined);
+      const { fastMode: _, ...stripped } = before.content;
+      let revision = before.updatedAt;
+      for (const [content, status] of [[stripped, undefined], [{ ...stripped, fastMode: !wroteFast }, undefined], [{ ...stripped, fastMode: !wroteFast }, "final"]] as const) {
+        const saved = await saveDocumentAction(id, JSON.stringify({ ...content, notes: ["Edited"] }), revision, status);
+        assert.ok(saved.ok, JSON.stringify(saved));
+        revision = saved.revision;
+        const after = getDocument(id)!;
+        assert.equal(after.content.fastMode, wroteFast || undefined, `${before.kind} written ${wroteFast ? "fast" : "at standard speed"}`);
+        assert.deepEqual(after.content.notes, ["Edited"], "the edit itself is saved");
+      }
+      assert.equal(getDocument(id)!.status, "final");
+    }
+  }
 });
 
 test("fastChoice distinguishes an unticked box from a form without one", () => {

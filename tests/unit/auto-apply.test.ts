@@ -929,6 +929,7 @@ test("writing and verification use the shared model path, with no release after 
     const schema = req.text.format.name;
     calls.push(schema);
     assert.doesNotMatch(req.input, /alex@example\.com|Alex Example/);
+    assert.equal(req.service_tier, "default", "background work opts out of fast mode, including a project default");
     const ids = [...String(req.input).matchAll(/<statement id="([^"]+)">/g)].map(m => m[1]);
     const verdicts = ids.map(id => ({ id, verdict: response === "flag" ? "overstated" : "supported", explanation: "Fixture" }));
     const data = schema === "tailored_cv"
@@ -945,7 +946,7 @@ test("writing and verification use the shared model path, with no release after 
   try {
     setSecret("openai_api_key", "sk-test-not-a-real-key");
     saveConfig(c => {
-      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false };
+      for (const task of ["cv_tailor", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: true };
     });
     configure();
     for (response of ["missing", "duplicate", "flag"]) {

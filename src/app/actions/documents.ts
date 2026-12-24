@@ -27,15 +27,12 @@ const verification = z.object({ deterministic: z.boolean(), aiModel: z.string().
 
 const clarifications = z.array(z.object({ id: z.string(), about: z.string().nullable(), text: z.string(), savedToProfile: z.boolean().optional() })).optional();
 
-const fastMode = z.boolean().optional();
-
 const DocSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("cv"),
     draft: z.number().int().positive().optional(),
     gaps: z.array(z.string()).optional(),
     clarifications,
-    fastMode,
     header,
     headline: statement,
     summary: statement,
@@ -60,7 +57,6 @@ const DocSchema = z.discriminatedUnion("kind", [
     signOff: z.string(),
     notes: z.array(z.string()),
     clarifications,
-    fastMode,
     verification,
   }),
 ]);
@@ -80,6 +76,8 @@ export async function saveDocumentAction(id: string, json: string, revision: str
   if (content.kind !== existing.kind || (status !== undefined && status !== "draft" && status !== "final")) {
     return { ok: false as const, message: "Invalid document or status." };
   }
+  // How the document was written isn't the editor's to change, so ignore what it sent.
+  content.fastMode = existing.content.fastMode;
   if (status === "final" && unresolvedFlags(content)) return { ok: false as const, message: "Resolve all errors before marking this document final." };
   const updated = updateDocument(id, content, status, revision);
   if (!updated) return conflict;

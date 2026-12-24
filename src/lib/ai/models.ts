@@ -84,8 +84,9 @@ export const DECISIONS_MODEL: ModelInfo = {
 
 /**
  * Custom model IDs known to support fast mode, all at twice their standard price. Matched exactly, so
- * fine-tuned models and unknown IDs never get the parameter. Claude Opus 5.6 is left out on purpose:
- * Anthropic offers its fast mode only through Google Cloud, and the Claude API rejects the request.
+ * fine-tuned models and unknown IDs are never asked to use it.
+ * Checked 2026-12-24: OpenAI pricing page; Anthropic fast mode guide. At that date Claude Opus 5.6 had
+ * fast mode only on Google Cloud, and the Claude API this app calls rejects it, so it is left out.
  */
 const CUSTOM_FAST_MODELS = new Map<string, Pick<FastMode, "beta">>([
   ["gpt-6.3-astra", {}],

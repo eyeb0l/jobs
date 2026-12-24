@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useFormStatus } from "react-dom";
 import { DOCUMENT_GENERATION_TASKS, MODELS, TASKS, fastModeCost, modelInfo, supportsFastMode, type Effort, type Task } from "@/lib/ai/models";
 import { Input, Select, cx } from "./ui";
 
@@ -14,6 +15,14 @@ export function ModelRoute({ task, model, effort, fast }: { task: Task; model: s
   const info = modelInfo(isCustom ? custom.trim() : selection);
   const supported = info.efforts.includes(preferred) ? preferred : "medium";
   const canUseFast = supportsFastMode(info.id, task);
+  const usesFast = canUseFast && wantsFast;
+  // Choices the current model can't use are remembered while comparing models, but not past a save.
+  // Otherwise switching back later would bring back an option that was saved as off.
+  const { pending } = useFormStatus();
+  if (pending && (preferred !== supported || wantsFast !== usesFast)) {
+    setPreferred(supported);
+    setWantsFast(usesFast);
+  }
   const label = TASKS[task].label;
 
   return (
@@ -45,7 +54,7 @@ export function ModelRoute({ task, model, effort, fast }: { task: Task; model: s
       )}
       {DOCUMENT_GENERATION_TASKS.has(task) && (
         <label className={cx("flex min-w-0 items-start gap-2.5 text-[0.88rem] sm:col-span-2 sm:col-start-2", !canUseFast && "text-muted")}>
-          <input type="checkbox" name={`fast_${task}`} checked={canUseFast && wantsFast} onChange={e => setWantsFast(e.target.checked)}
+          <input type="checkbox" name={`fast_${task}`} checked={usesFast} onChange={e => setWantsFast(e.target.checked)}
             disabled={!canUseFast} className="mt-0.5 h-4 w-4" aria-label={`Fast mode for ${label}`} aria-describedby={`fast-hint-${task}`} />
           <span className="min-w-0 wrap-anywhere">
             <span className="font-medium">Fast mode</span>

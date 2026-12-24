@@ -30,7 +30,7 @@ export interface StructuredResult<T> {
   data: T;
   model: string;
   provider: string;
-  /** Whether the call actually ran in fast mode. Providers can serve a fast request at standard speed. */
+  /** Whether the provider ran the call in fast mode, whatever was requested. */
   fast: boolean;
 }
 
@@ -54,7 +54,8 @@ export function monthSpendUsd(): number {
 
 function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, { fast = false, error }: { fast?: boolean; error?: string } = {}) {
   const info = modelInfo(model);
-  const rates = (fast && info.fastMode) || info;
+  // Fast mode costs twice the standard price on every model we know of, so assume that for one we don't.
+  const rates = !fast ? info : info.fastMode ?? { inputPerM: info.inputPerM * 2, outputPerM: info.outputPerM * 2 };
   const cost = (inTok * rates.inputPerM + outTok * rates.outputPerM) / 1_000_000;
   run(
     "INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, output_tokens, cost_usd, ok, error, fast) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -108,11 +109,12 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
         reasoning: { effort: route.effort as Effort },
         max_output_tokens: maxTokens,
         text: { format: zodTextFormat(req.schema as z.ZodType, req.schemaName) },
-        ...(useFast ? { service_tier: "fast" as const } : {}),
+        // Without a tier, OpenAI uses the project's default, which can itself be fast. So ask for standard explicitly.
+        ...(info.fastMode ? { service_tier: useFast ? ("fast" as const) : ("default" as const) } : {}),
       });
-      // OpenAI can downgrade a fast request to "default" and charges standard rates when it does.
+      // Charges follow the tier that served the call, which can differ from the one requested.
       const tier = response.service_tier;
-      const fast = useFast && (!tier || tier === "fast" || tier === "priority");
+      const fast = tier ? tier === "fast" || tier === "priority" : useFast;
       record(req.task, "openai", info.id, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, !!response.output_parsed, { fast });
       if (!response.output_parsed) throw new Error(`The model returned no usable output (status: ${response.status}).`);
       return { data: req.schema.parse(response.output_parsed), model: info.id, provider: "openai", fast };
@@ -142,8 +144,9 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
       ...(useFallback ? { fallbacks: "default" as const } : {}),
       ...(useFast ? { speed: "fast" as const } : {}),
     });
-    // A server-side fallback can run at standard speed even when the request asked for fast.
-    const fast = useFast && response.usage.speed !== "standard";
+    // Charges follow the speed that served the call. A server-side fallback can run at standard speed.
+    const { speed } = response.usage;
+    const fast = speed ? speed === "fast" : useFast;
     record(req.task, "anthropic", info.id, response.usage.input_tokens, response.usage.output_tokens, response.stop_reason !== "refusal", { fast });
     if (response.stop_reason === "refusal") throw new Error("The model declined this request.");
     if (response.stop_reason === "max_tokens") throw new Error("The model ran out of output tokens before finishing.");

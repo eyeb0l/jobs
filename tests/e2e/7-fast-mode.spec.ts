@@ -33,6 +33,8 @@ async function configure(page: Page, choices: Partial<Record<Task, Choice>>) {
   await save(page);
 }
 
+const effort = (page: Page, task: Task) => page.getByRole("combobox", { name: `Reasoning effort for ${task}`, exact: true });
+
 const defaults = { "Tailor CV": { model: "gpt-6.1-terra", fast: false }, "Write cover letter": { model: "gpt-6.1-terra", fast: false } };
 
 test("fast mode: settings offer it only where the task and model support it", async ({ page }, info) => {
@@ -104,6 +106,62 @@ test("fast mode: settings offer it only where the task and model support it", as
     await expect(toggle).not.toBeChecked();
   } finally {
     await configure(page, defaults);
+  }
+});
+
+test("fast mode: a saved unsupported model forgets the toggle without a reload", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings?tab=ai");
+  const cv = model(page, "Tailor CV");
+  const toggle = settingsToggle(page, "Tailor CV");
+  const level = effort(page, "Tailor CV");
+  const stored = async (id: string, saved: string, fast: boolean) => {
+    // A second tab reads the server's copy while this one stays open.
+    const other = await page.context().newPage();
+    await other.goto("/settings?tab=ai");
+    await expect(model(other, "Tailor CV")).toHaveValue(id);
+    await expect(effort(other, "Tailor CV")).toHaveValue(saved);
+    await expect(settingsToggle(other, "Tailor CV")).toBeChecked({ checked: fast });
+    await other.close();
+  };
+  try {
+    await cv.selectOption("gpt-6.1-terra");
+    await level.selectOption("high");
+    await toggle.check();
+    await save(page);
+    await expect(cv).toHaveValue("gpt-6.1-terra");
+    await expect(level).toHaveValue("high");
+    await expect(toggle).toBeChecked();
+    await stored("gpt-6.1-terra", "high", true);
+
+    // Comparing models without saving keeps the choice.
+    await cv.selectOption("claude-haiku-5-5");
+    await expect(toggle).not.toBeChecked();
+    await cv.selectOption("gpt-6.1-terra");
+    await expect(toggle).toBeChecked();
+
+    await cv.selectOption("claude-haiku-5-5");
+    await save(page);
+    await stored("claude-haiku-5-5", "high", false);
+    await cv.selectOption("gpt-6.1-terra");
+    await expect(toggle).toBeEnabled();
+    await expect(toggle).not.toBeChecked();
+    await expect(level).toHaveValue("high");
+
+    // The same when the saved values don't change: trying fast mode, then saving Haiku again.
+    await toggle.check();
+    await level.selectOption("none");
+    await cv.selectOption("claude-haiku-5-5");
+    await level.selectOption("high");
+    await save(page);
+    await cv.selectOption("gpt-6.1-terra");
+    await expect(toggle).not.toBeChecked();
+    await save(page);
+    await stored("gpt-6.1-terra", "high", false);
+  } finally {
+    await configure(page, defaults);
+    await effort(page, "Tailor CV").selectOption("medium");
+    await save(page);
   }
 });
 
