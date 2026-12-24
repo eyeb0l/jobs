@@ -10,7 +10,7 @@ pnpm exec playwright install chromium   # no-op on squiggle (browser already pre
 ## Unit tests, typecheck, build
 
 ```sh
-pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, quick screening, location rules, prescoring, parsing, crypto
+pnpm test        # node:test: verification rules, general CV export grounding, form-filling rules, quick screening, location and relocation rules, prescoring, parsing, crypto
 pnpm typecheck
 pnpm build       # writes .next/ — does not touch the production .next-prod/
 ```
@@ -207,6 +207,16 @@ For a read-only live check, run the following after the build. This sends the te
 ```sh
 E2E_BUILT=1 E2E_PORT=43952 E2E_NI_LIVE=1 E2E_ARTIFACT_DIR=artifacts/ni-live pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NI sources:'
 ```
+
+### Relocation (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/relocation.test.ts tests/unit/location.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3512 E2E_ARTIFACT_DIR=artifacts/relocation pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|relocat'
+```
+
+The unit tests intercept every request, so Adzuna, Reed and the AI providers are never contacted. They cover place matching and namesakes, remote jobs limited to a country, advert wording about help with relocating, search limits, overlapping searches, Reed detail limits, partial failures, the location filter, prompt contents, cover-letter citations and their stored evidence, and which form questions are answered or left. The browser test sets preferences on the profile, checks the searched places in Settings, filters `/jobs`, and writes a cover letter that cites the preferences, can be marked final and keeps its evidence after the profile changes. Its fixture requires the managed test database and mock AI, and it removes its jobs and preferences afterwards. Inspect `artifacts/relocation/screens/desktop-chromium-relocation-{profile,profile-local,sources,jobs,jobs-filtered,job,letter}{,-mobile}.png` (1440 and 390 pixels) and `browser-health.json`.
 
 ### Live sources (opt-in, real network)
 

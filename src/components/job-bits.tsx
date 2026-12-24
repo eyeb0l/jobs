@@ -3,6 +3,7 @@ import Link from "next/link";
 import { fetchNowAction } from "@/app/actions/jobs";
 import { jobHref, withJobList } from "@/lib/job-search";
 import type { Job } from "@/lib/jobs";
+import { detectsRelocationSupport, needsMove, type JobLocation } from "@/lib/location";
 import { SOURCE_LABELS } from "@/lib/sources";
 import { formatGBP, relativeDays } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
@@ -37,8 +38,21 @@ export function JobActions({ from }: { from: string }) {
   );
 }
 
+/** Nothing for a job they could do from home, so the list stays quiet unless a move is involved. */
+export function RelocationBadges({ place, description }: { place: JobLocation; description: string }) {
+  if (!needsMove(place)) return null;
+  return (
+    <>
+      {place.relocation === "target"
+        ? <Badge tone="accent" title={place.target ? `In ${place.target}, one of your relocation places` : undefined}>Relocation · target</Badge>
+        : <Badge title="Outside the area you can work in now">Relocation</Badge>}
+      {detectsRelocationSupport(description) && <Badge tone="good" title="The advert mentions help with relocating">Relocation support</Badge>}
+    </>
+  );
+}
+
 /** `bulk` adds a checkbox for bulk apply, or matching space on a recruiter call with no advert. */
-export function JobRow({ job, rankShift, from, bulk }: { job: Job; rankShift?: number; from: string; bulk?: { hasCv: boolean } }) {
+export function JobRow({ job, place, rankShift, from, bulk }: { job: Job; place: JobLocation; rankShift?: number; from: string; bulk?: { hasCv: boolean } }) {
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
   const workMode = REMOTE_LABEL[job.remote];
@@ -61,6 +75,7 @@ export function JobRow({ job, rankShift, from, bulk }: { job: Job; rankShift?: n
         {job.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{job.location}</span>}
         {workMode && !job.location?.toLowerCase().includes(workMode.toLowerCase()) && <span>{workMode}</span>}
         {salary && <span className="font-medium text-ink-2">{salary}</span>}
+        <RelocationBadges place={place} description={job.description} />
         {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}
         {job.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
         {job.triage === "dismissed" && <Badge>Dismissed</Badge>}

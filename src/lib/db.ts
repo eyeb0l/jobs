@@ -266,6 +266,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
   CREATE INDEX IF NOT EXISTS bulk_apply_job ON bulk_apply_items(job_id);
   CREATE INDEX IF NOT EXISTS bulk_apply_document ON bulk_apply_items(document_id);
   `,
+  /* 12: the relocation place whose job board search found an advert, and every place a remote role is
+     limited to as a JSON array, since its location text may list only the first few (see location.ts) */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+    for (const name of ["found_near", "remote_regions"]) {
+      if (!cols.some(c => c.name === name)) db.exec(`ALTER TABLE jobs ADD COLUMN ${name} TEXT`);
+    }
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { MIN_PASSPHRASE, requireAuth } from "@/lib/auth";
 import { changePassphraseAction } from "@/app/actions/auth";
 import { revokeExtensionTokenAction, saveAiAction, setExtensionAutofillAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
@@ -12,9 +13,13 @@ import { DECISION_TASKS, DECISIONS_MODEL, TASKS, type DecisionTask, type Task } 
 import { listApiTokens } from "@/lib/api-tokens";
 import { all } from "@/lib/db";
 import { dataDir, isMockAI, keyFile } from "@/lib/env";
+import { isAnywhere, isNI, ukSearchCities } from "@/lib/places";
+import { getProfile } from "@/lib/profile";
 import { getConfig, secretHint } from "@/lib/settings";
 import { recentRuns, searchKeywords, SOURCE_LABELS } from "@/lib/sources";
+import { MAX_RELOCATION_SEARCHES, boardPlan } from "@/lib/sources/plan";
 import { formatDate, relativeDays } from "@/lib/text";
+import { relocationMode } from "@/lib/types";
 
 export const metadata = { title: "Settings" };
 
@@ -60,6 +65,45 @@ function KeyField({ name, label, hint, placeholder }: { name: Parameters<typeof 
   );
 }
 
+const RELOCATION_PREFERENCES = "/profile?tab=preferences#relocation";
+
+/** Where Adzuna and Reed look, worked out from the saved settings and profile. */
+function SearchedPlaces({ keywords }: { keywords: string[] }) {
+  const { search, sources } = getConfig();
+  const profile = getProfile();
+  const moving = relocationMode(profile) !== "no";
+  const { searches, outsideUK, unrecognised, overLimit } = boardPlan(keywords, search, profile);
+  const extra = searches.filter(s => s.relocation);
+  const named = profile.relocationLocations.filter(place => !isAnywhere(place));
+  const notes = !moving ? ["You’re staying local, so only this area is searched."]
+    : !search.includeRelocationLocations ? ["Searching your relocation places is off, so only this area is searched."]
+    : [
+        !named.length && "You’d move anywhere, so there are no particular places to search. Add some to find jobs there.",
+        extra.length > 0 && extra[0]!.keywords.length < searches[0]!.keywords.length &&
+          `Relocation places use ${extra[0]!.keywords.length === 1 ? "your first keyword" : `your first ${extra[0]!.keywords.length} keywords`}.`,
+        overLimit.length > 0 && `Not searched: ${overLimit.join(", ")}. Each fetch covers up to ${MAX_RELOCATION_SEARCHES} extra places, so put the ones that matter most first.`,
+        outsideUK.length > 0 && `Not searched: ${outsideUK.join(", ")}. These boards only cover the UK here. Company career boards can still find jobs there.`,
+        unrecognised.length > 0 && `Not searched: ${unrecognised.join(", ")}. We couldn’t tell whether ${unrecognised.length === 1 ? "it’s" : "they’re"} in the UK. For a UK town, add its county, such as “Ludlow, Shropshire”.`,
+      ].filter(note => note !== false);
+  return (
+    <Card className="px-4 py-3.5 text-[0.9rem]">
+      <h3 id="searched-places" className="font-medium">Places Adzuna and Reed search</h3>
+      <ul aria-labelledby="searched-places" className="mt-2 flex flex-wrap gap-2">
+        {searches.map(({ location, relocation }) => (
+          <li key={location}>
+            <Badge tone={relocation ? "accent" : "outline"}>
+              {location} · {!relocation ? "home" : relocation.toLowerCase().startsWith(location.toLowerCase()) ? "relocation" : `relocation, for ${relocation}`}
+            </Badge>
+          </li>
+        ))}
+      </ul>
+      {notes.map(note => <p key={note} className="mt-2 text-muted">{note}</p>)}
+      {!sources.adzuna.enabled && !sources.reed.enabled && <p className="mt-2 text-muted">Both boards are off. Turn one on under UK job boards to start searching.</p>}
+      <Link href={RELOCATION_PREFERENCES} className="mt-2 inline-block font-medium text-accent hover:underline">{moving ? "Edit relocation places" : "Change this in your profile"}</Link>
+    </Card>
+  );
+}
+
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   await requireAuth();
   const { tab: requested } = await searchParams;
@@ -73,6 +117,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const spend = tab === "ai" ? monthSpendUsd() : 0;
   const runs = tab === "sources" ? recentRuns(6) : [];
   const effectiveKeywords = tab === "sources" ? searchKeywords() : [];
+  const profile = getProfile();
+  const targets = relocationMode(profile) === "no" ? [] : profile.relocationLocations.filter(place => !isAnywhere(place));
+  const beyondNI = targets.some(place => !isNI(place));
+  const beyondUK = targets.some(place => !ukSearchCities(place).length);
 
   return (
     <div className="pb-16">
@@ -206,10 +254,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                     <Field label="Search keywords" htmlFor="keywords" hint={`Up to 8, one per line. Searches use the first 6. Leave blank to use your target roles or CV.${effectiveKeywords.length ? ` Current search includes ${effectiveKeywords.join(", ")}.` : ""}`} className="sm:col-span-2">
                       <Textarea id="keywords" name="keywords" rows={3} defaultValue={c.search.keywords.join("\n")} />
                     </Field>
-                    <Field label="Search around" htmlFor="location" hint="Used by Adzuna and Reed.">
+                    <Field label="Search around" htmlFor="location" hint="Your home area. Used by Adzuna and Reed.">
                       <Input id="location" name="location" defaultValue={c.search.location} />
                     </Field>
-                    <Field label="Radius (miles)" htmlFor="radiusMiles" hint="0–200">
+                    <Field label="Radius (miles)" htmlFor="radiusMiles" hint="0–200. Applies to every place searched.">
                       <Input id="radiusMiles" name="radiusMiles" type="number" required min={0} max={200} step="1" inputMode="numeric" defaultValue={c.search.radiusMiles} />
                     </Field>
                     <Field label="Ignore listings older than (days)" htmlFor="maxAgeDays" hint="1–90">
@@ -218,11 +266,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   </div>
                   <div className="mt-5 grid gap-4">
                     <Toggle name="includeRemote" label="Include remote jobs open to UK residents" defaultChecked={c.search.includeRemote} />
-                    <Toggle name="includeROI" label="Include jobs in the Republic of Ireland" hint="For cross-border commutes, e.g. Dundalk or Dublin." defaultChecked={c.search.includeROI} />
+                    <Toggle name="includeROI" label="Include jobs in the Republic of Ireland" hint={`For cross-border commutes, e.g. Dundalk or Dublin.${beyondUK ? " Jobs in your relocation places are kept either way." : ""}`} defaultChecked={c.search.includeROI} />
+                    <Toggle name="includeRelocationLocations" label="Search my relocation places too" hint={`Adzuna and Reed also search up to ${MAX_RELOCATION_SEARCHES} UK places you’d move to. This makes no difference while you’re staying local.`} defaultChecked={c.search.includeRelocationLocations} />
+                    <SearchedPlaces keywords={effectiveKeywords} />
                   </div>
                 </Section>
 
-                <Section id="ni" title="Northern Ireland" description="No API keys needed. These sources cover the whole region, regardless of your search radius." className="border-t border-line">
+                <Section id="ni" title="Northern Ireland" description={`No API keys needed. These sources cover the whole region, regardless of your search radius.${beyondNI ? " For your relocation places outside Northern Ireland, use the UK job boards and company career boards below." : ""}`} className="border-t border-line">
                   <div className="grid gap-4">
                     <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Sends your search keywords to JobApplyNI. Checks the first page for each term and opens up to 12 new adverts per fetch." defaultChecked={c.sources.jobapplyni.enabled} />
                     <Toggle name="nics" label={SOURCE_LABELS.nics} hint="Matches vacancies locally. Open the advert for the candidate information booklet." defaultChecked={c.sources.nics.enabled} />
@@ -257,7 +307,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   </div>
                 </Section>
 
-                <Section id="remote" title="Remote job boards" description="Only remote roles open to UK residents are kept." className="border-t border-line">
+                <Section id="remote" title="Remote job boards" description={`Only remote roles open to UK residents${beyondUK ? ", or limited to one of your relocation places," : ""} are kept.`} className="border-t border-line">
                   <div className="grid gap-4">
                     <Toggle name="remotive" label="Remotive" hint="Polled at most every 6 hours, as their terms ask. Listings link back to Remotive." defaultChecked={c.sources.remotive.enabled} />
                     <Toggle name="himalayas" label="Himalayas" defaultChecked={c.sources.himalayas.enabled} />

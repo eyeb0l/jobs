@@ -55,6 +55,8 @@ export const ConfigSchema = z.object({
     .object({
       keywords: z.array(z.string()).default([]),
       location: z.string().default("Belfast"),
+      /** Adzuna and Reed also search the UK relocation places in the profile. Does nothing until there are some. */
+      includeRelocationLocations: z.boolean().default(true),
       radiusMiles: z.number().int().min(0).max(200).default(30),
       includeRemote: z.boolean().default(true),
       includeROI: z.boolean().default(false),

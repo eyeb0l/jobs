@@ -165,6 +165,27 @@ test("both boards share a fit-ordered queue, constrained by the browser's site p
   assert.equal(claim().site, "NIJobs");
 });
 
+test("a job that refuses relocation help someone requires is left for them", async () => {
+  const moving = { ...getProfile(), relocation: "open" as const, relocationLocations: ["Edinburgh"] };
+  const reason = async (relocationSupport: "required" | "preferred", location: string, line: string) => {
+    db().exec("DELETE FROM jobs");
+    saveProfile({ ...moving, relocationSupport });
+    return candidateFor(await save(url, `${advert} ${line}`, { location }), inputs())!.reason;
+  };
+  configure("check");
+  const refusal = "We cannot offer relocation support.";
+  assert.equal(await reason("required", "Edinburgh", refusal), "Refuses the relocation help you need.");
+  for (const line of ["Relocation is not provided.", "No relocation available.", "Relocation will not be funded.", "Relocation expenses must be paid by you.",
+    "We cannot provide financial assistance to relocate.", "We are unable to help you relocate.", "We do not offer support to relocate."]) {
+    assert.equal(await reason("required", "Edinburgh", line), "Refuses the relocation help you need.", line);
+    assert.equal(await reason("required", "Edinburgh", `We offer a relocation package to directors. ${line}`), "Refuses the relocation help you need.", line);
+  }
+  assert.equal(await reason("required", "Edinburgh", "You must already live in Scotland. Relocation is not possible."), null, "having to live nearby isn't about who pays");
+  assert.equal(await reason("preferred", "Edinburgh", refusal), null);
+  assert.equal(await reason("required", "Edinburgh", "A relocation package is available."), null);
+  assert.equal(await reason("required", "Belfast", refusal), null, "no move, so no help needed");
+});
+
 test("revoked access holds a ready packet without blocking the other site, while a one-off filter preserves it", async () => {
   await save(finder);
   configure("send", { sites: ["NIJobs", "NIJobFinder"] });

@@ -19,7 +19,9 @@ const vacancy = { source: "manual", externalId: null, url: null, title: "Analyst
 const meta = { prescore: 75, locationOk: true, filterReason: null, coverLetterRequested: null };
 
 test("job filters and return links preserve literal special characters and stay on known lists", () => {
-  const search = jobSearch({ view: "saved", q: "  C++ & C# ", source: "manual", min: "70", sort: "recent", page: "3" });
+  const search = jobSearch({ view: "saved", q: "  C++ & C# ", source: "manual", location: "relocation", min: "70", sort: "recent", page: "3" });
+  assert.equal(search.location, "relocation");
+  assert.equal(jobSearch({ location: "elsewhere" }).location, undefined);
   const from = jobsHref(search);
   assert.deepEqual(jobSearch(Object.fromEntries(new URL(from, "https://jobs.test").searchParams)), search);
   const detail = new URL(jobHref("id", from), "https://jobs.test");

@@ -19,11 +19,11 @@ When you highlight an advert, identity fields are filled only from headings and 
 On the application form, click the extension and choose **Fill this application**.
 
 1. Pick the job you're applying for. It is preselected when the form's page is the saved advert, the advert's `/apply` page, or the job's apply link.
-2. Press **Prepare answers**. Contact details (name, email, phone, town, postcode, country, links), right to work, sponsorship, driving licence, relocation, notice period and your current role come from your profile by code, with no AI. A cover-letter box gets this job's cover letter. Open questions are answered by your **form-answer** model from your CV facts only. Each answer cites its facts and goes through the same checks as generated documents.
+2. Press **Prepare answers**. Contact details (name, email, phone, town, postcode, country, links), right to work, sponsorship, driving licence, plain questions about relocating, notice period and your current role come from your profile by code, with no AI. A cover-letter box gets this job's cover letter. Open questions are answered by your **form-answer** model from your CV facts only. Each answer cites its facts and goes through the same checks as generated documents.
 3. Check each answer. You can edit it, untick it, or type answers for the fields left for you. Answers with errors (for example an uncited claim, or one longer than the box allows) start unticked. Closing the popup keeps the answers for that tab.
 4. Press **Fill**. This fills only the ticked fields. Attach your CV and submit the form yourself.
 
-Equal-opportunities and monitoring questions, date and place of birth, convictions, salary expectations, identity numbers, other people's details (emergency contacts, referees, managers), right to work in countries other than the UK, and consent or declaration boxes are always left for you. File uploads and custom drop-downs that aren't real form controls are not filled. A form embedded from another site (in an iframe) may not be readable. The popup then offers to open it on its own page.
+Equal-opportunities and monitoring questions, date and place of birth, convictions, salary expectations, identity numbers, other people's details (emergency contacts, referees, managers), right to work in countries other than the UK, and consent or declaration boxes are always left for you. So is any question about relocating that adds a condition, deadline, place or cost. File uploads and custom drop-downs that aren't real form controls are not filled. A form embedded from another site (in an iframe) may not be readable. The popup then offers to open it on its own page.
 
 ## Auto-apply
 

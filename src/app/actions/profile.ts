@@ -5,6 +5,7 @@ import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { MAX_UPLOAD_BYTES, extractText, parseCvText } from "@/lib/cv/parse";
 import { tx } from "@/lib/db";
+import { parsePlaces } from "@/lib/places";
 import { cvRevision, getCv, getProfile, registrationRevision, saveCv, saveCvUpload, saveParseReport, saveProfile } from "@/lib/profile";
 import { parseSalary } from "@/lib/text";
 import { CvSchema, ProfessionalRegistrationsSchema, cvIsEmpty, type Profile } from "@/lib/types";
@@ -51,13 +52,20 @@ export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<
     }
     const targetTitles = lines(fd.get("targetTitles"));
     if (targetTitles.length > 12) return { ok: false, message: "Enter up to 12 target roles.", at: Date.now() };
+    const relocationLocations = parsePlaces(text(fd, "relocationLocations"));
+    if (relocationLocations.length > 20 || relocationLocations.some(place => place.length > 80)) {
+      return { ok: false, message: "Enter up to 20 places you’d move to, one per line, each 80 characters or fewer.", at: Date.now() };
+    }
     patch = {
       targetTitles,
       seniority: text(fd, "seniority"),
       workModes: fd.getAll("workModes").map(String) as Profile["workModes"],
       locations: String(fd.get("locations") ?? "").split("\n").map((s) => s.trim()).filter(Boolean),
       maxCommuteMiles: distance ? Number(distance) : null,
-      willingToRelocate: fd.get("willingToRelocate") === "on",
+      relocation: text(fd, "relocation") as Profile["relocation"],
+      relocationLocations,
+      relocationSupport: text(fd, "relocationSupport") as Profile["relocationSupport"],
+      relocationTimeline: text(fd, "relocationTimeline").slice(0, 200),
       contractTypes: fd.getAll("contractTypes").map(String) as Profile["contractTypes"],
       excludeKeywords: lines(fd.get("excludeKeywords")),
       goals: text(fd, "goals"),

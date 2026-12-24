@@ -91,6 +91,8 @@ export interface CoverLetter {
   notes: string[];
   /** What the candidate had told the writer for this job when the letter was written. */
   clarifications?: Clarification[];
+  /** The relocation preferences the writer was given, word for word. Only set when the job means a move they'd make. */
+  relocationEvidence?: string;
   /** The writer ran in fast mode. */
   fastMode?: boolean;
   verification: VerificationMeta;
@@ -104,6 +106,14 @@ export interface VerificationMeta {
 }
 
 export type DocContent = TailoredCv | CoverLetter;
+
+/** An edited letter keeps the evidence it was written from, whatever the editor sent back. */
+export function keepEvidence(edited: DocContent, saved: DocContent): DocContent {
+  if (edited.kind !== "cover_letter") return edited;
+  const { relocationEvidence: _, ...letter } = edited;
+  const evidence = saved.kind === "cover_letter" ? saved.relocationEvidence : undefined;
+  return evidence ? { ...letter, relocationEvidence: evidence } : letter;
+}
 
 export function statementsOf(doc: DocContent): Statement[] {
   if (doc.kind === "cover_letter") return doc.paragraphs;

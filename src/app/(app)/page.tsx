@@ -7,7 +7,7 @@ import { aiStatus } from "@/lib/ai/client";
 import { applicationStats, recentEvents, upcomingActions } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
 import { jobHref } from "@/lib/job-search";
-import { jobCounts, listJobs } from "@/lib/jobs";
+import { jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
 import { lastRun } from "@/lib/sources";
@@ -134,6 +134,7 @@ export default async function Dashboard() {
   const counts = jobCounts();
   const stats = applicationStats();
   const top = listJobs({ view: "new", limit: 5, closingFrom: ukDayStart() });
+  const placeOf = jobPlacer();
   const actions = upcomingActions();
   const events = recentEvents(6);
   const ai = aiStatus();
@@ -183,7 +184,7 @@ export default async function Dashboard() {
             <TriageList empty={!top.length}>
               {top.length ? (
                 <ul className="panel divide-y divide-line">
-                  {top.map(job => <JobRow key={job.id} job={job} from="/" />)}
+                  {top.map(job => <JobRow key={job.id} job={job} place={placeOf(job)} from="/" />)}
                 </ul>
               ) : counts.new ? (
                 <EmptyState title="All new jobs are past their closing date"
