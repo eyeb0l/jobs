@@ -10,6 +10,7 @@ import { TriageList } from "@/components/triage";
 import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
+import { duplicateGroups } from "@/lib/duplicate-review";
 import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
 import { countJobs, jobCounts, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
@@ -81,6 +82,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const search = { ...requested, page };
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
+  const duplicates = duplicateGroups().length;
   const last = lastRun();
   const canScore = aiAvailable("job_match");
   const clear = jobsHref({ view, sort });
@@ -114,6 +116,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         <Link href="/jobs/skipped" aria-label="Review skipped vacancies" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
           <span className="sm:hidden">Skipped vacancies</span><span className="hidden sm:inline">Review skipped vacancies</span>
         </Link>
+        {duplicates > 0 && (
+          <Link href="/jobs/duplicates" aria-label={`Review possible duplicates (${duplicates})`} className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
+            <span className="sm:hidden">Duplicates ({duplicates})</span><span className="hidden sm:inline">Review possible duplicates ({duplicates})</span>
+          </Link>
+        )}
         {canScore && counts.unscored > 0 && (
           <details className="text-muted open:basis-full">
             <summary className="min-h-10 w-fit py-2.5 font-medium text-ink-2">Assess in bulk ({counts.unscored} ready)</summary>

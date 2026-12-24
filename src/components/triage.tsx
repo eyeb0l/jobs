@@ -3,13 +3,15 @@
 import { Bookmark, BookmarkCheck, RotateCcw, Undo2, X } from "lucide-react";
 import { useActionState, useState, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
-import { changeTriageAction } from "@/app/actions/jobs";
+import { changeTriageAction, type TriageResult } from "@/app/actions/jobs";
 import type { Triage } from "@/lib/types";
 import { Spinner } from "./forms";
-import { cx } from "./ui";
+import { Button, cx } from "./ui";
 
-export function TriageList({ children, empty }: { children: ReactNode; empty: boolean }) {
-  const [result, action, pending] = useActionState(changeTriageAction, null);
+export function TriageList({ children, empty, change = changeTriageAction }: {
+  children: ReactNode; empty: boolean; change?: (previous: TriageResult, fd: FormData) => Promise<TriageResult>;
+}) {
+  const [result, action, pending] = useActionState(change, null);
   const [hidden, setHidden] = useState(false);
   return (
     <form action={action} onSubmit={() => setHidden(false)}>
@@ -31,6 +33,17 @@ export function TriageList({ children, empty }: { children: ReactNode; empty: bo
         </div>
       )}
     </form>
+  );
+}
+
+/** Submits one change of the list around it, and shows progress only on the button you pressed. */
+export function ChangeButton({ name, value, label, children }: { name: string; value: string; label: string; children: ReactNode }) {
+  const { pending, data } = useFormStatus();
+  const busy = data?.get(name) === value;
+  return (
+    <Button type="submit" size="sm" name={name} value={value} aria-label={label} disabled={pending} aria-busy={busy} className="shrink-0">
+      {busy ? <Spinner /> : <X size={15} aria-hidden />} {children}
+    </Button>
   );
 }
 

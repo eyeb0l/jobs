@@ -18,7 +18,8 @@ src/
     capture.ts    add-a-job from a page captured by the browser extension
     auto-apply/   NIJobs and NIJobFinder eligibility, attempt history, documents and submission grants
     autofill.ts   application-form answers for the extension (profile by code, open questions grounded)
-    api-tokens.ts per-browser extension tokens          job-url.ts  canonical advert URLs (dedupe)
+    api-tokens.ts per-browser extension tokens          job-url.ts  canonical advert URLs, board and advert number
+    dedupe.ts     shared rules for "is this the same vacancy?"    duplicate-review.ts  groups, best copy, safe dismissal
     scheduler.ts  periodic fetch (instrumentation.ts)
 extension/        Chrome MV3 extension (plain JS, no build step), served zipped at /api/extension/download
 ```
@@ -60,6 +61,22 @@ Submitted copies and briefing results are sealed per job. A briefing is reused f
 
 **Quick screen (optional, off by default; `matching/screen.ts`).** With Settings → "Screen every new job first with OpenAI Decisions" on and an OpenAI key saved, each fetch screens up to `ai.screen.maxPerRun` new jobs with `decide()` (`ai/client.ts`). That calls `/v1/decisions` with `gpt-6-luna` (about $0.10 per million input tokens; output isn't charged). It asks two typed questions against the same preferences and fact base the assessment sees: a `score` over the five fit bands, which are described with the same wishlist rubric, and a hard-blocker `predicate`. The screen score is the probability-weighted midpoint of the bands, so it sits on the same 0–100 scale as the fit score. Auto-assessment then takes screened jobs at or above `ai.screen.minScore` whose hard-blocker probability is below 0.8, best first. Jobs whose screen failed fall back to the prescore threshold. The endpoint returns probabilities only, with no reasons and no citations, so it is never used for anything written or anything that must be grounded. The full assessment still explains every fit. Screen results are sealed like assessments (`job.screen:<id>`). `pnpm eval:screening` checks how well the screen separates saved or applied jobs from dismissed ones (see TESTING.md).
 
+## Duplicate listings
+
+`dedupe.ts` compares two listings for fetching, capture, the duplicate review and auto-apply. `compareListings` returns one of three answers:
+
+- **duplicate**: importing returns the stored job unchanged and doesn't add a copy.
+- **possible**: both are stored and shown for review.
+- **distinct**: both are stored and nothing is shown.
+
+**Links.** `jobListing` (`job-url.ts`) reads the board and advert number from LinkedIn, Indeed, Greenhouse, Lever, Ashby, Reed, Adzuna, JobApplyNI, HSCNI, NICS, NIJobs and NIJobFinder links, including application pages and embedded Greenhouse and Ashby forms. Either listing's advert link can match the other's application link. An application page with no advert number only supports a match, since employers share them between vacancies. This identity never authorises navigation: auto-apply still uses the stricter `directListing`, and a rejected NIJobFinder link keeps its query.
+
+**Details.** Without a shared advert link, the employer and role must match, with compatible places, contracts, hours and contract lengths. Different labelled references mean distinct vacancies and equal ones mean a duplicate at any age. Otherwise the adverts' three-word sequences are compared. At least 12 must match, covering 70% of the longer text, or 80% of a snippet that the longer text contains. The minimum stops short boilerplate from matching. Matching text more than 60 days apart is only a possible duplicate. Listings with too little text to compare count as duplicates only if they were added within 60 days and both or neither give a place. HSCNI, NICS and JobApplyNI posts with different numbers on the same board are always distinct. Copies on NIJobs and NIJobFinder with different headings are kept for review, because auto-apply checks them against each other.
+
+Pasted adverts without a link go through the same check. Recruiter introductions with no advert don't.
+
+**Review.** `/jobs/duplicates` groups the copies in your lists, and a job's page shows its own. Every copy in a group must match every other. The suggested copy is the first to win on: tracked or possibly sent, drafted documents, full advert, assessed fit, score, saved, most details, added first. Dismissing extras is one transaction that checks each job is unchanged and has no application or possible submission. Otherwise nothing changes. Undo restores them together. Nothing is merged or deleted.
+
 ## Data model (SQLite)
 
 `auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
@@ -70,9 +87,9 @@ Submitted copies and briefing results are sealed per job. A briefing is reused f
 
 **Selection.** `eligibility.ts` considers untracked saved adverts, highest full fit score first. The default requires a score above 80. A quick screen, keyword score or adaptive rank cannot qualify. `jobs.match_basis` binds a full assessment to the original advert URL, text, preferences and CV facts. Older scores need reassessment. Exclusions include closed or incomplete adverts, external destinations, skipped-vacancy review records, hard blockers, location or keyword exclusions, existing final documents and applications for the same site and listing number. NIJobs keeps its existing numeric keys. NIJobFinder uses `nijobfinder:<id>` so its numbers cannot collide with NIJobs history.
 
-**Possible duplicates.** Capture still uses the 45-day employer and title fingerprint. Auto-apply separately checks retained vacancies in Applications (including preparation) and attempts in `sending`, `unknown` or `sent`, regardless of age, source or selected sites. A saved copy or a dry check alone gives no evidence of submission. Only one attempt can run at a time. The queue rechecks the history before each sensitive step, including the final grant, so a new tracker entry can stop work already in progress.
+**Possible duplicates.** Auto-apply uses the rules in [Duplicate listings](#duplicate-listings) but needs stronger evidence. It checks retained vacancies in Applications (including preparation) and attempts in `sending`, `unknown` or `sent`, regardless of age, source or selected sites. A saved copy or a dry check alone gives no evidence of submission. Only one attempt can run at a time. The queue rechecks the history before each sensitive step, including the final grant, so a new tracker entry can stop work already in progress.
 
-Matching requires the same normalised employer and role, compatible locations, hours and contract types, and corroboration. When both adverts give a labelled reference, it must match. Otherwise at least 12 distinct three-word sequences must match and cover at least 70% of each description’s sequences. The saved listing links to the possible match for manual review. Jobs neither merges the records nor infers an application. Changing the URL on a job with a possible submission also blocks a new attempt. After deletion only the original listing key remains available for duplicate checks.
+The employer, role, places, hours and contract types must be compatible as above. When both adverts give a labelled reference, it must match. Otherwise the text must pass the same overlap test. Missing or merely similar text never holds an application, and neither a shared link nor the 60-day limit is considered. The saved listing links to the possible match for manual review. Jobs neither merges the records nor infers an application. Changing the URL on a job with a possible submission also blocks a new attempt. After deletion only the original listing key remains available for duplicate checks.
 
 **Browser.** A Manifest V3 worker checks one job per two-minute alarm while Chrome is running. It opens its own inactive tab and injects only in the top frame. The advert must match the listing number, employer, title and normalised advert text. The numeric URL and longer named URL identify the same vacancy on each board. The canonical link and structured advert URL must agree with the listing number.
 

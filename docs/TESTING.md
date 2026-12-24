@@ -72,6 +72,18 @@ The consent tests add declarations inside and beside the form and change the ter
 
 Inspect `artifacts/nijobs/screens/desktop-chromium-{auto-apply,finder}-*.png`, including the narrow dark views, the NIJobFinder test's `mobile-sites.png` and the per-test `browser-health.json` and `extension-browser-health.json`. The full suite also covers the settings tab on Pixel 7. For live read-only checks use [Check forms only](../extension/README.md#auto-apply) on a saved, assessed listing. This stops on the advert for Smart Apply. Saving or reassessing a real advert may itself use AI credit.
 
+### Duplicate listings (no spend)
+
+The unit tests cover link identity for each board, text and snippet matching, references, the 60-day window, protected records and stale or partly invalid dismissals. Run them with the auto-apply tests, which share the matching rules.
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/dedupe.test.ts tests/unit/auto-apply.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3511 E2E_ARTIFACT_DIR=artifacts/dedupe pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|dedupe:|cross-board duplicate review|browser extension:'
+```
+
+`7-dedupe.spec.ts` seeds synthetic listings in the managed test database and removes them afterwards. It dismisses single and extra copies, undoes both, starts tracking a job in another tab before dismissing it, and pastes an advert that is already stored. Inspect `artifacts/dedupe/screens/desktop-chromium-duplicate*.png`, taken at 1440 and 390 pixels in light and dark, and each test’s `browser-health.json`.
+
 ### Search, editing and mobile usability (no spend)
 
 Use a free port and the matching isolated data directory. The first-run test supplies the profile used by the editor checks. The focused suite runs at desktop, 393px and 320px widths in headless Chromium, including a dark-mode check.

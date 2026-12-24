@@ -1,0 +1,166 @@
+import "server-only";
+import { all, db, get, tx } from "./db";
+import { byRole, compareListings, employerKey, worthComparing, type Listing } from "./dedupe";
+import { linkKey } from "./job-url";
+import { changeTriage, getJob, HAS_VACANCY, jobsById, matchingJobs, type Job } from "./jobs";
+import type { Triage } from "./types";
+
+/** `held` copies have an application, or one that may have been sent. The review never dismisses them. */
+export type Copy = Job & { held: boolean; documents: number };
+
+export interface DuplicateGroup {
+  keep: Copy;
+  /** Why this copy is suggested, compared with the next best. */
+  reason: string;
+  extras: Copy[];
+  /** Some copies differ in ways that need a person to check. */
+  uncertain: boolean;
+}
+
+export const dismissible = (copies: Copy[]) => copies.filter(copy => !copy.held && copy.triage !== "dismissed");
+
+function copiesOf(ids: string[]): Copy[] {
+  const extra = new Map(all<{ id: string; sent: number; documents: number }>(
+    `SELECT j.id, EXISTS (SELECT 1 FROM auto_apply_attempts t WHERE t.job_id = j.id AND t.state IN ('sending','unknown','sent')) AS sent,
+      (SELECT COUNT(*) FROM documents d WHERE d.job_id = j.id) AS documents
+     FROM jobs j WHERE j.id IN (SELECT value FROM json_each(?))`, JSON.stringify(ids)).map(row => [row.id, row]));
+  return jobsById(ids).map(job => {
+    const { sent, documents } = extra.get(job.id)!;
+    return { ...job, held: !!sent || !!job.applicationStatus, documents };
+  });
+}
+
+const score = (job: Job) => job.matchScore ?? job.screenScore ?? job.prescore ?? 0;
+const details = (job: Job) => [job.location, job.salaryText ?? job.salaryMin, job.contractType, job.closingDate, job.postedAt].filter(v => v !== null).length;
+
+// Most important first. Your own work comes before anything the listing offers.
+const preferences: [(copy: Copy) => number, (copy: Copy) => string][] = [
+  [c => Number(c.held), c => c.applicationStatus ? "You’re tracking this application" : "An application may have been sent"],
+  [c => Number(c.documents > 0), () => "Has documents you’ve drafted"],
+  [c => Number(!c.descriptionTruncated && c.description.length >= 200), () => "Has the full advert"],
+  [c => Number(c.matchScore !== null), () => "Fit has been assessed"],
+  [score, () => "Highest fit score"],
+  [c => Number(c.triage === "saved"), () => "You saved this one"],
+  [details, () => "Has the most details"],
+  [c => -Date.parse(c.createdAt), () => "Added first"],
+];
+
+function better(a: Copy, b: Copy) {
+  for (const [value] of preferences) if (value(a) !== value(b)) return value(b) - value(a);
+  return a.id < b.id ? -1 : 1;
+}
+
+function group(copies: Copy[], uncertain: boolean): DuplicateGroup {
+  const [keep, ...extras] = copies.sort(better) as [Copy, ...Copy[]];
+  const decisive = preferences.find(([value]) => value(keep) !== value(extras[0]!)) ?? preferences.at(-1)!;
+  return { keep, extras, uncertain, reason: decisive[1](keep) };
+}
+
+type Row = Omit<Listing, "description"> & { id: string };
+
+const cache = new WeakMap<object, { stamp: string; groups: DuplicateGroup[] }>();
+
+/** Kept until something is written to the database, by this process or another. The Jobs page shows the count. */
+export function duplicateGroups(): DuplicateGroup[] {
+  const { changes } = get<{ changes: number }>("SELECT total_changes() AS changes")!;
+  const stamp = changes + ":" + get<{ data_version: number }>("PRAGMA data_version")!.data_version;
+  let result = cache.get(db());
+  if (result?.stamp !== stamp) cache.set(db(), result = { stamp, groups: findGroups() });
+  return result.groups;
+}
+
+/**
+ * Listings in the job lists that look like one vacancy. Every copy in a group matches every other, so
+ * a vague listing can't join two vacancies that are known to be different.
+ */
+function findGroups(): DuplicateGroup[] {
+  const rows = all<Row>(`SELECT j.id, j.source, j.external_id AS externalId, j.url, j.apply_url AS applyUrl, j.title, j.company, j.location,
+      j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt
+    FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
+    WHERE j.location_ok = 1 AND (j.triage != 'dismissed' OR a.id IS NOT NULL) AND ${HAS_VACANCY}`);
+  const byLink = new Map<string, Row[]>();
+  for (const row of rows) {
+    for (const key of new Set([...new Set([row.url, row.applyUrl])].flatMap(url => url ? linkKey(url) : []))) {
+      const linked = byLink.get(key);
+      if (linked) linked.push(row);
+      else byLink.set(key, [row]);
+    }
+  }
+  const employers = Map.groupBy(rows, row => employerKey(row.company)).values();
+
+  const matches = new Map<string, Map<string, "duplicate" | "possible">>();
+  const full = new Map<string, Listing>();
+  const listing = (row: Row) => {
+    let job = full.get(row.id);
+    if (!job) full.set(row.id, job = { ...row, ...get<{ description: string }>("SELECT description FROM jobs WHERE id = ?", row.id)! });
+    return job;
+  };
+  const record = (a: string, b: string, match: "duplicate" | "possible") => matches.set(a, (matches.get(a) ?? new Map()).set(b, match));
+  for (const bucket of [...byLink.values(), ...[...employers].flatMap(byRole)]) {
+    for (const [i, a] of bucket.entries()) for (const b of bucket.slice(i + 1)) {
+      if (matches.get(a.id)?.has(b.id) || !worthComparing(a, b)) continue;
+      const match = compareListings(listing(a), listing(b));
+      if (match === "distinct") continue;
+      record(a.id, b.id, match);
+      record(b.id, a.id, match);
+    }
+  }
+
+  const pending = new Set(copiesOf([...matches.keys()]).sort(better));
+  const groups: DuplicateGroup[] = [];
+  for (const best of pending) {
+    pending.delete(best);
+    const members = [best];
+    for (const copy of pending) if (members.every(m => matches.get(m.id)!.has(copy.id))) members.push(copy);
+    if (members.length < 2) continue;
+    for (const copy of members) pending.delete(copy);
+    // Nothing to tidy up when you're tracking every copy.
+    if (!dismissible(members).length) continue;
+    groups.push(group(members, members.some(a => members.some(b => matches.get(a.id)!.get(b.id) === "possible"))));
+  }
+  const newest = (g: DuplicateGroup) => [g.keep, ...g.extras].map(c => c.createdAt).sort().at(-1)!;
+  return groups.sort((a, b) => newest(b).localeCompare(newest(a)));
+}
+
+/** This job and its likely copies, or null if there are none in your lists. */
+export function duplicatesOf(job: Job): DuplicateGroup | null {
+  if (job.triage === "dismissed" && !job.applicationStatus) return null;
+  const matches = new Map(matchingJobs(job, job.id).map(m => [m.id, m.match]));
+  const others = copiesOf([...matches.keys()]).filter(c => c.locationOk && (c.triage !== "dismissed" || c.applicationStatus));
+  if (!others.length) return null;
+  return group([...copiesOf([job.id]), ...others], others.some(c => matches.get(c.id) === "possible"));
+}
+
+export interface TriageChange { id: string; from: Triage; to: Triage; updatedAt: string }
+class Stale extends Error {}
+
+/**
+ * Applies every change or none. Copies you started tracking, edited or already dismissed in another tab
+ * are left alone. With `keep`, the rest must still be copies of a job that stays in your lists.
+ */
+export function changeCopies(changes: TriageChange[], keep?: string): { title: string; undo: TriageChange[] } | null {
+  try {
+    return tx(() => {
+      if (keep !== undefined) {
+        const kept = getJob(keep);
+        const copies = kept && duplicatesOf(kept);
+        const ids = new Set(copies && [copies.keep, ...copies.extras].map(c => c.id));
+        if (!changes.length || changes.some(c => c.id === keep || !ids.has(c.id))) throw new Stale();
+      }
+      let title = "";
+      const undo = changes.map(({ id, from, to, updatedAt }) => {
+        const [copy] = copiesOf([id]);
+        // Starting to track a saved job doesn't change its updated_at.
+        if (!copy || (to === "dismissed" && copy.held)) throw new Stale();
+        const changed = changeTriage(id, from, to, updatedAt);
+        if (!changed) throw new Stale();
+        title = changed.title;
+        return { id, from: to, to: from, updatedAt: changed.updated_at };
+      });
+      return { title, undo };
+    });
+  } catch (err) {
+    if (err instanceof Stale) return null;
+    throw err;
+  }
+}

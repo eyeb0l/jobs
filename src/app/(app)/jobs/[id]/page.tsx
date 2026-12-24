@@ -16,7 +16,9 @@ import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
 import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
+import { DuplicateNotice } from "@/components/duplicates";
 import { directListing } from "@/lib/job-url";
+import { duplicatesOf } from "@/lib/duplicate-review";
 import { currentAttempt } from "@/lib/auto-apply/queue";
 import { getConfig } from "@/lib/settings";
 import { isPreparationStage } from "@/lib/preparation";
@@ -103,6 +105,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           Vacancy availability has not been checked. Check the original advert, closing date and requirements before deciding to apply.
         </Notice>
       )}
+
+      <DuplicateNotice key={job.id} id={job.id} group={duplicatesOf(job)} from={back.href} />
 
       <header className="flex flex-col gap-5 border-b border-line pb-7 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">

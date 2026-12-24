@@ -88,12 +88,12 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
   };
 }
 
-/** Stores an imported job (saved for later), or returns the existing one if it's already here. */
+/** Stores an imported job (saved for later), or returns the existing one, unchanged, if it's already here. */
 export function saveImportedJob(j: NormalisedJob): { id: string; duplicate: boolean } {
-  const sameUrl = j.url ? findByUrl(j.url) : null;
-  if (sameUrl) return { id: sameUrl.id, duplicate: true };
-  const dup = findDuplicate({ ...j, source: "manual" });
-  if (dup && j.url) return { id: dup, duplicate: true };
+  // Each recruiter call is its own conversation, whatever the agency and role are called.
+  const introduction = j.source === "recruiter" && !j.url && !j.description.trim();
+  const existing = introduction ? null : (j.url && findByUrl(j.url)?.id) || findDuplicate({ ...j, source: "manual" });
+  if (existing) return { id: existing, duplicate: true };
   const p = prescore(j, getProfile(), getCv().cv);
   const id = insertJob(j, {
     triage: "saved",

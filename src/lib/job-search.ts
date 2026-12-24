@@ -49,6 +49,7 @@ export function jobBackLink(from?: string | string[]) {
   if (href === "/") return { href, label: "Overview" };
   if (href === "/applications" || href.startsWith("/applications?")) return { href, label: "Applications" };
   if (href === "/jobs/skipped" || href.startsWith("/jobs/skipped?")) return { href, label: "Skipped vacancies" };
+  if (href === "/jobs/duplicates") return { href, label: "Possible duplicates" };
   return { href: href.startsWith("/jobs?") ? href : "/jobs", label: "Jobs" };
 }
 

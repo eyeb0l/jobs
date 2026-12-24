@@ -2,6 +2,7 @@ import "server-only";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { fingerprintOf } from "./dedupe";
 import { dataDir } from "./env";
 import { urlDedupeKey } from "./job-url";
 
@@ -241,6 +242,13 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
       state = CASE WHEN state IN ('sent','sending','unknown') THEN state ELSE 'archived' END
     WHERE job_id = OLD.id;
   END;`);
+  },
+  /* 10: look up possible duplicates by employer and by link (see dedupe.ts) */ (db) => {
+    const update = db.prepare("UPDATE jobs SET fingerprint = ? WHERE id = ?");
+    for (const row of db.prepare("SELECT id, title, company FROM jobs").all() as { id: string; title: string; company: string | null }[]) {
+      update.run(fingerprintOf(row), row.id);
+    }
+    db.exec("CREATE INDEX IF NOT EXISTS jobs_links ON jobs (url, apply_url, id)");
   },
 ];
 
