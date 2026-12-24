@@ -72,6 +72,18 @@ The consent tests add declarations inside and beside the form and change the ter
 
 Inspect `artifacts/nijobs/screens/desktop-chromium-{auto-apply,finder}-*.png`, including the narrow dark views, the NIJobFinder test's `mobile-sites.png` and the per-test `browser-health.json` and `extension-browser-health.json`. The full suite also covers the settings tab on Pixel 7. For live read-only checks use [Check forms only](../extension/README.md#auto-apply) on a saved, assessed listing. This stops on the advert for Smart Apply. Saving or reassessing a real advert may itself use AI credit.
 
+### Bulk apply (no spend)
+
+```sh
+node --conditions=react-server --import tsx --test tests/unit/bulk-apply.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=3513 E2E_ARTIFACT_DIR=artifacts/bulk-apply pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|bulk apply'
+```
+
+The unit tests cover limits, concurrency, partial failure, budget and key errors, restarts, retries, shared jobs, reused CVs, flagged CVs and the submitted copy. Provider calls are intercepted, and ZIPs are checked with Word files so no browser is needed. `tests/fixtures/unzip.ts` reads archives back and verifies their checksums.
+
+`7-bulk-apply.spec.ts` checks selection against the row link, Save, Dismiss and Undo, then launches a batch, downloads one PDF and both ZIPs, marks a job as applied, fixes a flagged CV and retries a failure. Mock CVs finish almost instantly, so its fixture holds an entry in progress to prove the page updates without reloading. Inspect `artifacts/bulk-apply/screens/` and the `*-selected*.png` files in the phone test's own folder. Those show the visible screen, because a full-page capture misplaces fixed bars.
+
 ### Search, editing and mobile usability (no spend)
 
 Use a free port and the matching isolated data directory. The first-run test supplies the profile used by the editor checks. The focused suite runs at desktop, 393px and 320px widths in headless Chromium, including a dark-mode check.

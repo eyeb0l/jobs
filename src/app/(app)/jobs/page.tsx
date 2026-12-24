@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { assessBatchAction } from "@/app/actions/jobs";
 import { AdaptiveSummary } from "@/components/adaptive-evidence";
+import { BulkBar, SelectPage } from "@/components/bulk-select";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { JobActions, JobRow } from "@/components/job-bits";
 import { Tabs } from "@/components/tabs";
@@ -10,6 +11,8 @@ import { TriageList } from "@/components/triage";
 import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
+import { bulkBlocker } from "@/lib/bulk-apply";
+import { jobsWithCv } from "@/lib/documents";
 import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
 import { countJobs, jobCounts, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
@@ -81,13 +84,14 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const search = { ...requested, page };
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
+  const withCv = jobsWithCv(jobs.map(job => job.id));
   const last = lastRun();
   const canScore = aiAvailable("job_match");
   const clear = jobsHref({ view, sort });
   const [title, description] = empty[view];
 
   return (
-    <div className="pb-16">
+    <div className="pb-[calc(4rem+var(--bulk-bar,0px))]">
       <PageHeader
         title="Jobs"
         description={last
@@ -111,6 +115,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           </p>
           {filtered && total > 0 && <Link href={clear} className="flex min-h-10 items-center gap-1 text-accent hover:underline"><X size={14} /> Clear filters</Link>}
         </div>
+        <Link href="/jobs/bulk" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">Bulk packs</Link>
         <Link href="/jobs/skipped" aria-label="Review skipped vacancies" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
           <span className="sm:hidden">Skipped vacancies</span><span className="hidden sm:inline">Review skipped vacancies</span>
         </Link>
@@ -127,9 +132,16 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
 
       <TriageList key={jobsHref(requested)} empty={!jobs.length}>
         {jobs.length ? (
-          <ul className="panel divide-y divide-line">
-            {jobs.map(job => <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)} />)}
-          </ul>
+          <div className="panel">
+            <div className="border-b border-line px-3 py-1 sm:px-5">
+              <SelectPage jobs={jobs.map(job => ({ id: job.id, hasCv: withCv.has(job.id) }))} />
+            </div>
+            <ul className="divide-y divide-line">
+              {jobs.map(job => (
+                <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)} bulk={{ hasCv: withCv.has(job.id) }} />
+              ))}
+            </ul>
+          </div>
         ) : filtered ? (
           <EmptyState title="No jobs match these filters" description={`Try a different search or clear the filters in “${VIEW_LABELS[view]}”.`}
             action={<LinkButton href={clear}>Clear filters</LinkButton>} />
@@ -141,6 +153,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         )}
       </TriageList>
       {pages > 1 && <Pages search={search} pages={pages} />}
+      <BulkBar blocker={bulkBlocker()} pageIds={jobs.map(job => job.id)} />
     </div>
   );
 }

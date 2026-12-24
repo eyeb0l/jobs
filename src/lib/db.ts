@@ -242,6 +242,26 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     WHERE job_id = OLD.id;
   END;`);
   },
+  /* 10: bulk-apply packs. The items are also the work queue (see bulk-apply.ts). */ `
+  CREATE TABLE IF NOT EXISTS bulk_apply_batches (
+    id TEXT PRIMARY KEY,
+    stopped TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS bulk_apply_items (
+    batch_id TEXT NOT NULL REFERENCES bulk_apply_batches(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    error TEXT,
+    queued_at TEXT NOT NULL,
+    finished_at TEXT,
+    PRIMARY KEY (batch_id, job_id)
+  );
+  CREATE INDEX IF NOT EXISTS bulk_apply_job ON bulk_apply_items(job_id);
+  CREATE INDEX IF NOT EXISTS bulk_apply_document ON bulk_apply_items(document_id);
+  `,
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

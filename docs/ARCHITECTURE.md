@@ -16,6 +16,7 @@ src/
     cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
     import.ts     add-a-job from URL (ATS APIs → JSON-LD → AI extraction), SSRF-guarded
     capture.ts    add-a-job from a page captured by the browser extension
+    bulk-apply.ts tailor CVs for several selected jobs: packs, background queue, retry, ZIP
     auto-apply/   NIJobs and NIJobFinder eligibility, attempt history, documents and submission grants
     autofill.ts   application-form answers for the extension (profile by code, open questions grounded)
     api-tokens.ts per-browser extension tokens          job-url.ts  canonical advert URLs (dedupe)
@@ -62,7 +63,19 @@ Submitted copies and briefing results are sealed per job. A briefing is reused f
 
 ## Data model (SQLite)
 
-`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `bulk_apply_batches` + `bulk_apply_items`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+
+## Bulk apply
+
+Tick up to 20 jobs on `/jobs` and **Bulk apply — tailor CVs** creates a pack at `/jobs/bulk/<id>`. It writes CVs and never contacts an employer. You download each one, apply on the employer's site and mark it as applied.
+
+**Queue.** `bulk_apply_items` is both the record and the work queue. The server action saves the batch and returns at once. Up to three workers, shared by all packs, then claim queued rows until none are left. Each CV goes through the same `tailorCv()` as a single one, so citations, the checks in `cv/verify.ts`, the AI fact-check, the monthly budget, encryption and timeline entries all apply. With three calls in flight, up to three can cross the budget. A job queued in two packs is written once.
+
+**Failures.** A failed job keeps its error and the rest carry on. A missing or rejected key, an unknown model, the budget, or a CV or name removed part-way stops that batch and marks the remaining jobs as not attempted. The queue isn't resumed after a restart, because an interrupted call may already have been charged. `cleanupStaleRuns` marks unfinished rows as interrupted, and you can retry one or all of them.
+
+**Review.** The pack shows unresolved errors from the document itself. A CV with any is held back from quick download, the ZIP and **Mark as applied** until you fix or confirm the statements, because a warning on screen wouldn't travel with the file. Other CVs aren't affected. Packs never mark a document final. A new draft of a pack's CV replaces the earlier one in the pack. **Mark as applied** freezes the exact version shown as the submitted copy and can't move an application backwards.
+
+The page polls `/api/bulk-apply/<id>` while work is running. The ZIP renders every PDF in one Chromium launch (`toPdfs`). Deleting a job removes it from its packs.
 
 ## Direct applications
 

@@ -13,6 +13,9 @@ import { DECISIONS_MODEL, modelInfo, type DecisionTask, type Effort, type Task }
 export class AIUnavailableError extends Error {}
 export class AIBudgetError extends Error {}
 
+/** Problems that would fail every remaining job too, so a batch stops instead of working through them. */
+export const SETUP_PROBLEM = /API key|budget|recognise the configured model/i;
+
 export interface StructuredRequest<T> {
   task: Task;
   schema: z.ZodType<T>;

@@ -1,14 +1,16 @@
-import { CalendarDays, MapPin, Plus, RefreshCw } from "lucide-react";
+import { MapPin, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { fetchNowAction } from "@/app/actions/jobs";
 import { jobHref, withJobList } from "@/lib/job-search";
 import type { Job } from "@/lib/jobs";
 import { SOURCE_LABELS } from "@/lib/sources";
-import { formatDate, formatGBP, relativeDays, ukDate } from "@/lib/text";
+import { formatGBP, relativeDays } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
+import { SelectJob } from "./bulk-select";
 import { ActionForm, SubmitButton } from "./forms";
+import { ClosingDate, statusTone } from "./job-meta";
 import { TriageButtons } from "./triage";
-import { Badge, LinkButton, ScoreChip, cx } from "./ui";
+import { Badge, LinkButton, ScoreChip } from "./ui";
 
 export function salaryLabel(j: Pick<Job, "salaryMin" | "salaryMax" | "salaryText" | "salaryCurrency" | "salaryPeriod">): string | null {
   if (j.salaryText) return j.salaryText;
@@ -22,13 +24,7 @@ export function salaryLabel(j: Pick<Job, "salaryMin" | "salaryMax" | "salaryText
 
 export const REMOTE_LABEL: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" };
 
-export function statusTone(s: string | null) {
-  if (!s) return "neutral" as const;
-  if (s === "offer" || s === "accepted") return "good" as const;
-  if (s === "interviewing" || s === "screening") return "accent" as const;
-  if (s === "rejected" || s === "withdrawn" || s === "no_response") return "outline" as const;
-  return "neutral" as const;
-}
+export { ClosingDate, statusTone };
 
 export function JobActions({ from }: { from: string }) {
   return (
@@ -41,26 +37,15 @@ export function JobActions({ from }: { from: string }) {
   );
 }
 
-export function ClosingDate({ date }: { date: string }) {
-  const closing = new Date(date);
-  if (Number.isNaN(closing.getTime())) return null;
-  const today = ukDate();
-  const day = ukDate(closing);
-  return (
-    <span className={cx("inline-flex items-center gap-1", day <= today && "font-medium text-warn")}>
-      <CalendarDays size={14} aria-hidden />
-      {day === today ? "Closes today" : `${day < today ? "Closing date passed" : "Closes"} ${formatDate(date, { day: "numeric", month: "short" })}`}
-    </span>
-  );
-}
-
-export function JobRow({ job, rankShift, from }: { job: Job; rankShift?: number; from: string }) {
+/** `bulk` adds a checkbox for bulk apply. */
+export function JobRow({ job, rankShift, from, bulk }: { job: Job; rankShift?: number; from: string; bulk?: { hasCv: boolean } }) {
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
   const workMode = REMOTE_LABEL[job.remote];
   return (
-    <li className="group relative grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 p-3 hover:bg-accent-soft/35 sm:gap-x-4 sm:px-5 sm:py-4">
-      <div className="sm:row-span-2">
+    <li className="group relative grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 p-3 hover:bg-accent-soft/35 has-checked:bg-accent-soft/60 last:rounded-b-[0.8rem] sm:gap-x-4 sm:px-5 sm:py-4">
+      <div className="flex items-center gap-3 sm:row-span-2 sm:gap-4">
+        {bulk && <SelectJob id={job.id} title={job.title} hasCv={bulk.hasCv} />}
         <ScoreChip score={score} estimated={job.matchScore === null && score !== null} />
       </div>
       <div className="min-w-0 max-sm:col-span-2">

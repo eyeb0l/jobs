@@ -35,6 +35,10 @@ test("job filters and return links preserve literal special characters and stay 
   assert.equal(withJobList("/documents/id", "//other.example"), "/documents/id");
   assert.equal(jobBackLink("/jobs?q=x\r\nLocation: https://other.example").href, "/jobs");
   assert.equal(jobBackLink("/jobs/skipped?batch=1").label, "Skipped vacancies");
+  assert.deepEqual(jobBackLink("/jobs/bulk"), { href: "/jobs/bulk", label: "Bulk apply packs" });
+  assert.deepEqual(jobBackLink("/jobs/bulk/a_B-9"), { href: "/jobs/bulk/a_B-9", label: "Bulk apply pack" });
+  assert.equal(withJobList("/documents/id", "/jobs/bulk/a_B-9"), "/documents/id?from=%2Fjobs%2Fbulk%2Fa_B-9");
+  for (const input of ["/jobs/bulk/", "/jobs/bulk/../../settings", "/jobs/bulk/a/b", "/jobs/bulk/a?x=1", "/jobs/bulky"]) assert.equal(jobBackLink(input).href, "/jobs");
   assert.equal(jobsHref(jobSearch({ q: ["one", "two"], page: "-3", min: "101", sort: "bogus", view: "other" })), "/jobs");
 });
 
