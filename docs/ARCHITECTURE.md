@@ -65,17 +65,26 @@ Submitted copies and briefing results are sealed per job. A briefing is reused f
 
 `dedupe.ts` compares two listings for fetching, capture, the duplicate review and auto-apply. `compareListings` returns one of three answers:
 
-- **duplicate**: importing returns the stored job unchanged and doesn't add a copy.
+- **duplicate**: importing returns the stored job unchanged and doesn't add a copy. This needs definite evidence, because the import is discarded.
 - **possible**: both are stored and shown for review.
 - **distinct**: both are stored and nothing is shown.
 
-**Links.** `jobListing` (`job-url.ts`) reads the board and advert number from LinkedIn, Indeed, Greenhouse, Lever, Ashby, Reed, Adzuna, JobApplyNI, HSCNI, NICS, NIJobs and NIJobFinder links, including application pages and embedded Greenhouse and Ashby forms. Either listing's advert link can match the other's application link. An application page with no advert number only supports a match, since employers share them between vacancies. This identity never authorises navigation: auto-apply still uses the stricter `directListing`, and a rejected NIJobFinder link keeps its query.
+**Links.** `jobListing` (`job-url.ts`) reads the board and advert number from LinkedIn, Indeed, Greenhouse, Lever, Ashby, Reed, Adzuna, JobApplyNI, HSCNI, NICS, NIJobs and NIJobFinder links, including application pages and embedded Greenhouse and Ashby forms. Hosts are matched exactly. The same advert on a known board is a duplicate, whether a listing is that advert or applies through it. Any other shared link, such as a careers page, proves nothing. This identity never authorises navigation: auto-apply still uses the stricter `directListing`, and a rejected NIJobFinder link keeps its query.
 
-**Details.** Without a shared advert link, the employer and role must match, with compatible places, contracts, hours and contract lengths. Different labelled references mean distinct vacancies and equal ones mean a duplicate at any age. Otherwise the adverts' three-word sequences are compared. At least 12 must match, covering 70% of the longer text, or 80% of a snippet that the longer text contains. The minimum stops short boilerplate from matching. Matching text more than 60 days apart is only a possible duplicate. Listings with too little text to compare count as duplicates only if they were added within 60 days and both or neither give a place. HSCNI, NICS and JobApplyNI posts with different numbers on the same board are always distinct. Copies on NIJobs and NIJobFinder with different headings are kept for review, because auto-apply checks them against each other.
+Each job stores `linkKey` of its advert and application links in the indexed `url_identity` and `apply_identity` columns, so lookups never scan the table. `insertJob` and `updateJobDetails` maintain them. Changing `linkKey` or `fingerprintOf` needs a migration that recalculates the stored values.
+
+**Details.** Without a shared advert, the employer and role must match, with compatible places, contracts, hours and contract lengths. Then:
+
+- Different labelled references mean distinct vacancies. Equal ones mean a duplicate at any age.
+- Matching text means a duplicate if the listings were added within 60 days, or a possible one after that. At least 12 three-word sequences must match and cover 70% of the longer text. A truncated snippet needs 40, covering 80% of it, so that an employer's standard paragraph isn't enough.
+- Two full adverts with little in common are distinct.
+- Anything else within 60 days is only possible. That includes empty descriptions and snippets with no words in common.
+
+HSCNI, NICS and JobApplyNI posts with different numbers on the same board are always distinct. On other boards, different numbers are possible duplicates at most, unless a reference matches. Copies on NIJobs and NIJobFinder with different headings are kept for review, because auto-apply checks them against each other.
 
 Pasted adverts without a link go through the same check. Recruiter introductions with no advert don't.
 
-**Review.** `/jobs/duplicates` groups the copies in your lists, and a job's page shows its own. Every copy in a group must match every other. The suggested copy is the first to win on: tracked or possibly sent, drafted documents, full advert, assessed fit, score, saved, most details, added first. Dismissing extras is one transaction that checks each job is unchanged and has no application or possible submission. Otherwise nothing changes. Undo restores them together. Nothing is merged or deleted.
+**Review.** `/jobs/duplicates` groups the copies in your lists, and a job's page shows its own. Every copy in a group must match every other. The suggested copy is the first to win on: tracked or possibly sent, drafted documents, full advert, assessed fit, score, saved, most details, added first. Dismissing and undoing are all-or-nothing transactions. Both stop if a job has changed, has an application or may have been sent. Every dismissed job must also leave a matching copy in your lists, so two tabs can't dismiss both. Nothing is merged or deleted.
 
 ## Data model (SQLite)
 
@@ -89,7 +98,7 @@ Pasted adverts without a link go through the same check. Recruiter introductions
 
 **Possible duplicates.** Auto-apply uses the rules in [Duplicate listings](#duplicate-listings) but needs stronger evidence. It checks retained vacancies in Applications (including preparation) and attempts in `sending`, `unknown` or `sent`, regardless of age, source or selected sites. A saved copy or a dry check alone gives no evidence of submission. Only one attempt can run at a time. The queue rechecks the history before each sensitive step, including the final grant, so a new tracker entry can stop work already in progress.
 
-The employer, role, places, hours and contract types must be compatible as above. When both adverts give a labelled reference, it must match. Otherwise the text must pass the same overlap test. Missing or merely similar text never holds an application, and neither a shared link nor the 60-day limit is considered. The saved listing links to the possible match for manual review. Jobs neither merges the records nor infers an application. Changing the URL on a job with a possible submission also blocks a new attempt. After deletion only the original listing key remains available for duplicate checks.
+The employer, role, places, hours and contract types must be compatible as above. `sameRole` also keeps auto-apply’s original comparison of the headings as written, so tidying titles can add a hold but never remove one. When both adverts give a labelled reference, it must match. Otherwise the text must pass the same overlap test. Missing or merely similar text never holds an application, and neither a shared link nor the 60-day limit is considered. The saved listing links to the possible match for manual review. Jobs neither merges the records nor infers an application. Changing the URL on a job with a possible submission also blocks a new attempt. After deletion only the original listing key remains available for duplicate checks.
 
 **Browser.** A Manifest V3 worker checks one job per two-minute alarm while Chrome is running. It opens its own inactive tab and injects only in the top frame. The advert must match the listing number, employer, title and normalised advert text. The numeric URL and longer named URL identify the same vacancy on each board. The canonical link and structured advert URL must agree with the listing number.
 

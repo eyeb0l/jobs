@@ -131,6 +131,50 @@ test("dedupe: a job page lists its other copies and dismisses them safely", asyn
   }
 });
 
+test("dedupe: later pages of the review are reachable, and two tabs can't dismiss both copies", async ({ page, context }, info) => {
+  fixture("many");
+  try {
+    await login(page);
+    await page.goto("/jobs/duplicates");
+    await expect(page.getByText("1–25 of 26 vacancies with extra copies")).toBeVisible();
+    await expect(page.getByRole("region")).toHaveCount(25);
+    await look(page, 390, "light");
+    const pages = page.getByRole("navigation", { name: "Duplicate pages" });
+    await pages.scrollIntoViewIfNeeded();
+    await pages.getByRole("link", { name: "Next" }).click();
+    await expect(page).toHaveURL(/\/jobs\/duplicates\?page=2$/);
+    await expect(page.getByText("26 of 26 vacancies with extra copies")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Accounts Officer" })).toBeVisible();
+    await expect(pages).toContainText("Page 2 of 2");
+    await shot(page, "duplicates-page-2-390", info.project.name);
+    await look(page, 1440, "dark");
+    await shot(page, "duplicates-page-2-1440-dark", info.project.name);
+
+    // A job opened from here leads back to the same page.
+    await page.getByRole("link", { name: "Accounts Officer" }).first().click();
+    const back = page.getByRole("main").getByRole("link", { name: "Possible duplicates", exact: true });
+    await expect(back).toHaveAttribute("href", "/jobs/duplicates?page=2");
+    await back.click();
+
+    // Both tabs show both copies. Each tries to dismiss a different one.
+    const other = await context.newPage();
+    await other.goto("/jobs/duplicates?page=2");
+    await expect(other.getByText("26 of 26 vacancies with extra copies")).toBeVisible();
+    await page.getByRole("button", { name: /from Reed/ }).click();
+    await expect(page.getByText(/^Dismissed “Accounts Officer/)).toBeVisible();
+    // With one page left, the last page number still shows something.
+    await expect(page.getByText("25 vacancies with extra copies")).toBeVisible();
+    await expect(pages).toHaveCount(0);
+    await other.getByRole("button", { name: /from Adzuna/ }).click();
+    await expect(other.getByText(/changed elsewhere. Nothing was dismissed/)).toBeVisible();
+    await other.close();
+    await page.goto("/jobs?q=Accounts+Officer");
+    await expect(page.getByRole("link", { name: "Accounts Officer" })).toHaveCount(1);
+  } finally {
+    fixture("clean");
+  }
+});
+
 test("dedupe: saving recognises other links and reworded copies, but keeps different vacancies", async ({ page }, info) => {
   await login(page);
   try {

@@ -379,6 +379,40 @@ for (const title of ["Data Analyst (Contractor)", "Data Analyst – Contractor �
   });
 }
 
+for (const [title, variant] of [["Data Analyst £35k", "Data Analyst 35k"], ["Data Analyst 35,000", "Data Analyst – £35,000"], ["Data Analyst Contract", "Contract Data Analyst"]] as const) {
+  test(`${title} still holds ${variant} at the queue and the submission grant`, async () => {
+    const text = duties + " Job reference: CQ-1001";
+    const job = await save(url, text, { title });
+    const otherBoard = await save(finder, otherDuties + " Ref: CQ-1001", { title: variant });
+    configure();
+    const id = await editing();
+    assert.ok(await collectDocuments(browser, id, form));
+    assert.equal(candidateFor(job, inputs())!.duplicateId ?? null, null);
+    setStatus(otherBoard, "applied");
+    assert.equal(grantSubmit(browser, id), false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(candidateFor(job, inputs())!.duplicateId, otherBoard);
+    assert.ok(retryCheck(id, getConfig().autoApply.revision));
+    assert.ok(!nextTask(browser)?.task);
+  });
+}
+
+test("a post labelled Contract is separate from a permanent one", async () => {
+  const tracked = await save(finder, duties, { title: "Data Analyst – Permanent" });
+  setStatus(tracked, "applied");
+  const job = await save(url, duties, { title: "Data Analyst – Contract" });
+  configure("check");
+  assert.equal(candidateFor(job, inputs())!.reason, null);
+  // Without the conflict, the label alone doesn't hide a copy.
+  updateJobDetails(tracked, { title: "Data Analyst" });
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+  // Only the contract field differs. The original rule held this, so it still does.
+  updateJobDetails(tracked, { contractType: "permanent" });
+  updateJobDetails(job, { title: "Data Analyst", contractType: "contract" });
+  assert.ok((await assessJob(job)).ok);
+  assert.equal(candidateFor(job, inputs())!.duplicateId, tracked);
+});
+
 for (const [title, variant] of [
   ["Contractor – Belfast", "Contractor"],
   ["Contractor", "Belfast – Contractor – Full Time"],

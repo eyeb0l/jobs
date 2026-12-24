@@ -7,10 +7,10 @@ import { addNote, getApplication, setStatus, updateApplicationDetails } from "@/
 import { requireAuth } from "@/lib/auth";
 import { saveImportedJob } from "@/lib/capture";
 import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
-import { changeCopies } from "@/lib/duplicate-review";
+import { changeCopies, copyRequest } from "@/lib/duplicate-review";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
 import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
-import { changeTriage, deleteJob, findByUrl, getJob, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
+import { changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
 import { prepareConversation } from "@/lib/preparation";
 import { getConfig } from "@/lib/settings";
@@ -55,15 +55,9 @@ export async function triageAction(fd: FormData) {
 
 export type TriageResult = { message: string; undo?: string; error?: boolean } | null;
 
-function triageChange(value: string) {
-  const [id, from, to, updatedAt] = value.split("|");
-  const valid = (s: string): s is Triage => ["new", "saved", "dismissed"].includes(s);
-  return id && updatedAt && valid(from) && valid(to) ? { id, from, to, updatedAt } : null;
-}
-
 export async function changeTriageAction(_: TriageResult, fd: FormData): Promise<TriageResult> {
   await requireAuth();
-  const change = triageChange(String(fd.get("change") ?? fd.get("undo") ?? ""));
+  const change = parseTriageChange(String(fd.get("change") ?? fd.get("undo") ?? ""));
   if (!change) return { message: "Invalid job change.", error: true };
   const { id, from, to, updatedAt } = change;
   const changed = changeTriage(id, from, to, updatedAt);
@@ -79,10 +73,9 @@ export async function changeTriageAction(_: TriageResult, fd: FormData): Promise
 /** Dismisses one copy, or every extra copy of the job named first. Undo restores them together. */
 export async function dismissCopiesAction(_: TriageResult, fd: FormData): Promise<TriageResult> {
   await requireAuth();
-  const undoing = fd.has("undo");
-  const [keep, list] = undoing || fd.has("change") ? [undefined, fd.get("undo") ?? fd.get("change")] : String(fd.get("extras") ?? "").split(">");
-  const changes = String(list ?? "").split(",").map(triageChange).filter(change => change !== null);
-  if (!changes.length || changes.some(({ from, to }) => (undoing ? from : to) !== "dismissed")) return { message: "Invalid job change.", error: true };
+  const request = copyRequest(fd);
+  if (!request) return { message: "Invalid job change.", error: true };
+  const { changes, keep, undoing } = request;
   const result = changeCopies(changes, keep);
   revalidatePath("/", "layout");
   if (!result) return { message: "These jobs changed elsewhere. Nothing was dismissed or restored. Check their latest status.", error: true };

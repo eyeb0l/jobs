@@ -68,13 +68,14 @@ test("editing an advert updates duplicate detection while preserving a separate 
   const old = "https://jobs.example/advert/1";
   const url = "https://jobs.example/advert/2";
   const applyUrl = "https://jobs.example/apply/1";
-  const id = insertJob({ ...vacancy, url: old, applyUrl }, meta);
+  const description = "Our studio needs somebody to plan page layouts, prepare print files and discuss changes with clients before each deadline.";
+  const id = insertJob({ ...vacancy, url: old, applyUrl, description }, meta);
   updateJobDetails(id, { title: "Designer", company: "Studio", url });
   assert.equal(getJob(id)?.applyUrl, applyUrl);
   assert.equal(findByUrl(old), null);
   assert.equal(findByUrl(url)?.id, id);
-  assert.equal(findDuplicate(vacancy), null);
-  assert.equal(findDuplicate({ ...vacancy, title: "Designer", company: "Studio" }), id);
+  assert.equal(findDuplicate({ ...vacancy, description }), null);
+  assert.equal(findDuplicate({ ...vacancy, description, title: "Designer", company: "Studio" }), id);
   const linked = insertJob({ ...vacancy, url: old, applyUrl: old }, meta);
   updateJobDetails(linked, { url: null });
   assert.equal(getJob(linked)?.applyUrl, null);

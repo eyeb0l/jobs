@@ -1,10 +1,11 @@
-import { ChevronLeft, ChevronRight, Plus, Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 import { assessBatchAction } from "@/app/actions/jobs";
 import { AdaptiveSummary } from "@/components/adaptive-evidence";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { JobActions, JobRow } from "@/components/job-bits";
+import { Pages } from "@/components/pages";
 import { Tabs } from "@/components/tabs";
 import { TriageList } from "@/components/triage";
 import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
@@ -47,17 +48,6 @@ function Filters({ search }: { search: JobSearch }) {
       </Select>
       <SubmitButton variant="secondary" className="min-w-24">Apply</SubmitButton>
     </Form>
-  );
-}
-
-function Pages({ search, pages }: { search: JobSearch; pages: number }) {
-  const { page } = search;
-  return (
-    <nav aria-label="Job pages" className="mt-5 flex flex-wrap items-center justify-center gap-3 text-sm tabular-nums">
-      {page > 1 && <LinkButton size="sm" href={jobsHref({ ...search, page: page - 1 })}><ChevronLeft size={15} /> Previous</LinkButton>}
-      <span className="text-muted">Page {page} of {pages}</span>
-      {page < pages && <LinkButton size="sm" href={jobsHref({ ...search, page: page + 1 })}>Next <ChevronRight size={15} /></LinkButton>}
-    </nav>
   );
 }
 
@@ -147,7 +137,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           } />
         )}
       </TriageList>
-      {pages > 1 && <Pages search={search} pages={pages} />}
+      <Pages label="Job pages" page={page} pages={pages} href={page => jobsHref({ ...search, page })} />
     </div>
   );
 }

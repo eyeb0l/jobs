@@ -1,4 +1,4 @@
-import { directListing, jobListing, linkKey, canonicalJobUrl } from "./job-url";
+import { directListing, jobListing, linkKey } from "./job-url";
 import { decodeEntities } from "./text";
 
 /**
@@ -40,7 +40,7 @@ function memo<K extends object, V>(derive: (key: K) => V) {
 
 function words(text: string | null | undefined) {
   return decodeEntities(text ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
-    .replace(/['’‘`]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
+    .replace(/['’]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 }
 
 const phrase = (text: string) => ` ${text} `;
@@ -56,8 +56,8 @@ export function fingerprintOf({ company, title }: Pick<Vacancy, "company" | "tit
 }
 
 /** Place names and local spellings, used for both the location and any copy of it in the title. */
-function local(text: string | null) {
-  return words(text).replace(/\blondonderry\b/g, "derry").replace(/\bderry(?: derry)+\b/g, "derry")
+function local(text: string) {
+  return text.replace(/\blondonderry\b/g, "derry").replace(/\bderry(?: derry)+\b/g, "derry")
     .replace(/\bco (?=(?:antrim|armagh|derry|down|fermanagh|tyrone)\b)/g, "county ")
     .replace(/\bco (?=(?:ordinat|operat))/g, "co");
 }
@@ -65,8 +65,10 @@ function local(text: string | null) {
 const postcode = /\b(?:bt\d{1,2}(?: \d[a-z]{2})?|[a-z]{1,2}\d[a-z\d]? \d[a-z]{2})\b/;
 const county = /\bcounty (?:antrim|armagh|derry|down|fermanagh|tyrone)\b/;
 
-function placeOf(location: string | null) {
-  const all = local(location).replace(/\b(?:northern ireland|united kingdom|great britain|uk|ni|gb|hybrid|remote|on site|onsite)\b/g, "")
+interface Place { all: string; town: string; postcode: string; county: string }
+
+function placeOf(location: string | null): Place {
+  const all = local(words(location)).replace(/\b(?:northern ireland|united kingdom|great britain|uk|ni|gb|hybrid|remote|on site|onsite)\b/g, "")
     .replace(/\s+/g, " ").trim();
   return {
     all,
@@ -75,11 +77,12 @@ function placeOf(location: string | null) {
     county: county.exec(all)?.[0] ?? "",
   };
 }
-type Place = ReturnType<typeof placeOf>;
 
-/** Boards add different amounts of detail to the same town. Unknown places do not conflict. */
+/** One place contains the other, or one is unknown. */
+const agree = (a: string, b: string) => !a || !b || contains(a, b) || contains(b, a);
+
+/** Boards add different amounts of detail to the same town. */
 function samePlace(a: Place, b: Place) {
-  const agree = (x: string, y: string) => !x || !y || contains(x, y) || contains(y, x);
   if (agree(a.all, b.all)) return true;
   return !!a.town && !!b.town && agree(a.town, b.town) && agree(a.postcode, b.postcode) && agree(a.county, b.county);
 }
@@ -95,64 +98,103 @@ const workingHours = /\b(?:full time|part time)\b/g;
 const months = /\b\d{1,2} months?\b/g;
 const pay = /(?:\b(?:up to|from|circa)\s+)?£\s?\d[\d,.]*k?(?:\s*(?:-|–|—|to)\s*£?\s?\d[\d,.]*k?)?(?:\s*(?:per annum|p\.?a\b\.?|per hour|an hour|p\.?h\b\.?))?/gi;
 
-const annotations = /\b(?:hybrid|remote|on site|onsite|and|immediate start)\b/g;
-
 const terms = (text: string) => text.replace(/\bfulltime\b/g, "full time").replace(/\bparttime\b/g, "part time")
   .replace(/\bftc\b/g, "fixed term contract").replace(/\b(?:sr|snr)\b/g, "senior").replace(/\b(?:jr|jnr)\b/g, "junior");
 
+// "Contractor" can itself be the role, as well as an employment annotation.
+const contractorNote = (title: string) =>
+  /\(\s*contractor\s*\)|\[\s*contractor\s*\]|\s[-–—|]\s*contractor(?=\s+-|-\s|\s*(?:[–—|]|$))/i.test(title);
+
+interface Heading { title: string; employment: string; contractor: boolean; place: string }
+
+/** Each heading as written, and tidied to remove what boards add to titles. */
 const vacancyFacts = memo((job: Vacancy) => {
-  // "Contractor" can itself be the role, as well as an employment annotation.
-  const raw = job.title.replace(reference, "").replace(pay, " ");
-  const contractor = /\(\s*contractor\s*\)|\[\s*contractor\s*\]|\s[-–—|]\s*contractor(?=\s+-|-\s|\s*(?:[–—|]|$))/i.test(raw);
-  return { title: terms(local(raw)), employment: terms(words(job.contractType)), contractor, place: placeOf(job.location) };
+  const raw = job.title.replace(reference, ""), unpaid = raw.replace(pay, " ");
+  const employment = words(job.contractType), place = placeOf(job.location);
+  const written: Heading = {
+    title: words(raw), employment, contractor: contractorNote(raw),
+    place: words(job.location).replace(/\b(?:northern ireland|united kingdom|uk|ni|hybrid|remote|on site|onsite)\b/g, "").replace(/\s+/g, " ").trim(),
+  };
+  const tidy: Heading = { title: terms(local(words(unpaid))), employment: terms(employment), contractor: contractorNote(unpaid), place: place.all };
+  return { written, tidy, place };
 });
 
-function roleOf(job: Vacancy, places: string[]) {
-  const { title, employment, contractor } = vacancyFacts(job);
+interface Role { name: string; contracts: Set<string>; hours: Set<string>; length: Set<string> }
+
+function roleOf({ title, employment, contractor }: Heading, places: string[], tidy: boolean): Role {
   const stated = employment + " " + title;
-  const contracts = new Set(stated.match(contractTypes));
+  const contracts = new Set<string>(stated.match(contractTypes));
   if (/\bcontractor\b/.test(employment)) contracts.add("contractor");
   // A board can append a region to the town even when its location field omits it.
   // Only drop that suffix after a known place, keeping qualifiers such as "UK Tax".
   const localTitle = title.replace(/ (?:northern ireland|united kingdom|uk|ni)$/, "");
   let name = phrase(places.some(place => localTitle.endsWith(" " + place)) ? localTitle : title);
   for (const place of places) name = name.replace(phrase(place), " ");
-  name = name.replace(contractTypes, " ").replace(workingHours, " ").replace(months, " ")
-    .replace(annotations, " ").trim().replace(/(\S) +contract$/, "$1");
-  const tokens = name.split(/\s+/);
+  name = name.replace(contractTypes, " ").replace(workingHours, " ").replace(/\b(?:hybrid|remote|on site|onsite|and)\b/g, " ");
+  if (tidy) name = name.replace(months, " ").replace(/\bimmediate start\b/g, " ");
+  const tokens = name.trim().split(/\s+/);
   if (tokens.length > 1 && contractor && tokens.includes("contractor")) {
     tokens.splice(tokens.indexOf("contractor"), 1);
     contracts.add("contractor");
+  }
+  if (tidy) {
+    const contract = tokens.length > 1 && tokens.at(-1) === "contract";
+    if (contract) tokens.pop();
+    // Boards use these words for any limited contract, so they only conflict with a permanent post.
+    if (!contracts.size && (contract || /\b(?:contract|interim|seasonal|casual)\b/.test(employment))) {
+      for (const type of ["temporary", "fixed term", "contractor"]) contracts.add(type);
+    }
   }
   // Keep grades, specialisms and seniority even on otherwise identical templates.
   return {
     name: tokens.sort().join(" "),
     contracts,
     hours: new Set(stated.match(workingHours)),
-    length: new Set(title.match(months)?.map(text => text.replace(/s$/, ""))),
+    length: new Set(tidy ? title.match(months)?.map(text => text.replace(/s$/, "")) : []),
   };
+}
+
+// JSON-LD can list several employment types in any order.
+const conflict = (a: Set<string>, b: Set<string>) => a.size > 0 && b.size > 0 && a.isDisjointFrom(b);
+const termsConflict = (a: Role, b: Role) => conflict(a.contracts, b.contracts) || conflict(a.hours, b.hours) || conflict(a.length, b.length);
+
+function tidyRoles(a: Vacancy, b: Vacancy) {
+  const one = vacancyFacts(a), two = vacancyFacts(b);
+  // Strip either advert's place from both titles, longest first.
+  const places = [...new Set([one.place.all, two.place.all, one.place.town, two.place.town])].filter(Boolean).sort((x, y) => y.length - x.length);
+  return [roleOf(one.tidy, places, true), roleOf(two.tidy, places, true)] as const;
+}
+
+/** Auto-apply's original rule. Leave it as it is: the tidier comparison may add matches, but must never
+ * release an application that this one held. */
+function sameWrittenRole(a: Heading, b: Heading) {
+  if (!agree(a.place, b.place)) return false;
+  const shared = (a.place.length < b.place.length ? a.place : b.place) || a.place || b.place;
+  const [one, two] = [a, b].map(heading => roleOf(heading, [heading.place, shared].filter(Boolean), false)) as [Role, Role];
+  return !!one.name && one.name === two.name && !termsConflict(one, two);
 }
 
 /** The same role in a compatible place, with no conflicting contract, hours or contract length. */
 export function sameRole(a: Vacancy, b: Vacancy) {
-  const here = vacancyFacts(a).place, there = vacancyFacts(b).place;
-  if (!samePlace(here, there)) return false;
-  // Strip either advert's place from both titles, longest first.
-  const places = [...new Set([here.all, there.all, here.town, there.town])].filter(Boolean).sort((x, y) => y.length - x.length);
-  const first = roleOf(a, places), second = roleOf(b, places);
-  // JSON-LD can list several employment types in any order.
-  const conflict = (x: Set<string>, y: Set<string>) => x.size > 0 && y.size > 0 && x.isDisjointFrom(y);
-  if (conflict(first.contracts, second.contracts) || conflict(first.hours, second.hours) || conflict(first.length, second.length)) return false;
-  return !!first.name && first.name === second.name;
+  const one = vacancyFacts(a), two = vacancyFacts(b);
+  if (sameWrittenRole(one.written, two.written)) return true;
+  if (!samePlace(one.place, two.place)) return false;
+  const [first, second] = tidyRoles(a, b);
+  return !!first.name && first.name === second.name && !termsConflict(first, second);
 }
 
-const removable = "permanent temporary fixed term full part time contract contractor hybrid remote on site onsite and immediate start northern ireland united kingdom uk ni";
+const removable = "permanent temporary fixed term full part time fulltime parttime ftc contract contractor hybrid remote on site onsite and immediate start " +
+  "months co county northern ireland united kingdom great britain uk ni gb up to from circa per annum pa p a an hour ph h k";
+
+// Compares single words, because sameWrittenRole ignores their order.
+const plainWord = (word: string) => terms(word).replace(/^londonderry$/, "derry").replace(/^co(?=ordinat|operat)/, "").replace(/^month$/, "months");
 
 /** Splits jobs so that sameRole can only be true within a group, without comparing every pair. */
 export function byRole<T extends Vacancy>(jobs: T[]): T[][] {
-  // Ignore every word that sameRole might strip from one of these titles.
-  const ignored = new Set([removable, ...jobs.map(job => vacancyFacts(job).place.all)].join(" ").split(" "));
-  const role = (job: T) => vacancyFacts(job).title.replace(months, " ").split(/\s+/).filter(word => !ignored.has(word)).sort().join(" ");
+  // Ignore every word that sameRole might strip from one of these titles, including pay and contract lengths.
+  const ignored = new Set([removable, ...jobs.flatMap(job => [vacancyFacts(job).place.all, vacancyFacts(job).written.place])].join(" ").split(" ").map(plainWord));
+  const role = (job: T) => [...new Set(vacancyFacts(job).written.title.split(" ").map(plainWord))]
+    .filter(word => !ignored.has(word) && !/^\d+k?$/.test(word)).sort().join(" ");
   return [...Map.groupBy(jobs, role).values()];
 }
 
@@ -164,87 +206,70 @@ const phrases = memo(({ description }: Advert) => {
 });
 
 const MIN_SHARED = 12;
-const MIN_FULL_TEXT = 40;
+const SUBSTANTIAL = 40;
 const isSnippet = (job: Advert) => !!job.descriptionTruncated || /(?:…|\.{3})\s*$/.test(job.description);
 
 /**
  * Counts distinct three-word sequences, so repetition adds no weight. "same" needs substantial overlap
- * with the longer text, or a snippet that the longer text contains. The minimum keeps short boilerplate
- * from matching anything. "unknown" means there isn't enough text to compare.
+ * with the longer text, or a long snippet that the longer text contains. An employer's standard
+ * paragraph is usually shorter than that. "unclear" says nothing either way: too little text, or
+ * excerpts that may come from different parts of one advert.
  */
-export function compareText(a: Advert, b: Advert): "same" | "partial" | "different" | "unknown" {
+export function compareText(a: Advert, b: Advert): "same" | "different" | "unclear" {
   const left = phrases(a), right = phrases(b);
   const shared = left.intersection(right).size;
   const [small, large] = left.size < right.size ? [left.size, right.size] : [right.size, left.size];
   const cut = [isSnippet(a), isSnippet(b)];
   if (shared >= MIN_SHARED && shared >= 0.7 * large) return "same";
-  if (shared >= MIN_SHARED && shared >= 0.8 * small && cut[left.size < right.size ? 0 : 1]) return "same";
-  if (small < MIN_SHARED) return "unknown";
-  // Two long excerpts of one advert normally overlap. A single excerpt can come from any part of it.
-  if (cut.includes(true)) return cut[0] && cut[1] && small >= MIN_FULL_TEXT && shared < 0.1 * small ? "partial" : "unknown";
-  return small >= MIN_FULL_TEXT && shared < 0.3 * small ? "different" : "partial";
-}
-
-/** Whether a link points at one advert, rather than a careers page shared by several. */
-export function identifiesAdvert(url: string) {
-  if (jobListing(url)) return true;
-  const link = canonicalJobUrl(url);
-  return URL.canParse(link) && /\d{3}/.test(new URL(link).pathname + new URL(link).search);
+  if (shared >= SUBSTANTIAL && shared >= 0.8 * small && cut[left.size < right.size ? 0 : 1]) return "same";
+  return !cut.includes(true) && small >= SUBSTANTIAL && shared < 0.3 * small ? "different" : "unclear";
 }
 
 type Linked = Pick<Listing, "source" | "externalId" | "url" | "applyUrl">;
 
-const linkFacts = memo((job: Linked) => ({
-  advert: job.url ? linkKey(job.url) : null,
-  apply: job.applyUrl ? linkKey(job.applyUrl) : null,
-  listing: jobListing(job.url),
-}));
+const linkFacts = memo((job: Linked) => {
+  const own = jobListing(job.url), apply = jobListing(job.applyUrl ?? null);
+  const adverts = [own, apply].filter(listing => listing !== null).map(listing => `${listing.board}:${listing.id}`);
+  return { own, page: job.url ? linkKey(job.url) : null, adverts: new Set(adverts) };
+});
 
-function sharedLink(a: Linked, b: Linked): "advert" | "page" | null {
-  const one = linkFacts(a), two = linkFacts(b);
-  if (one.advert && one.advert === two.advert) return "advert";
-  const linked = (one.advert && one.advert === two.apply && a.url) || (one.apply && one.apply === two.advert && b.url);
-  if (linked) return identifiesAdvert(linked) ? "advert" : "page";
-  if (one.apply && one.apply === two.apply) return jobListing(a.applyUrl!) ? "advert" : "page";
-  return null;
+/** The adverts on known boards that a listing is, or applies through. Any other link, such as a careers
+ * page, may be shared by several vacancies. */
+export const advertKeys = (job: Linked) => [...linkFacts(job).adverts];
+
+/** The board on which these have different numbers: another vacancy, or the same one posted again. */
+function separateNumbers(a: Linked, b: Linked) {
+  if (a.source === b.source && a.externalId && b.externalId) return a.externalId === b.externalId ? null : a.source;
+  const one = linkFacts(a).own, two = linkFacts(b).own;
+  return one && two && one.board === two.board && one.id !== two.id ? one.board : null;
 }
 
 // These boards publish separate posts with the same title and employer. Trust their numbers.
 const NUMBERED = new Set(["hscni", "nics", "jobapplyni"]);
 const competition = (job: Linked) => /^IRC\d+$/.test(job.externalId ?? "") ? job.externalId!.toLowerCase() : null;
 
-function separatePosts(a: Linked, b: Linked) {
-  if (a.source === b.source && NUMBERED.has(a.source) && a.externalId && b.externalId) return a.externalId !== b.externalId;
-  const one = linkFacts(a).listing, two = linkFacts(b).listing;
-  return !!one && !!two && one.board === two.board && NUMBERED.has(one.board) && one.id !== two.id;
-}
-
-/** Boards label the same limited contract differently, but never call it permanent. */
-function contractConflict(a: Vacancy, b: Vacancy) {
-  const [one, two] = [a, b].map(job => {
-    const { title, employment } = vacancyFacts(job);
-    const stated = [employment, ...title.match(contractTypes) ?? [], / contract$/.exec(title)?.[0]].join(" ");
-    if (/\bpermanent\b/.test(stated)) return "permanent";
-    return /\b(?:contract|contractor|temporary|fixed term|interim|seasonal|casual)\b/.test(stated) ? "limited" : null;
-  });
-  return !!one && !!two && one !== two;
+/** What the links and headings settle by themselves, or null if the adverts have to be compared. */
+function outline(a: Omit<Listing, "description">, b: Omit<Listing, "description">): Match | null {
+  const one = linkFacts(a), two = linkFacts(b);
+  if (one.own && one.page === two.page) return "duplicate";
+  if (NUMBERED.has(separateNumbers(a, b) ?? "")) return "distinct";
+  if (!one.adverts.isDisjointFrom(two.adverts)) return "duplicate";
+  if (employerKey(a.company) !== employerKey(b.company) || !sameRole(a, b)) return "distinct";
+  // sameRole keeps auto-apply's original leniency about contracts. Listings with conflicting terms are separate jobs.
+  return termsConflict(...tidyRoles(a, b)) ? "distinct" : null;
 }
 
 /** A cheap first pass that doesn't need the descriptions. */
-export function worthComparing(a: Omit<Listing, "description">, b: Omit<Listing, "description">) {
-  if (sharedLink(a, b)) return true;
-  return !separatePosts(a, b) && employerKey(a.company) === employerKey(b.company) && sameRole(a, b);
-}
+export const worthComparing = (a: Omit<Listing, "description">, b: Omit<Listing, "description">) => outline(a, b) !== "distinct";
 
 export const DUPLICATE_WINDOW_DAYS = 60;
 
+/** Only definite evidence makes a duplicate, because importing one discards it: the same advert on a
+ * known board, a shared reference or matching text. Anything less is kept for you to review. */
 export function compareListings(a: Listing, b: Listing): Match {
-  const link = sharedLink(a, b);
-  if (link === "advert") return "duplicate";
-  const employer = employerKey(a.company);
-  if (separatePosts(a, b) || employer !== employerKey(b.company) || !sameRole(a, b) || contractConflict(a, b)) return "distinct";
-
-  const verdict = judge(a, b, !!employer, link === "page");
+  const settled = outline(a, b);
+  if (settled) return settled;
+  const verdict = compareAdverts(a, b);
   // You can apply to each NIJobs and NIJobFinder advert separately, and auto-apply checks them against
   // each other. Unless the headings are identical, keep both and flag them for review.
   const [one, two] = [directListing(a.url), directListing(b.url)];
@@ -252,18 +277,16 @@ export function compareListings(a: Listing, b: Listing): Match {
   return verdict;
 }
 
-function judge(a: Listing, b: Listing, employer: boolean, sameApplyPage: boolean): Match {
+function compareAdverts(a: Listing, b: Listing): Match {
+  const employer = !!employerKey(a.company);
   const first = vacancyReference(a) ?? competition(a), second = vacancyReference(b) ?? competition(b);
   if (first && second && first !== second) return "distinct";
   if (first && second && employer) return "duplicate";
   const text = compareText(a, b);
   if (text === "different") return "distinct";
-  const same = text === "same" || sameApplyPage;
-  if (!employer && text !== "same") return "distinct";
-  const days = Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) / 86400_000;
-  if (days > DUPLICATE_WINDOW_DAYS) return same ? "possible" : "distinct";
-  if (same) return "duplicate";
-  // With no text to compare, the places must match rather than merely not conflict.
-  const placed = !!vacancyFacts(a).place.all === !!vacancyFacts(b).place.all;
-  return text === "unknown" && placed ? "duplicate" : "possible";
+  const page = linkFacts(a).page;
+  const same = text === "same" || (!!page && page === linkFacts(b).page);
+  const recent = Math.abs(Date.parse(a.createdAt) - Date.parse(b.createdAt)) <= DUPLICATE_WINDOW_DAYS * 86400_000;
+  if (!same) return employer && recent ? "possible" : "distinct";
+  return recent && !separateNumbers(a, b) ? "duplicate" : "possible";
 }

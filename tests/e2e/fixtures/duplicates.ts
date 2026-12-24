@@ -46,6 +46,16 @@ if (command === "seed") {
   const long = "Regional Learning and Organisational Development Business Partner for Community Services";
   ids.long = add("reed", long, "Northern Community Services and Supported Housing Partnership", "", { location: "Belfast" });
   ids.vague = add("adzuna", long, "Northern Community Services and Supported Housing Partnership", "", { location: null, salaryMin: null, salaryMax: null });
+} else if (command === "many") {
+  // One more pair than fits on a page. The first is the oldest, so it comes last.
+  const posts = ["Accounts", "Admissions", "Archive", "Benefits", "Building", "Catering", "Claims", "Compliance", "Contracts", "Customer", "Data", "Estates", "Events",
+    "Finance", "Fleet", "Grants", "Housing", "Library", "Licensing", "Marketing", "Outreach", "Planning", "Procurement", "Records", "Safety", "Training"];
+  for (const [i, post] of posts.entries()) {
+    for (const source of ["reed", "adzuna"]) {
+      const id = add(source, `${post} Officer`, "Lagan Services", FULL);
+      run("UPDATE jobs SET created_at = ? WHERE id = ?", new Date(Date.now() - (posts.length - i) * 60_000).toISOString(), id);
+    }
+  }
 } else if (command === "track") {
   setStatus(process.argv[3]!, "preparing");
 } else if (command === "read") {

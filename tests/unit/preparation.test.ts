@@ -216,9 +216,10 @@ test("a recruiter introduction leaves room for real vacancies and never implies 
   assert.equal(findDuplicate(advert), null);
   assert.ok(!unscoredCandidates(0, 100, null, true).some(j => j.id === call));
   assert.ok(!unscreenedCandidates(100).some(j => j.id === call));
-  updateJobDetails(call, { title: "Reporting officer", description: "Attached a vacancy." });
+  const attached = "Prepare monthly reports for the finance director, check figures with each branch and explain any variances to the board.";
+  updateJobDetails(call, { title: "Reporting officer", description: attached });
   updateJobDetails(call, { company: "Acme Manufacturing" });
-  const incoming = { ...advert, source: "greenhouse", externalId: "reporting", title: "Reporting officer", company: "Acme Manufacturing" };
+  const incoming = { ...advert, source: "greenhouse", externalId: "reporting", title: "Reporting officer", company: "Acme Manufacturing", description: attached };
   assert.equal(findDuplicate(incoming), call);
   assert.equal(findDuplicate(advert), null);
   const imported = saveImportedJob(advert);

@@ -1,9 +1,7 @@
 import "server-only";
 import { all, db, get, tx } from "./db";
 import { byRole, compareListings, employerKey, worthComparing, type Listing } from "./dedupe";
-import { linkKey } from "./job-url";
-import { changeTriage, getJob, HAS_VACANCY, jobsById, matchingJobs, type Job } from "./jobs";
-import type { Triage } from "./types";
+import { changeTriage, HAS_VACANCY, jobsById, matchingJobs, parseTriageChange, type Job, type TriageChange } from "./jobs";
 
 /** `held` copies have an application, or one that may have been sent. The review never dismisses them. */
 export type Copy = Job & { held: boolean; documents: number };
@@ -56,7 +54,7 @@ function group(copies: Copy[], uncertain: boolean): DuplicateGroup {
   return { keep, extras, uncertain, reason: decisive[1](keep) };
 }
 
-type Row = Omit<Listing, "description"> & { id: string };
+type Row = Omit<Listing, "description"> & { id: string; urlIdentity: string | null; applyIdentity: string | null };
 
 const cache = new WeakMap<object, { stamp: string; groups: DuplicateGroup[] }>();
 
@@ -75,12 +73,15 @@ export function duplicateGroups(): DuplicateGroup[] {
  */
 function findGroups(): DuplicateGroup[] {
   const rows = all<Row>(`SELECT j.id, j.source, j.external_id AS externalId, j.url, j.apply_url AS applyUrl, j.title, j.company, j.location,
-      j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt
+      j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt,
+      j.url_identity AS urlIdentity, j.apply_identity AS applyIdentity
     FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
     WHERE j.location_ok = 1 AND (j.triage != 'dismissed' OR a.id IS NOT NULL) AND ${HAS_VACANCY}`);
   const byLink = new Map<string, Row[]>();
   for (const row of rows) {
-    for (const key of new Set([...new Set([row.url, row.applyUrl])].flatMap(url => url ? linkKey(url) : []))) {
+    for (const key of new Set([row.urlIdentity, row.applyIdentity])) {
+      // Only adverts on known boards. Several vacancies can share any other page.
+      if (!key || key.startsWith("url:")) continue;
       const linked = byLink.get(key);
       if (linked) linked.push(row);
       else byLink.set(key, [row]);
@@ -131,27 +132,45 @@ export function duplicatesOf(job: Job): DuplicateGroup | null {
   return group([...copiesOf([job.id]), ...others], others.some(c => matches.get(c.id) === "possible"));
 }
 
-export interface TriageChange { id: string; from: Triage; to: Triage; updatedAt: string }
+/** What the review's form asks for: one copy, every extra copy of the job named first, or an undo.
+ * Null unless every part is valid, so a damaged request changes nothing. */
+export function copyRequest(fd: FormData): { changes: TriageChange[]; keep?: string; undoing: boolean } | null {
+  const sent = (["change", "extras", "undo"] as const).flatMap(name => fd.getAll(name).map(value => ({ name, value: String(value) })));
+  if (sent.length !== 1) return null;
+  const { name, value } = sent[0]!;
+  const parts = value.split(">");
+  if (parts.length !== (name === "extras" ? 2 : 1) || !parts[0]) return null;
+  const parsed = parts.at(-1)!.split(",").map(parseTriageChange);
+  const changes = parsed.filter(change => change !== null);
+  const undoing = name === "undo";
+  if (changes.length !== parsed.length || (name === "change" && changes.length !== 1) || new Set(changes.map(c => c.id)).size !== changes.length) return null;
+  if (changes.some(({ from, to }) => from === to || (undoing ? from : to) !== "dismissed")) return null;
+  return { changes, undoing, ...(name === "extras" && { keep: parts[0] }) };
+}
+
 class Stale extends Error {}
 
 /**
- * Applies every change or none. Copies you started tracking, edited or already dismissed in another tab
- * are left alone. With `keep`, the rest must still be copies of a job that stays in your lists.
+ * Applies every change or none. Copies with an application, or that were edited or dismissed in another
+ * tab, are left alone. Each dismissed job must leave a matching copy in your lists: the one named by
+ * `keep`, or any other. Otherwise two tabs could each dismiss the copy the other one kept.
  */
 export function changeCopies(changes: TriageChange[], keep?: string): { title: string; undo: TriageChange[] } | null {
   try {
     return tx(() => {
-      if (keep !== undefined) {
-        const kept = getJob(keep);
-        const copies = kept && duplicatesOf(kept);
-        const ids = new Set(copies && [copies.keep, ...copies.extras].map(c => c.id));
-        if (!changes.length || changes.some(c => c.id === keep || !ids.has(c.id))) throw new Stale();
+      const changing = new Set(changes.map(c => c.id));
+      if (!changes.length || changing.size !== changes.length) throw new Stale();
+      for (const { id, to } of changes) {
+        const [copy] = copiesOf([id]);
+        // Tracking a saved or dismissed job doesn't change its updated_at.
+        if (!copy || copy.held) throw new Stale();
+        if (to !== "dismissed") continue;
+        const group = duplicatesOf(copy);
+        const staying = group ? [group.keep, ...group.extras].filter(c => !changing.has(c.id)) : [];
+        if (!staying.some(c => keep === undefined || c.id === keep)) throw new Stale();
       }
       let title = "";
       const undo = changes.map(({ id, from, to, updatedAt }) => {
-        const [copy] = copiesOf([id]);
-        // Starting to track a saved job doesn't change its updated_at.
-        if (!copy || (to === "dismissed" && copy.held)) throw new Stale();
         const changed = changeTriage(id, from, to, updatedAt);
         if (!changed) throw new Stale();
         title = changed.title;

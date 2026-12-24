@@ -47,10 +47,13 @@ export function directListing(raw: string | null) {
   return { site: "NIJobFinder" as const, listing: "nijobfinder:" + match[1], url: "https://www.nijobfinder.co.uk" + u.pathname };
 }
 
+const uuid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+const UUID = new RegExp(`^${uuid}$`, "i");
 // The advert's path, without the application form that sits below it.
-const LEVER = /^(\/[^/]+\/([a-z0-9-]{6,}))(?:\/apply)?\/?$/i;
-const ASHBY = /^(\/[^/]+\/([a-z0-9-]{6,}))(?:\/application)?\/?$/i;
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const LEVER = new RegExp(`^(/[^/]+/(${uuid}))(?:/apply)?/?$`, "i");
+const ASHBY = new RegExp(`^(/[^/]+/(${uuid}))(?:/application)?/?$`, "i");
+// List the country domains. A pattern that allows any ending would also accept indeed.com.example.org.
+const INDEED = /^(?:[a-z]+\.)?indeed\.(?:com|ie|de|fr|ca|nl|es|it|be|at|ch|pt|pl|se|jp|co\.(?:uk|in|za)|com\.(?:au|br|mx|sg))$/;
 
 /**
  * The board and advert number a link identifies, however the link is written. `url` is the advert's
@@ -71,7 +74,7 @@ export function jobListing(raw: string | null): { board: string; id: string; url
     const id = u.searchParams.get("currentJobId") ?? /\/jobs\/view\/(?:[^/]*-)?(\d+)/.exec(path)?.[1];
     return id && /^\d+$/.test(id) ? { board: "linkedin", id, url: `https://www.linkedin.com/jobs/view/${id}/` } : null;
   }
-  if (/(^|\.)indeed\.[a-z.]+$/.test(host)) {
+  if (INDEED.test(host)) {
     const id = u.searchParams.get("vjk") ?? u.searchParams.get("jk");
     return id && /^[\w-]+$/.test(id) ? { board: "indeed", id, url: `https://${host}/viewjob?jk=${id}` } : null;
   }
