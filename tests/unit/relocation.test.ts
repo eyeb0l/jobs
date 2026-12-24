@@ -484,7 +484,7 @@ test("a letter keeps the relocation preferences it was written from", async () =
 test("the letter writer gets only the relocation preferences, and an invented moving date is an error", async () => {
   delete process.env.JOBS_AI_PROVIDER;
   setSecret("openai_api_key", "sk-test-not-a-real-key");
-  saveConfig((c) => { for (const task of ["cover_letter", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none" }; });
+  saveConfig((c) => { for (const task of ["cover_letter", "verify"] as const) c.ai.routes[task] = { model: "gpt-6.1-terra", effort: "none", fast: false }; });
   saveCv(candidateCv);
   saveProfile(relocating(["Scotland"], { ...contact, salaryMin: 45678, relocationSupport: "required", relocationTimeline: "Within two months of an offer" }));
   let paragraphs = [{ text: "I am open to relocating to Edinburgh within two months of an offer.", sourceIds: ["preferences", "job"] }];

@@ -242,7 +242,31 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     WHERE job_id = OLD.id;
   END;`);
   },
-  /* 10: the relocation place whose job board search found an advert, and every place a remote role is
+  /* 10: which AI calls ran, and were charged, in fast mode */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(ai_usage)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "fast")) db.exec("ALTER TABLE ai_usage ADD COLUMN fast INTEGER NOT NULL DEFAULT 0");
+  },
+  /* 11: bulk-apply packs. The items are also the work queue (see bulk-apply.ts). */ `
+  CREATE TABLE IF NOT EXISTS bulk_apply_batches (
+    id TEXT PRIMARY KEY,
+    stopped TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS bulk_apply_items (
+    batch_id TEXT NOT NULL REFERENCES bulk_apply_batches(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'queued',
+    document_id TEXT REFERENCES documents(id) ON DELETE SET NULL,
+    error TEXT,
+    queued_at TEXT NOT NULL,
+    finished_at TEXT,
+    PRIMARY KEY (batch_id, job_id)
+  );
+  CREATE INDEX IF NOT EXISTS bulk_apply_job ON bulk_apply_items(job_id);
+  CREATE INDEX IF NOT EXISTS bulk_apply_document ON bulk_apply_items(document_id);
+  `,
+  /* 12: the relocation place whose job board search found an advert, and every place a remote role is
      limited to as a JSON array, since its location text may list only the first few (see location.ts) */ (db) => {
     const cols = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
     for (const name of ["found_near", "remote_regions"]) {

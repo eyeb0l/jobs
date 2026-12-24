@@ -70,6 +70,13 @@ export function listDocuments(jobId: string): DocumentRecord[] {
   return all<DocRow>("SELECT * FROM documents WHERE job_id = ? ORDER BY created_at DESC", jobId).map(toDoc);
 }
 
+/** Which of these jobs already have a tailored CV. */
+export function jobsWithCv(jobIds: string[]): Set<string> {
+  return new Set(all<{ job_id: string }>(
+    "SELECT DISTINCT job_id FROM documents WHERE kind = 'cv' AND job_id IN (SELECT value FROM json_each(?))", JSON.stringify(jobIds),
+  ).map((r) => r.job_id));
+}
+
 export function deleteDocument(id: string) {
   run("DELETE FROM documents WHERE id = ?", id);
 }

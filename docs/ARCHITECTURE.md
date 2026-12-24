@@ -17,6 +17,7 @@ src/
     cv/           CV parsing, tailoring/cover letters, verification, HTML/PDF/DOCX rendering
     import.ts     add-a-job from URL (ATS APIs → JSON-LD → AI extraction), SSRF-guarded
     capture.ts    add-a-job from a page captured by the browser extension
+    bulk-apply.ts tailor CVs for several selected jobs: packs, background queue, retry, ZIP
     auto-apply/   NIJobs and NIJobFinder eligibility, attempt history, documents and submission grants
     autofill.ts   application-form answers for the extension (profile by code, open questions grounded)
     api-tokens.ts per-browser extension tokens          job-url.ts  canonical advert URLs (dedupe)
@@ -41,11 +42,20 @@ extension/        Chrome MV3 extension (plain JS, no build step), served zipped 
 1. **Fact base.** The CV is parsed into stable-id facts (roles, bullets, skills, education, extra facts). Parsed items whose wording isn't found in the uploaded file are flagged for review.
 2. **Citations.** The model returns statements with `sourceIds`. Role titles, employers, dates, education and certifications are copied from the fact base by code, never by the model. Skills can only be picked by id.
 3. **Deterministic checks** (`cv/verify.ts`): uncited or unknown citations and numbers not in the cited facts are errors. Distinctive terms missing from the fact base, especially ones lifted from the advert, are warnings. So are stronger verbs than the source (led/managed/owned…).
-4. **AI fact-check** (separate task/model): it labels each statement supported, overstated or unsupported.
+4. **AI fact-check** (separate task/model): it labels each statement supported, overstated or unsupported. You can turn it off. If it's on and can't run, including because its model has no API key, the document records why and the editor says so.
 5. **Application forms.** Answers to open form questions follow the same rules: cited fact ids, the deterministic checks and the AI fact-check, with flags shown in the extension before anything is filled. A question the facts can't answer comes back as "needs you" instead of a guess.
 6. **Gaps and answers.** The tailoring model lists advert asks the fact base doesn't evidence (`gaps`). On the document page you can answer them ("Do you meet something the CV doesn't show?"). Answers are stored on the next draft as `clarifications` with their own ids. They are added to the fact base for that job only, so the writer cites them and the checks above verify them like any other fact. Each draft keeps the earlier answers, and cover letters for the same job use them too. Ticking "Also add to my CV's additional facts" copies an answer into the profile's fact base under the same id, so other jobs can use it and it isn't repeated in prompts. This only happens after the draft is written. A new skill is only added if you named it in the answer it cites.
 7. **General CV export** (`cv/master.ts`, Profile → Export CV, `/api/profile/cv`): no model involved. Every line is a fact quoted under its own id, so it can't say anything the fact base doesn't. Additional facts and the postcode are left out. Nothing is stored; it is rebuilt from the saved profile on each request.
 8. **Human review.** Flags are shown inline. You can edit (marked "edited by you"), restore your original wording, or confirm a statement is accurate. "Mark final" is disabled while errors remain.
+
+## Fast mode
+
+Tailored CVs and cover letters can use the provider's fast mode, which returns the same model's output sooner at twice the token price. `DOCUMENT_GENERATION_TASKS` and `ModelInfo.fastMode` in `ai/models.ts` decide where it is available: GPT-6.1 Terra, Claude Opus 5.5 and an exact-match list of custom IDs. Models without fast mode reject the request, so add an ID only after checking the provider's documentation for the API this app calls. Claude Opus 5.6 is left out because its fast mode is only on Google Cloud. Custom models use twice the app's conservative price estimate.
+
+- **Choice.** Settings → AI models stores a default per task (`ai.routes.<task>.fast`, off unless set). `ConfigSchema` drops it for any other task or model. The job page and the CV revision form start from that default and send the choice for that run. A hidden `fast_override` field marks the toggle as shown, so an unticked box means off rather than "use the default". When the CV and cover letter have different defaults, each gets its own box.
+- **Requests.** `generateStructured` checks the task and model again before asking for OpenAI's `service_tier: "fast"` or Anthropic's `speed: "fast"`. Claude Opus 5 also needs a beta header, which is sent alongside the refusal-fallback header. An OpenAI project can make Fast its default tier for requests that don't name one, so every other call to a listed OpenAI model sends `service_tier: "default"`. For unlisted OpenAI models the tier is left out and the project default applies.
+- **Cost.** `ai_usage.fast` and the cost follow the tier or speed the provider reports, whatever was requested, and fall back to the request only if it reports none. A model without a known fast price is charged at twice its standard one. Settings → Spend lists fast calls separately, and the document header says when the writer ran in fast mode. That label is kept by the server when edits are saved.
+- **Standard speed only.** The fact-check and every other task never ask for fast mode. Neither does auto-apply, whatever the default, because nobody is waiting for those drafts.
 
 ## Conversation preparation
 
@@ -74,7 +84,19 @@ The profile holds a stance (`no`, `open` or `seeking`), the places you'd move to
 
 ## Data model (SQLite)
 
-`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget).
+`auth`, `sessions`, `settings` (config JSON + sealed secrets), `profile`, `cv`, `jobs` (listing + triage + screen + match), `applications` + `application_events`, `auto_apply_attempts`, `bulk_apply_batches` + `bulk_apply_items`, `submitted_documents`, `documents` (sealed content incl. verification), `fetch_runs`, `ai_usage` (spend ledger and monthly budget, including which calls ran in fast mode).
+
+## Bulk apply
+
+Tick up to 20 jobs on `/jobs` and **Bulk apply — tailor CVs** creates a pack at `/jobs/bulk/<id>`. A recruiter call with no advert can't be ticked or queued, by the same rule that keeps it out of assessment (`HAS_VACANCY`). Bulk apply writes CVs and never contacts an employer. You download each one, apply on the employer's site and mark it as applied.
+
+**Queue.** `bulk_apply_items` is both the record and the work queue. The server action saves the batch and returns at once. Up to three workers, shared by all packs, then claim queued rows until none are left. Each CV goes through the same `tailorCv()` as a single one, so citations, the checks in `cv/verify.ts`, the AI fact-check, the monthly budget, encryption and timeline entries all apply. With three calls in flight, up to three can cross the budget. A job queued in two packs is written once.
+
+**Failures.** A failed job keeps its error and the rest carry on. A missing or rejected key, an unknown model, the budget, or a CV or name removed part-way stops that batch and marks the remaining jobs as not attempted. So does a fact-check that hits one of these problems, since it can use a different model and key from the writer. Its CV is kept, with the warning. The same setup is checked before launch, before a retry and before each CV is claimed (`bulkBlocker`): a CV, a name, a key for the writer and, unless fact-checking is turned off, a key for the fact-checker. If one goes missing part-way, every waiting pack stops before more is spent. The queue isn't resumed after a restart, because an interrupted call may already have been charged. `cleanupStaleRuns` marks unfinished rows as interrupted, and you can retry one or all of them.
+
+**Review.** The pack shows unresolved errors from the document itself. A CV with any is held back from quick download, the ZIP and **Mark as applied** until you fix or confirm the statements, because a warning on screen wouldn't travel with the file. The download routes check the stored CV as they serve it, and the single-CV route (`/api/bulk-apply/<id>/documents/<document>`) also refuses a CV that isn't in the pack or has changed since the page was read. The editor's own export (`/api/documents/<id>/export`) still allows flagged CVs. Other CVs aren't affected. Packs never mark a document final. A new draft of a pack's CV replaces the earlier one in the pack. **Mark as applied** freezes the exact version shown as the submitted copy and can't move an application backwards. If an earlier application, or a submitted CV of any kind, is already recorded, it refuses and points to the application editor, because choosing a CV here would replace that record. A possible or confirmed automatic application is shown before **Apply**.
+
+The page polls `/api/bulk-apply/<id>` while work is running, slowing to every 30 seconds if Jobs can't be reached. The ZIP renders every PDF in one Chromium launch (`toPdfs`). Deleting a job removes it from its packs.
 
 ## Direct applications
 
@@ -96,7 +118,7 @@ Matching requires the same normalised employer and role, compatible locations, h
 
 **Additional questions.** Up to two unambiguous Yes/No prompts in the additional questions section can use the profile's UK work eligibility, visa sponsorship and full driving licence choices. The extension sends only the recognised keys to Jobs. Unknown or negated questions, missing facts, declarations, conflicting selections and controls without a readable checked state require review. The extension verifies the pre-filled contact fields and the selected answers again before submission.
 
-**Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks. Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
+**Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks, always at standard speed (see [Fast mode](#fast-mode)). Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
 
 If the browser loses access to a site, the next poll for another active site holds the inaccessible ready draft for review and lets the queue continue. A one-off check of a single site preserves ready work on any other site the browser can still access.
 

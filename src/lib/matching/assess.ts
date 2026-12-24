@@ -1,5 +1,5 @@
 import "server-only";
-import { aiAvailable, generateStructured } from "../ai/client";
+import { SETUP_PROBLEM, aiAvailable, generateStructured } from "../ai/client";
 import { MATCH_SYSTEM, factBase, jobBlock, preferencesBlock } from "../ai/prompts";
 import { sha256 } from "../crypto";
 import { getJob, saveMatch, saveMatchError, type Job } from "../jobs";
@@ -80,7 +80,7 @@ export async function assessMany(ids: string[], concurrency = 3): Promise<{ scor
           failed++;
           if (errors.length < 3 && !errors.includes(r.error)) errors.push(r.error);
           // Stop early on configuration problems rather than burning through the queue.
-          if (/API key|budget|recognise the configured model/i.test(r.error)) queue.length = 0;
+          if (SETUP_PROBLEM.test(r.error)) queue.length = 0;
         }
       }
     }),

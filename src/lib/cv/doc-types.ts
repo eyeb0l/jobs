@@ -55,6 +55,8 @@ export interface TailoredCv {
   gaps?: string[];
   /** Everything the candidate has told the writer for this job so far. */
   clarifications?: Clarification[];
+  /** The writer ran in fast mode. */
+  fastMode?: boolean;
   header: DocHeader;
   headline: Statement;
   summary: Statement;
@@ -91,6 +93,8 @@ export interface CoverLetter {
   clarifications?: Clarification[];
   /** The relocation preferences the writer was given, word for word. Only set when the job means a move they'd make. */
   relocationEvidence?: string;
+  /** The writer ran in fast mode. */
+  fastMode?: boolean;
   verification: VerificationMeta;
 }
 

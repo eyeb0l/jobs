@@ -3,17 +3,31 @@ import { AlignmentType, BorderStyle, Document, Packer, Paragraph, TabStopType, T
 import type { CoverLetter, DocContent, TailoredCv } from "./doc-types";
 import { renderHtml } from "./render";
 
-export async function toPdf(doc: DocContent): Promise<Buffer> {
+/** Render several documents with a single browser launch, in the order given. */
+export async function toPdfs(docs: DocContent[]): Promise<Buffer[]> {
+  if (!docs.length) return [];
   const { chromium } = await import("playwright-core");
   const browser = await chromium.launch({ headless: true, args: ["--disable-gpu", "--no-sandbox"] });
   try {
     const context = await browser.newContext({ javaScriptEnabled: false, offline: true });
-    const page = await context.newPage();
-    await page.setContent(renderHtml(doc), { waitUntil: "load" });
-    return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true }));
+    const pdfs: Buffer[] = [];
+    for (const doc of docs) {
+      const page = await context.newPage();
+      try {
+        await page.setContent(renderHtml(doc), { waitUntil: "load" });
+        pdfs.push(Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true })));
+      } finally {
+        await page.close();
+      }
+    }
+    return pdfs;
   } finally {
     await browser.close();
   }
+}
+
+export async function toPdf(doc: DocContent): Promise<Buffer> {
+  return (await toPdfs([doc]))[0]!;
 }
 
 const FONT = "Arial";

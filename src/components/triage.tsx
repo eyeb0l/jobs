@@ -1,23 +1,31 @@
 "use client";
 
 import { Bookmark, BookmarkCheck, RotateCcw, Undo2, X } from "lucide-react";
-import { useActionState, useState, type ReactNode } from "react";
+import { useActionState, useState, type FormEvent, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { changeTriageAction } from "@/app/actions/jobs";
 import type { Triage } from "@/lib/types";
+import { deselectJob } from "./bulk-select";
 import { Spinner } from "./forms";
 import { cx } from "./ui";
 
 export function TriageList({ children, empty }: { children: ReactNode; empty: boolean }) {
   const [result, action, pending] = useActionState(changeTriageAction, null);
   const [hidden, setHidden] = useState(false);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    setHidden(false);
+    // A dismissed job leaves the list, so it shouldn't stay selected for bulk apply.
+    const button = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    const [id, , to] = button?.value.split("|") ?? [];
+    if (id && to === "dismissed") deselectJob(id);
+  }
   return (
-    <form action={action} onSubmit={() => setHidden(false)}>
+    <form action={action} onSubmit={submit}>
       {children}
       {result && !hidden && (
         <div className={cx(
           "mx-auto flex max-w-md items-center gap-2 rounded-xl border border-line-strong bg-surface p-2 pl-4 text-sm",
-          empty ? "mt-3" : "fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-20 shadow-lg md:bottom-6",
+          empty ? "mt-3" : "fixed inset-x-4 bottom-[calc(5rem+env(safe-area-inset-bottom)+var(--bulk-bar,0px))] z-20 shadow-lg md:bottom-[calc(1.5rem+var(--bulk-bar,0px))]",
         )}>
           <span role="status" className={cx("line-clamp-2 min-w-0 flex-1", result.error && "text-bad")}>{result.message}</span>
           {result.undo && (
