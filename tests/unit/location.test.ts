@@ -61,6 +61,17 @@ test("a remote job limited to the EU or the Republic of Ireland isn't open to ev
     for (const place of ["EU", "Germany", "Berlin", "Dublin"]) assert.deepEqual(verdict(eu, [place]), ["remote", true, "target", place], `${eu} for ${place}`);
     assert.deepEqual(verdict(eu, []), ["remote", true, "open", null], eu);
   }
+  // EEA includes Norway, Iceland and Liechtenstein alongside EU states; EU-only does not.
+  for (const eea of ["Remote (EEA)", "Remote (European Economic Area)", "Remote (EU/EEA)"]) {
+    assert.deepEqual(verdict(eea, null), barred, eea);
+    for (const place of ["Oslo", "Norway", "Reykjavík", "Iceland", "Liechtenstein", "Berlin"]) {
+      assert.deepEqual(verdict(eea, [place]), ["remote", true, "target", place], `${eea} for ${place}`);
+    }
+    assert.deepEqual(verdict(eea, []), ["remote", true, "open", null], eea);
+  }
+  for (const place of ["Oslo", "Norway", "Reykjavík", "Iceland", "Liechtenstein"]) {
+    assert.deepEqual(verdict("Remote (EU only)", [place]), barred, `EU only for ${place}`);
+  }
   for (const roi of ["Remote (Republic of Ireland only)", "Remote (Ireland)", "Remote - Dublin"]) {
     assert.deepEqual(verdict(roi, null), barred, roi);
     assert.deepEqual(verdict(roi, null, true), eligible, roi);

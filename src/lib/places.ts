@@ -91,11 +91,13 @@ const AREAS: Record<string, Area> = {
   norway: country("norway", "oslo|bergen"),
   switzerland: country("switzerland", "zurich|zürich|geneva|basel|lausanne"),
   iceland: country("iceland", "reykjavik|reykjavík"),
+  liechtenstein: country("liechtenstein", "vaduz"),
 };
 const EU = "ireland austria belgium bulgaria croatia cyprus czechia denmark estonia finland france germany greece hungary italy latvia lithuania luxembourg malta netherlands poland portugal romania slovakia slovenia spain sweden".split(" ");
-AREAS.eu = { names: ["eu", "european union", "eea", "european economic area"], parts: EU };
-AREAS.europe = { names: ["europe"], parts: ["uk", "eu", "norway", "switzerland", "iceland"] };
-const COUNTRY_NAMES = new Set(["uk", "great britain", "europe", "eu", "norway", "switzerland", "iceland", ...EU].flatMap((key) => AREAS[key]!.names));
+AREAS.eu = { names: ["eu", "european union"], parts: EU };
+AREAS.eea = { names: ["eea", "european economic area"], parts: ["eu", "norway", "iceland", "liechtenstein"] };
+AREAS.europe = { names: ["europe"], parts: ["uk", "eea", "switzerland"] };
+const COUNTRY_NAMES = new Set(["uk", "great britain", "europe", "eu", "eea", "norway", "switzerland", "iceland", "liechtenstein", ...EU].flatMap((key) => AREAS[key]!.names));
 
 const CITIES = new Set(["london", "manchester", "birmingham", "newcastle", "edinburgh", "dublin"]);
 
