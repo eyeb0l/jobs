@@ -51,6 +51,19 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await page.getByLabel("Email").fill("alex@example.com");
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+
+  // Bulk apply says what is missing instead of starting a batch that can only fail.
+  await page.goto("/jobs?view=all");
+  await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
+  const bulk = page.getByRole("region", { name: "Bulk apply" });
+  const launch = bulk.getByRole("button", { name: "Bulk apply — tailor CVs" });
+  await expect(launch).toBeDisabled();
+  await expect(launch).toHaveAccessibleDescription(/CV-tailoring model has no API key/);
+  await expect(bulk).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-bulk-apply-no-keys.png", scale: "css" });
+  await bulk.getByRole("link", { name: "Add a key" }).click();
+  await expect(page).toHaveURL(/\/settings\?tab=ai$/);
+
   await page.goto("/settings?tab=extension");
   await page.getByLabel("Name this browser").fill("No keys");
   await page.getByRole("button", { name: "Create connection code" }).click();
@@ -67,4 +80,27 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await alert.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
   await expect(alert).toBeInViewport();
   await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-auto-apply-no-keys.png", scale: "css" });
+
+  // The writer and the fact-checker can use different providers. A placeholder key for one is saved here but never used.
+  await page.goto("/settings?tab=ai");
+  await page.getByLabel("Model for Fact-check generated documents").selectOption("claude-haiku-5-5");
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved.")).toBeVisible();
+  await page.getByRole("textbox", { name: /^OpenAI/ }).fill("sk-placeholder");
+  await page.getByRole("button", { name: "Save keys" }).click();
+  await expect(page.getByText("Keys saved (encrypted).")).toBeVisible();
+  await page.goto("/jobs?view=all");
+  await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
+  await expect(launch).toBeDisabled();
+  await expect(launch).toHaveAccessibleDescription(/fact-check model has no API key/);
+  await expect(bulk).toHaveCSS("opacity", "1");
+  await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-bulk-apply-no-fact-check-key.png", scale: "css" });
+  await bulk.getByRole("link", { name: "Add a key or turn off fact-checking" }).click();
+  await page.getByRole("checkbox", { name: /Fact-check generated documents/ }).uncheck();
+  await page.getByRole("button", { name: "Save AI settings" }).click();
+  await expect(page.getByText("AI settings saved.")).toBeVisible();
+  await page.goto("/jobs?view=all");
+  await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
+  await expect(launch).toBeEnabled();
+  await expect(launch).toHaveAccessibleDescription("");
 });

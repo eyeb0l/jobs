@@ -75,14 +75,17 @@ function preconditions(jobId: string) {
   return { job, profile, cv };
 }
 
-/** Run deterministic checks, then (optionally) the AI fact-check, attaching flags to each statement. */
+/**
+ * Run deterministic checks, then the AI fact-check unless it's turned off, attaching flags to each statement.
+ * A fact-check that can't run, including for want of a key, is recorded in `aiError` so it's never skipped silently.
+ */
 export async function verifyStatements(statements: Statement[], sources: FactSources, allowJobTerms: boolean) {
   for (const s of statements) {
     if (s.origin !== "ai") continue;
     s.flags = checkStatement(s, sources, { allowJobTerms });
   }
   const meta = { deterministic: true, aiModel: null as string | null, aiError: null as string | null, checkedAt: new Date().toISOString() };
-  if (!getConfig().ai.autoVerify || !aiAvailable("verify")) return meta;
+  if (!getConfig().ai.autoVerify) return meta;
   const items = statements.filter((s) => s.origin === "ai" && s.text.trim());
   if (!items.length) return meta;
   try {

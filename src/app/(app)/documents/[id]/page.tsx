@@ -66,11 +66,18 @@ export default async function DocumentPage({ params, searchParams }: {
       quotable={quotable}
       cvRoute={getConfig().ai.routes.cv_tailor}
       heading={{
-        eyebrow: job ? (
-          <Link href={jobHref(job.id, back.href)} className="inline-flex min-h-9 items-center text-accent hover:underline">
-            ← {job.title}{job.company ? ` · ${job.company}` : ""}
-          </Link>
-        ) : "Document",
+        eyebrow: (
+          <div className="flex flex-wrap gap-x-5">
+            {back.href.startsWith("/jobs/bulk") && (
+              <Link href={back.href} className="inline-flex min-h-9 items-center text-accent hover:underline">← {back.label}</Link>
+            )}
+            {job ? (
+              <Link href={jobHref(job.id, back.href)} className="inline-flex min-h-9 items-center text-accent hover:underline">
+                ← {job.title}{job.company ? ` · ${job.company}` : ""}
+              </Link>
+            ) : "Document"}
+          </div>
+        ),
         title: doc.kind === "cv" ? `Tailored CV${draft > 1 ? ` · draft ${draft}` : ""}` : "Cover letter",
         description: `Written by ${doc.model ?? "AI"}${doc.content.fastMode ? " (fast mode)" : ""} on ${formatDate(doc.createdAt)}${doc.content.verification.aiModel ? `, fact-checked by ${doc.content.verification.aiModel}` : ""}.`,
       }}

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireAuth } from "@/lib/auth";
+import { followRevision } from "@/lib/bulk-apply";
 import { fastChoice } from "@/components/fast-mode";
 import type { ActionResult } from "@/components/forms";
 import { unresolvedFlags, type DocContent } from "@/lib/cv/doc-types";
@@ -127,6 +128,7 @@ export async function reviseCvAction(_: ActionResult, fd: FormData): Promise<Act
   let next: string;
   try {
     next = await reviseCv(id, answers, { fast: fastChoice(fd, "cv") });
+    followRevision(id, next);
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : "Couldn't write the new draft.", at: Date.now() };
   }

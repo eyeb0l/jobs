@@ -79,11 +79,12 @@
 @layer base {
   html {
     background: var(--paper);
-    scroll-padding-block: 5rem calc(5.5rem + env(safe-area-inset-bottom));
+    /* The bulk-apply bar publishes its height as --bulk-bar while it is on screen. */
+    scroll-padding-block: 5rem calc(5.5rem + env(safe-area-inset-bottom) + var(--bulk-bar, 0px));
   }
 
   @media (min-width: 48rem) {
-    html { scroll-padding-bottom: 1rem; }
+    html { scroll-padding-bottom: calc(1rem + var(--bulk-bar, 0px)); }
   }
 
   body {
@@ -153,6 +154,20 @@
     .sticky-save { bottom: 1rem; }
     html:has(.sticky-save) { scroll-padding-bottom: 6rem; }
   }
+
+  .progress {
+    appearance: none;
+    display: block;
+    width: 100%;
+    height: 0.5rem;
+    border: 0 solid;
+    border-radius: 1rem;
+    overflow: clip;
+    background: var(--line);
+  }
+  .progress::-webkit-progress-bar { background: transparent; }
+  .progress::-webkit-progress-value { background: var(--accent); border-radius: 1rem; transition: inline-size 300ms; }
+  .progress::-moz-progress-bar { background: var(--accent); border-radius: 1rem; }
 
   .control {
     min-width: 0;

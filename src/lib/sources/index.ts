@@ -306,6 +306,8 @@ export function lastRun() {
 export function cleanupStaleRuns() {
   run("UPDATE fetch_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
   run("UPDATE skipped_screen_batches SET status = 'interrupted', finished_at = ? WHERE status = 'running'", now());
+  run(`UPDATE bulk_apply_items SET status = 'interrupted', error = 'Jobs restarted before this CV was written.', finished_at = ?
+    WHERE status IN ('queued', 'running')`, now());
 }
 
 export function hasAnyRun(): boolean {

@@ -71,6 +71,29 @@ test("supported completion clauses and mixed paid/voluntary evidence retain no b
   for (const statement of statements) assert.deepEqual(statement.flags, [], statement.text);
 });
 
+test("a fact-check with no key is reported, but one that's turned off or has nothing to check isn't", async () => {
+  const check = (statements: Statement[]) => verifyStatements(statements, sourceMap(candidateCv), false);
+  const statement = (): Statement => ({ id: "s", text: "Managed 40 staff.", sourceIds: ["headline"], origin: "ai", flags: [] });
+  delete process.env.JOBS_AI_PROVIDER;
+  try {
+    for (const [model, key] of [["gpt-6.1-terra", /Add an OpenAI API key/], ["claude-haiku-5-5", /Add an Anthropic API key/]] as const) {
+      saveConfig(c => { c.ai.routes.verify = { model, effort: "low", fast: false }; });
+      const checked = statement();
+      const meta = await check([checked]);
+      assert.equal(meta.deterministic, true);
+      assert.equal(meta.aiModel, null);
+      assert.match(meta.aiError!, key);
+      assert.ok(checked.flags.some(f => f.severity === "error"), "automatic checks still run");
+    }
+    assert.equal((await check([{ ...statement(), origin: "user" }])).aiError, null);
+    saveConfig(c => { c.ai.autoVerify = false; });
+    assert.equal((await check([statement()])).aiError, null);
+  } finally {
+    saveConfig(c => { c.ai.autoVerify = true; });
+    process.env.JOBS_AI_PROVIDER = "mock";
+  }
+});
+
 // Exercise the real provider adapter, but intercept EVERY fetch before it can
 // contact a provider. Fixed verdicts verify transport and propagation only.
 for (const flow of ["cv", "cover_letter", "form_answer"] as const) {

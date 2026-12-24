@@ -45,6 +45,8 @@ export interface Job {
   createdAt: string;
   updatedAt: string;
   applicationStatus: string | null;
+  /** False for a recruiter call with no advert attached, so there is nothing to assess or tailor a CV to. */
+  hasVacancy: boolean;
 }
 
 interface JobRow {
@@ -89,6 +91,7 @@ interface JobRow {
   created_at: string;
   updated_at: string;
   application_status?: string | null;
+  has_vacancy: number;
 }
 
 function toJob(r: JobRow): Job {
@@ -131,6 +134,7 @@ function toJob(r: JobRow): Job {
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     applicationStatus: r.application_status ?? null,
+    hasVacancy: !!r.has_vacancy,
   };
 }
 
@@ -200,6 +204,11 @@ export function recentSavedJobs(limit = 25): Job[] {
 
 // A recruiter introduction participates in vacancy matching once an advert is attached.
 const HAS_VACANCY = "(j.source != 'recruiter' OR COALESCE(j.url, '') != '' OR trim(j.description) != '')";
+
+/** False for a recruiter call with no advert attached, and for a deleted job. */
+export function hasVacancy(id: string): boolean {
+  return !!get(`SELECT 1 FROM jobs j WHERE j.id = ? AND ${HAS_VACANCY}`, id);
+}
 
 // Captures have no external ID, but the HSCNI advert URL identifies the post.
 function hscniId(url: string | null) {
@@ -319,7 +328,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
 }
 
 const tables = "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id";
-const SELECT = `SELECT j.*, a.status AS application_status ${tables}`;
+const columns = `j.*, a.status AS application_status, ${HAS_VACANCY} AS has_vacancy`;
+const SELECT = `SELECT ${columns} ${tables}`;
 
 export function getJob(id: string): (Job & { match: MatchResult | null; matchBasis: string | null; screen: ScreenResult | null }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
@@ -385,7 +395,7 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job &
   const limit = f.limit ?? 200;
   const offset = Math.max(0, f.offset ?? 0);
   if (!evidence || f.sort === "recent" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
-    return all<JobRow>(`SELECT j.*, a.status AS application_status ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
+    return all<JobRow>(`SELECT ${columns} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
   }
 
   // Rank the complete filtered pool before limiting. Read the large advert and
