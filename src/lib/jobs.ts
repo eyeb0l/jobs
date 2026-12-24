@@ -2,8 +2,11 @@ import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, get, now, run, tx } from "./db";
 import { canonicalJobUrl, directListing, urlDedupeKey } from "./job-url";
+import { classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
+import { getProfile } from "./profile";
+import { getConfig } from "./settings";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
 
 export interface Job {
@@ -15,6 +18,7 @@ export interface Job {
   title: string;
   company: string | null;
   location: string | null;
+  foundNear: string | null;
   remote: RemoteType;
   salaryMin: number | null;
   salaryMax: number | null;
@@ -56,6 +60,7 @@ interface JobRow {
   title: string;
   company: string | null;
   location: string | null;
+  found_near: string | null;
   remote: RemoteType;
   salary_min: number | null;
   salary_max: number | null;
@@ -101,6 +106,7 @@ function toJob(r: JobRow): Job {
     title: r.title,
     company: r.company,
     location: r.location,
+    foundNear: r.found_near ?? null,
     remote: r.remote,
     salaryMin: r.salary_min,
     salaryMax: r.salary_max,
@@ -242,8 +248,8 @@ export function insertJob(
   run(
     `INSERT INTO jobs (id, source, external_id, url, apply_url, title, company, location, remote, salary_min, salary_max,
       salary_currency, salary_period, salary_text, contract_type, description, description_truncated, posted_at, closing_date,
-      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      dedupe_key, fingerprint, triage, location_ok, filter_reason, prescore, cover_letter_requested, found_near, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     j.source,
     j.externalId,
@@ -270,6 +276,7 @@ export function insertJob(
     meta.filterReason,
     meta.prescore,
     meta.coverLetterRequested === null ? null : meta.coverLetterRequested ? 1 : 0,
+    j.foundNear ?? null,
     ts,
     ts,
   );
@@ -292,8 +299,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     closing_date: j.closingDate,
   };
   tx(() => {
-    const current = get<Pick<JobRow, "title" | "company" | "url" | "apply_url" | "external_id" | "source">>(
-      "SELECT title, company, url, apply_url, external_id, source FROM jobs WHERE id = ?", id,
+    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "source">>(
+      "SELECT title, company, location, url, apply_url, external_id, source FROM jobs WHERE id = ?", id,
     );
     if (!current) throw new Error("Job not found.");
     if (j.title !== undefined || j.company !== undefined) {
@@ -302,6 +309,8 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
         company: j.company === undefined ? current.company : j.company,
       });
     }
+    // Where a board search found the advert says nothing about a corrected location.
+    if (j.location !== undefined && j.location !== current.location) map.found_near = null;
     if (j.url !== undefined && j.url !== current.url) {
       // Keep a distinct application link supplied by the source. Only the advert link was edited.
       if (j.applyUrl === undefined && (!current.apply_url || current.apply_url === current.url)) map.apply_url = j.url;
@@ -332,8 +341,30 @@ export function getJob(id: string): (Job & { match: MatchResult | null; matchBas
   };
 }
 
+export const LOCATION_FILTERS = { local: "Local & remote", relocation: "Relocation", remote: "Remote only" } as const;
+export type LocationFilter = keyof typeof LOCATION_FILTERS;
+
+/** Places jobs against the preferences as they are now, so changing them re-sorts jobs already stored. */
+export function jobPlacer() {
+  const profile = getProfile();
+  const { includeROI } = getConfig().search;
+  return (job: Pick<Job, "location" | "foundNear" | "remote">) => classifyJobLocation(job, profile, { includeROI });
+}
+
+function idsByLocation(filter: LocationFilter): string[] {
+  const place = jobPlacer();
+  const rows = all<{ ids: string; location: string | null; remote: RemoteType; found_near: string | null }>(
+    "SELECT json_group_array(id) AS ids, location, remote, found_near FROM jobs WHERE location_ok = 1 GROUP BY location, remote, found_near",
+  );
+  return rows.filter((row) => {
+    const p = place({ location: row.location, remote: row.remote, foundNear: row.found_near });
+    return filter === "remote" ? p.kind === "remote" : needsMove(p) === (filter === "relocation");
+  }).flatMap((row) => JSON.parse(row.ids) as string[]);
+}
+
 export interface JobFilter {
   view?: "new" | "saved" | "dismissed" | "all";
+  location?: LocationFilter;
   q?: string;
   source?: string;
   minScore?: number;
@@ -360,6 +391,10 @@ function filteredJobs(f: JobFilter) {
     where.push("(j.title LIKE ? ESCAPE '!' OR j.company LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')");
     const like = `%${f.q.replace(/[!%_]/g, "!$&")}%`;
     params.push(like, like, like);
+  }
+  if (f.location) {
+    where.push("j.id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(idsByLocation(f.location)));
   }
   if (f.source) {
     where.push("j.source = ?");

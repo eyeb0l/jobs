@@ -9,7 +9,7 @@ export type FactSources = Map<string, string> & {
 };
 
 /** Map of citable id → the text it stands for (bullets carry their role context). */
-export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}): FactSources {
+export function sourceMap(cv: Cv, extra: { job?: string; goals?: string; preferences?: string } = {}): FactSources {
   const m: FactSources = new Map<string, string>();
   m.education = new Map(cv.education.map((e) => [e.id, e]));
   const roles = new Map<string, Pick<Cv["experience"][number], "id" | "title">>();
@@ -39,6 +39,7 @@ export function sourceMap(cv: Cv, extra: { job?: string; goals?: string } = {}):
   if (cv.interests) m.set("interests", cv.interests);
   if (extra.job) m.set("job", extra.job);
   if (extra.goals) m.set("goals", extra.goals);
+  if (extra.preferences) m.set("preferences", extra.preferences);
   return m;
 }
 

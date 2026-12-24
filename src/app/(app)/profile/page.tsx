@@ -11,7 +11,7 @@ import { hasExportableFacts, masterCv, masterCvBlocker } from "@/lib/cv/master";
 import { renderHtml } from "@/lib/cv/render";
 import { cvRevision, getCv, getProfile, registrationRevision } from "@/lib/profile";
 import { formatDate } from "@/lib/text";
-import { CONTRACT_TYPES, RIGHT_TO_WORK, WORK_MODES } from "@/lib/types";
+import { CONTRACT_TYPES, RELOCATION, RELOCATION_SUPPORT, RIGHT_TO_WORK, WORK_MODES, relocationMode, type Profile, type RelocationMode } from "@/lib/types";
 
 export const metadata = { title: "Profile" };
 
@@ -134,18 +134,12 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
             </div>
           </fieldset>
           <div className="grid gap-5 sm:grid-cols-2">
-            <Field label="Where you can work (on-site/hybrid)" htmlFor="locations" hint="One per line. Northern Ireland towns are recognised automatically.">
+            <Field label="Where you can work (on-site/hybrid)" htmlFor="locations" hint="Places you can reach from home, one per line. Northern Ireland towns are recognised automatically.">
               <Textarea id="locations" name="locations" rows={3} defaultValue={profile.locations.join("\n")} />
             </Field>
-            <div className="flex flex-col gap-5">
-              <Field label="Maximum commute (miles)" htmlFor="maxCommuteMiles">
-                <Input id="maxCommuteMiles" name="maxCommuteMiles" type="number" min={0} step="any" inputMode="decimal" defaultValue={profile.maxCommuteMiles ?? ""} />
-              </Field>
-              <label className="flex min-h-9 items-center gap-2 text-[0.94rem]">
-                <input type="checkbox" name="willingToRelocate" defaultChecked={profile.willingToRelocate} className="h-4 w-4" />
-                Open to relocating
-              </label>
-            </div>
+            <Field label="Maximum commute (miles)" htmlFor="maxCommuteMiles">
+              <Input id="maxCommuteMiles" name="maxCommuteMiles" type="number" min={0} step="any" inputMode="decimal" defaultValue={profile.maxCommuteMiles ?? ""} />
+            </Field>
           </div>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-1.5 text-[0.86rem] font-medium text-ink-2">Contract types</legend>
@@ -161,6 +155,7 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           <Field label="Exclude jobs mentioning" htmlFor="excludeKeywords" hint="Comma-separated. These are the only automatic exclusions besides location; employer requirements never rule a job out.">
             <Input id="excludeKeywords" name="excludeKeywords" defaultValue={profile.excludeKeywords.join(", ")} placeholder="e.g. commission only, night shifts" />
           </Field>
+          <RelocationFields profile={profile} />
           <h2 className="border-t border-line pt-5 text-lg font-semibold">Goals and writing style</h2>
           <Field label="What you're looking for, in your own words" htmlFor="goals" hint="Helps judge fit and gives cover letters genuine motivation to draw on.">
             <Textarea id="goals" name="goals" rows={4} defaultValue={profile.goals} />
@@ -237,6 +232,48 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const STANCE_HINTS: Record<RelocationMode, string> = {
+  no: "Skip jobs that would mean moving.",
+  open: "Consider jobs in the places you’d move to alongside ones near home.",
+  seeking: "You plan to move, so a job in one of your places counts as a good location.",
+};
+
+/** Hiding the details with CSS keeps them in the form, so switching to “Staying local” and back loses nothing. */
+function RelocationFields({ profile }: { profile: Profile }) {
+  const mode = relocationMode(profile);
+  return (
+    <div id="relocation" className="group/relocation grid gap-5 border-t border-line pt-5">
+      <fieldset className="grid gap-1">
+        <legend className="mb-2"><h2 className="text-lg font-semibold">Relocation</h2></legend>
+        {(Object.keys(RELOCATION) as RelocationMode[]).map((value) => (
+          <label key={value} className="flex cursor-pointer items-start gap-3 rounded-lg px-3 py-2.5 has-checked:bg-accent-soft">
+            <input type="radio" name="relocation" value={value} defaultChecked={mode === value} className="mt-1 size-4 shrink-0" />
+            <span className="text-[0.94rem] font-medium">{RELOCATION[value]}<span className="block text-[0.86rem] font-normal text-muted">{STANCE_HINTS[value]}</span></span>
+          </label>
+        ))}
+      </fieldset>
+      <div className="grid gap-5 group-has-[input[name=relocation][value=no]:checked]/relocation:hidden sm:grid-cols-2">
+        <Field label="Places you’d move to" htmlFor="relocationLocations" hint="Cities, regions or countries, one per line. Leave blank if you’d move anywhere." className="sm:col-span-2">
+          <Textarea id="relocationLocations" name="relocationLocations" rows={3} defaultValue={profile.relocationLocations.join("\n")} placeholder={"Edinburgh\nNorth West England\nIreland"} />
+        </Field>
+        <Field label="When you could move" htmlFor="relocationTimeline" hint="In your own words. A cover letter for a job there may mention it.">
+          <Input id="relocationTimeline" name="relocationTimeline" maxLength={200} defaultValue={profile.relocationTimeline} placeholder="Within two months of an offer" />
+        </Field>
+        <Field label="Help with moving costs" htmlFor="relocationSupport" hint="Guides job matching and form answers. Never mentioned in cover letters.">
+          {/* React resets the form after a save but leaves a select on its old default, so a second save would undo the first. */}
+          <Select key={profile.relocationSupport} id="relocationSupport" name="relocationSupport" defaultValue={profile.relocationSupport}>
+            {Object.entries(RELOCATION_SUPPORT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </Select>
+        </Field>
+        <p className="text-[0.86rem] text-muted sm:col-span-2">
+          Jobs already in your list are sorted by these places as soon as you save. Filter by location on the <Link href="/jobs?location=relocation" className="underline underline-offset-2">Jobs page</Link>.
+          New places are searched from your next fetch. <Link href="/settings?tab=sources#search" className="underline underline-offset-2">See what’s searched</Link>
+        </p>
+      </div>
     </div>
   );
 }

@@ -19,7 +19,7 @@ When you highlight an advert, identity fields are filled only from headings and 
 On the application form, click the extension and choose **Fill this application**.
 
 1. Pick the job you're applying for. It is preselected when the form's page is the saved advert, the advert's `/apply` page, or the job's apply link.
-2. Press **Prepare answers**. Contact details (name, email, phone, town, postcode, country, links), right to work, sponsorship, driving licence, relocation, notice period and your current role come from your profile by code, with no AI. A cover-letter box gets this job's cover letter. Open questions are answered by your **form-answer** model from your CV facts only. Each answer cites its facts and goes through the same checks as generated documents.
+2. Press **Prepare answers**. Contact details (name, email, phone, town, postcode, country, links), right to work, sponsorship, driving licence, relocation (and whether you'd need help with it, if your profile says so), notice period and your current role come from your profile by code, with no AI. A cover-letter box gets this job's cover letter. Open questions are answered by your **form-answer** model from your CV facts only. Each answer cites its facts and goes through the same checks as generated documents.
 3. Check each answer. You can edit it, untick it, or type answers for the fields left for you. Answers with errors (for example an uncited claim, or one longer than the box allows) start unticked. Closing the popup keeps the answers for that tab.
 4. Press **Fill**. This fills only the ticked fields. Attach your CV and submit the form yourself.
 

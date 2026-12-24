@@ -1,7 +1,7 @@
 import "server-only";
 import { newId, openJSON, sealJSON, seal, openBuffer, sha256 } from "./crypto";
 import { get, now, run } from "./db";
-import { CvSchema, ProfileSchema, emptyCv, emptyProfile, type Cv, type ProfessionalRegistration, type Profile } from "./types";
+import { CvSchema, ProfileSchema, emptyCv, emptyProfile, relocationMode, type Cv, type ProfessionalRegistration, type Profile } from "./types";
 
 export function cvRevision(cv: Cv) {
   return sha256(JSON.stringify(cv));
@@ -19,7 +19,8 @@ export function getProfile(): Profile {
 }
 
 export function saveProfile(profile: Profile) {
-  const valid = ProfileSchema.parse(profile);
+  const parsed = ProfileSchema.parse(profile);
+  const valid = { ...parsed, willingToRelocate: relocationMode(parsed) !== "no" };
   run(
     `INSERT INTO profile (id, data, updated_at) VALUES (1, ?, ?)
      ON CONFLICT (id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,

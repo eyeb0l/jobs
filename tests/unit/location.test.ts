@@ -31,3 +31,13 @@ test("location filter uses only the user's own preferences", () => {
   assert.equal(assessLocation({ remote: "onsite", location: "Belfast" }, { ...p, workModes: ["remote"] }, { includeROI: false }).ok, false);
   assert.equal(assessLocation({ remote: "unknown", location: null }, p, { includeROI: false }).ok, true);
 });
+
+test("relocation places accept jobs inside them and rule out the rest", () => {
+  const verdict = (location: string, relocationLocations: string[]) =>
+    assessLocation({ remote: "onsite", location }, { ...p, relocation: "seeking", relocationLocations }, { includeROI: false }).relocation;
+  assert.equal(verdict("Glasgow", ["Scotland"]), "target");
+  assert.equal(verdict("Cork, Ireland", ["Republic of Ireland"]), "target");
+  assert.equal(verdict("London", ["UK"]), "target");
+  for (const location of ["New York, NY", "Sydney, Australia"]) assert.equal(verdict(location, ["UK", "Ireland"]), "none", location);
+  assert.equal(verdict("New York, NY", []), "open");
+});

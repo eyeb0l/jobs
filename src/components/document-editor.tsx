@@ -58,7 +58,7 @@ function StatementItem({ s, sources, quotable, onChange, onRemove, label, bullet
         <ul className="mx-2 mb-2 flex flex-col gap-1.5 rounded-[6px] bg-sunken px-3 py-2 text-[0.82rem] text-ink-2">
           {s.sourceIds.map((id) => (
             <li key={id}>
-              {id === "job" ? <em className="text-muted">The job advert</em> : id === "goals" ? <><em className="text-muted">Your goals:</em> {sources.goals}</> : sources[id] ?? <span className="text-bad">Unknown fact “{id}”</span>}
+              {id === "job" ? <em className="text-muted">The job advert</em> : id === "goals" ? <><em className="text-muted">Your goals:</em> {sources.goals}</> : id === "preferences" ? <><em className="text-muted">Your preferences:</em> {sources.preferences}</> : sources[id] ?? <span className="text-bad">Unknown fact “{id}”</span>}
             </li>
           ))}
         </ul>

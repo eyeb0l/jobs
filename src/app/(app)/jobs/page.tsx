@@ -11,40 +11,49 @@ import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
-import { countJobs, jobCounts, listJobs } from "@/lib/jobs";
+import { LOCATION_FILTERS, countJobs, jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
+import { getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
 import { SOURCE_LABELS, lastRun } from "@/lib/sources";
 import { relativeDays } from "@/lib/text";
+import { relocationMode } from "@/lib/types";
 
 export const metadata = { title: "Jobs" };
 
 function Filters({ search }: { search: JobSearch }) {
-  const { view, q, minScore, source, sort } = search;
+  const { view, q, location, minScore, source, sort } = search;
   const scores = [50, 70, 85];
   if (minScore && !scores.includes(minScore)) scores.push(minScore);
   return (
-    <Form key={jobsHref(search)} role="search" action="/jobs" className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1fr_auto] lg:grid-cols-[1fr_9rem_12rem_10rem_auto]">
+    <Form key={jobsHref(search)} role="search" action="/jobs" className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1fr_1fr_auto] lg:grid-cols-[1fr_10.5rem_11rem_7.5rem_9rem_auto]">
       <input type="hidden" name="view" value={view} />
       <div className="relative col-span-full lg:col-span-1">
         <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
         <Input type="search" name="q" defaultValue={q} maxLength={200} placeholder="Title, company or location" aria-label="Search jobs" className="pl-10" />
       </div>
-      <Select name="min" defaultValue={minScore ?? ""} aria-label="Minimum fit">
-        <option value="">Any fit</option>
-        {scores.map(score => <option key={score} value={score}>{score}+ fit</option>)}
+      <Select name="location" defaultValue={location ?? ""} aria-label="Location">
+        <option value="">All locations</option>
+        {Object.entries(LOCATION_FILTERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </Select>
       <Select name="source" defaultValue={source} aria-label="Source">
         <option value="">All sources</option>
         {source && !Object.hasOwn(SOURCE_LABELS, source) && <option value={source}>{source}</option>}
         {Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </Select>
-      <Select name="sort" defaultValue={sort} aria-label="Sort">
-        <option value="score">Best fit</option>
-        <option value="adaptive">Adaptive fit</option>
-        <option value="recent">Newest</option>
-      </Select>
-      <SubmitButton variant="secondary" className="min-w-24">Apply</SubmitButton>
+      {/* On a phone these three share a row, so the results stay in view above the navigation bar. */}
+      <div className="col-span-full grid grid-cols-[6rem_1fr_auto] gap-2 md:contents">
+        <Select name="min" defaultValue={minScore ?? ""} aria-label="Minimum fit">
+          <option value="">Any fit</option>
+          {scores.map(score => <option key={score} value={score}>{score}+ fit</option>)}
+        </Select>
+        <Select name="sort" defaultValue={sort} aria-label="Sort">
+          <option value="score">Best fit</option>
+          <option value="adaptive">Adaptive fit</option>
+          <option value="recent">Newest</option>
+        </Select>
+        <SubmitButton variant="secondary" className="max-sm:px-3 md:min-w-24">Apply</SubmitButton>
+      </div>
     </Form>
   );
 }
@@ -74,16 +83,18 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const filter = searchFilter(requested);
   const evidence = sort === "adaptive" ? adaptiveEvidence() : undefined;
   const counts = jobCounts();
-  const filtered = !!(filter.q || filter.source || filter.minScore);
+  const filtered = !!(filter.q || filter.location || filter.source || filter.minScore);
   const total = filtered ? countJobs(filter) : counts[view];
   const pages = Math.max(1, Math.ceil(total / JOBS_PER_PAGE));
   const page = Math.min(pages, requested.page);
   const search = { ...requested, page };
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
+  const placeOf = jobPlacer();
   const last = lastRun();
   const canScore = aiAvailable("job_match");
   const clear = jobsHref({ view, sort });
+  const stayingLocal = filter.location === "relocation" && relocationMode(getProfile()) === "no";
   const [title, description] = empty[view];
 
   return (
@@ -128,11 +139,16 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       <TriageList key={jobsHref(requested)} empty={!jobs.length}>
         {jobs.length ? (
           <ul className="panel divide-y divide-line">
-            {jobs.map(job => <JobRow key={job.id} job={job} rankShift={job.rankShift} from={jobsHref(search)} />)}
+            {jobs.map(job => <JobRow key={job.id} job={job} place={placeOf(job)} rankShift={job.rankShift} from={jobsHref(search)} />)}
           </ul>
         ) : filtered ? (
-          <EmptyState title="No jobs match these filters" description={`Try a different search or clear the filters in “${VIEW_LABELS[view]}”.`}
-            action={<LinkButton href={clear}>Clear filters</LinkButton>} />
+          <EmptyState title="No jobs match these filters" description={stayingLocal
+            ? "Jobs that would mean moving are skipped while your profile says you’re staying local."
+            : `Try a different search or clear the filters in “${VIEW_LABELS[view]}”.`}
+            action={<>
+              <LinkButton href={clear}>Clear filters</LinkButton>
+              {stayingLocal && <LinkButton href="/profile?tab=preferences#relocation" variant="ghost">Change relocation preferences</LinkButton>}
+            </>} />
         ) : (
           <EmptyState title={title} description={description} action={
             view === "saved" || view === "dismissed" ? <LinkButton href="/jobs">Browse jobs</LinkButton> :

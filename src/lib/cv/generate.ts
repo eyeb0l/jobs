@@ -1,14 +1,14 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable, generateStructured } from "../ai/client";
-import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock } from "../ai/prompts";
+import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock, relocationPreferences } from "../ai/prompts";
 import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
-import { getJob } from "../jobs";
+import { getJob, jobPlacer } from "../jobs";
 import { getConfig } from "../settings";
 import { getCv, getProfile, saveCv } from "../profile";
-import { cvIsEmpty, type Cv } from "../types";
+import { cvIsEmpty, relocationMode, type Cv } from "../types";
 import type { Clarification, CoverLetter, Statement, TailoredCv } from "./doc-types";
 import { headerFrom } from "./master";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
@@ -288,6 +288,8 @@ export function latestClarifications(jobId: string): Clarification[] {
 export async function writeCoverLetter(jobId: string): Promise<string> {
   const { job, profile, cv } = preconditions(jobId);
   const answers = latestClarifications(jobId);
+  // Only for a move they've said they'd make. Otherwise the letter stays silent on it.
+  const relocation = jobPlacer()(job).relocation !== "none" ? relocationPreferences(profile) : undefined;
   if (!aiAvailable("cover_letter")) throw new Error("Add an API key for the cover-letter model in Settings.");
   const { data, model } = await generateStructured({
     task: "cover_letter",
@@ -304,11 +306,16 @@ Cover letter specifics:
 - Structure: why this role (grounded in the advert and, if given, the candidate's goals — cite "goals"); two short paragraphs evidencing the most relevant requirements with specific facts; a brief, confident close.
 - Statements about the employer must come from the advert (cite "job"). Don't claim knowledge of the company beyond the advert, and don't invent reasons for admiring it.
 - Address gaps honestly by pointing to genuinely transferable experience; never claim experience the facts don't show.
-- 250-400 words. First person. Warm, professional, specific.
+- 250-400 words. First person. Warm, professional, specific.${
+      relocation
+        ? `
+- This job would mean relocating, and <candidate_preferences> says how the candidate feels about that. You may address it once, briefly and naturally, in a sentence that cites "preferences". Say only what it states. Never invent or imply a moving date, housing, travel or family arrangements, ties to the area, or that the employer has offered or will fund the move. Don't ask for help with relocating or name other places they'd consider.`
+        : ""
+    }
 ${profile.writingNotes ? `\nThe candidate's writing preferences: ${profile.writingNotes}` : ""}
 
 ${UNTRUSTED_NOTE}`,
-    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${jobBlock(job)}`,
+    input: `${profile.goals ? `<candidate_goals id="goals">\n${profile.goals}\n</candidate_goals>\n\n` : ""}${relocation ? `<candidate_preferences id="preferences">\n${relocation}\n</candidate_preferences>\n\n` : ""}<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${jobBlock(job)}`,
     maxOutputTokens: 8000,
     mock: () => ({
       recipientName: null,
@@ -316,6 +323,7 @@ ${UNTRUSTED_NOTE}`,
         { text: `I am writing to apply for the ${job.title} role${job.company ? ` at ${job.company}` : ""}.`, sourceIds: ["job"] },
         ...cv.experience.slice(0, 2).flatMap((e) => (e.bullets[0] ? [{ text: e.bullets[0].text, sourceIds: [e.bullets[0].id] }] : [])),
         ...answers.map((a) => ({ text: a.text, sourceIds: [a.id] })),
+        ...(relocation ? [{ text: `I am ${relocationMode(profile) === "seeking" ? "actively looking" : "open"} to relocate for this role.`, sourceIds: ["preferences"] }] : []),
         { text: "I would welcome the opportunity to discuss how my experience could contribute to your team.", sourceIds: ["job"] },
       ],
       notes: ["Mock cover letter."],
@@ -340,8 +348,9 @@ ${UNTRUSTED_NOTE}`,
   };
   // Direct listings can name the employer and role only in their heading.
   // Give the checker the same identity as the writer, as advert evidence.
-  const advert = [job.title, job.company, job.description].filter(Boolean).join("\n");
-  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: advert, goals: profile.goals }), true);
+  // The same goes for the place they'd be moving to.
+  const advert = [job.title, job.company, relocation && job.location, job.description].filter(Boolean).join("\n");
+  doc.verification = await verifyStatements(doc.paragraphs, sourceMap(withAnswers(cv, answers), { job: advert, goals: profile.goals, preferences: relocation }), true);
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, "Cover letter created");
   return id;

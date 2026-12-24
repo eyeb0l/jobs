@@ -17,6 +17,15 @@ export const CONTRACT_TYPES = {
   part_time: "Part-time",
 } as const;
 
+export const RELOCATION = { no: "Staying local", open: "Open to relocating", seeking: "Actively looking to relocate" } as const;
+export type RelocationMode = keyof typeof RELOCATION;
+export const RELOCATION_SUPPORT = {
+  unspecified: "Prefer not to say",
+  not_needed: "Not needed, I'd fund the move myself",
+  preferred: "Preferred, but not essential",
+  required: "Required, I'd need the employer's help",
+} as const;
+
 const str = z.string().default("");
 const list = z.array(z.string()).default([]);
 
@@ -48,7 +57,14 @@ export const ProfileSchema = z.object({
   workModes: z.array(z.enum(["remote", "hybrid", "onsite"])).default(["remote", "hybrid", "onsite"]),
   locations: z.array(z.string()).default(["Northern Ireland"]),
   maxCommuteMiles: z.number().nullable().default(30),
+  /** Kept in step with `relocation` on save. Profiles from before `relocation` existed only have this. */
   willingToRelocate: z.boolean().default(false),
+  relocation: z.enum(Object.keys(RELOCATION) as [RelocationMode]).optional(),
+  /** Cities, regions or countries they'd move to. Empty means anywhere. */
+  relocationLocations: list,
+  relocationSupport: z.enum(Object.keys(RELOCATION_SUPPORT) as [keyof typeof RELOCATION_SUPPORT]).default("unspecified"),
+  /** When they could move, in their own words. */
+  relocationTimeline: str,
   contractTypes: z.array(z.enum(["permanent", "contract", "temporary", "part_time"])).default(["permanent"]),
   seniority: str,
   excludeKeywords: list,
@@ -58,6 +74,11 @@ export const ProfileSchema = z.object({
   writingNotes: str,
 });
 export type Profile = z.infer<typeof ProfileSchema>;
+
+/** The relocation stance. An older profile with only the yes/no setting counts as open to it. */
+export function relocationMode(p: Pick<Profile, "willingToRelocate"> & Partial<Pick<Profile, "relocation">>): RelocationMode {
+  return p.relocation ?? (p.willingToRelocate ? "open" : "no");
+}
 
 // ---- Master CV: the only facts the AI may use ----
 const bullet = z.object({ id: z.string(), text: z.string() });
@@ -123,6 +144,8 @@ export interface NormalisedJob {
   remote: RemoteType;
   /** Free-text location eligibility for remote roles, e.g. "UK only", "USA". */
   remoteRegions?: string[];
+  /** The relocation place whose job board search found this, e.g. "Manchester" for a job in Salford. */
+  foundNear?: string | null;
   salaryMin?: number | null;
   salaryMax?: number | null;
   salaryCurrency?: string | null;

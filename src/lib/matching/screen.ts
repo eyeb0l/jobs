@@ -36,7 +36,7 @@ export const SCREEN_QUESTIONS: DecisionQuestion[] = [
     type: "score",
     name: "fit",
     instructions:
-      "How well does the candidate fit this job overall? Weigh their CV facts against what the employer wants, together with location and work mode, salary (if both are known) and seniority against the candidate's preferences.",
+      "How well does the candidate fit this job overall? Weigh their CV facts against what the employer wants, together with location and work mode, salary (if both are known) and seniority against the candidate's preferences. Judge a job away from where they live by their relocation preferences: if they are open to relocating or actively looking to, a job inside one of their relocation places is a good location fit and the move doesn't count against it. A job that needs a move they haven't said they'd make is a poor location fit, and so is one that refuses relocation help they require.",
     levels: FIT_BANDS.map((b) => ({ label: b.label, description: b.description })),
   },
   {
