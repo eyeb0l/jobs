@@ -242,6 +242,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     WHERE job_id = OLD.id;
   END;`);
   },
+  /* 10: which AI calls ran, and were charged, in fast mode */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(ai_usage)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "fast")) db.exec("ALTER TABLE ai_usage ADD COLUMN fast INTEGER NOT NULL DEFAULT 0");
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

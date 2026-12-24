@@ -12,6 +12,7 @@ import {
   updateAppDetailsAction,
   updateJobAction,
 } from "@/app/actions/jobs";
+import { FastModeToggle } from "@/components/fast-mode";
 import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, salaryLabel, statusTone } from "@/components/job-bits";
 import { ApplicationFields } from "@/components/application-fields";
@@ -71,6 +72,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
   const hasCv = !cvIsEmpty(getCv().cv);
+  const { cv_tailor: cvRoute, cover_letter: letterRoute } = getConfig().ai.routes;
   const salary = salaryLabel(job);
 
   return (
@@ -325,9 +327,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </p>
             )}
             <div className="mt-4 flex flex-col gap-2">
-              <ActionForm action={generateAction} leavesPage className="flex flex-col gap-2">
+              <ActionForm action={generateAction} leavesPage className="flex flex-col gap-3">
                 <input type="hidden" name="from" value={back.href} />
                 <input type="hidden" name="id" value={job.id} />
+                {hasCv && <FastModeToggle routes={{ cv: canWrite ? cvRoute : undefined, cover_letter: canWriteLetter ? letterRoute : undefined }} />}
                 <SubmitButton name="kind" value="cv" variant="primary" pendingText="Writing… (up to a minute)" disabled={!canWrite || !hasCv}>
                   <FileText size={15} aria-hidden /> Tailor my CV
                 </SubmitButton>

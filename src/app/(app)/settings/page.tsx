@@ -65,9 +65,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { tab: requested } = await searchParams;
   const tab = requested === "sources" || requested === "extension" || requested === "auto-apply" || requested === "security" ? requested : "ai";
   const c = getConfig();
-  const usage = tab === "ai" ? all<{ task: string; model: string; n: number; cost: number; inp: number; out: number }>(
-    `SELECT task, model, COUNT(*) AS n, SUM(cost_usd) AS cost, SUM(input_tokens) AS inp, SUM(output_tokens) AS out
-     FROM ai_usage WHERE created_at >= ? GROUP BY task, model ORDER BY cost DESC`,
+  const usage = tab === "ai" ? all<{ task: string; model: string; fast: number; n: number; cost: number; inp: number; out: number }>(
+    `SELECT task, model, fast, COUNT(*) AS n, SUM(cost_usd) AS cost, SUM(input_tokens) AS inp, SUM(output_tokens) AS out
+     FROM ai_usage WHERE created_at >= ? GROUP BY task, model, fast ORDER BY cost DESC`,
     new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString(),
   ) : [];
   const spend = tab === "ai" ? monthSpendUsd() : 0;
@@ -116,7 +116,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </Section>
 
               <Section id="models" title="Models by task" description="Choose a model and its reasoning effort. Prices are estimated USD per million input and output tokens. Custom model costs use a conservative estimate." className="border-t border-line">
-                <ActionForm action={saveAiAction} saveLabel="Save AI settings" className="flex flex-col gap-6">
+                <ActionForm action={saveAiAction} keepFields saveLabel="Save AI settings" className="flex flex-col gap-6">
                   <Card className="divide-y divide-line">
                     {(Object.keys(TASKS) as Task[]).map(t => (
                       <ModelRoute key={t} task={t} {...c.ai.routes[t]} />
@@ -175,8 +175,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                       </thead>
                       <tbody className="tabular-nums">
                         {usage.map((u) => (
-                          <tr key={u.task + u.model} className="border-b border-line">
+                          <tr key={u.task + u.model + u.fast} className="border-b border-line">
                             <td className="py-2 pr-4">{TASKS[u.task as Task]?.label ?? DECISION_TASKS[u.task as DecisionTask]?.label ?? u.task}
+                              {!!u.fast && <Badge tone="accent" className="ml-2">Fast</Badge>}
                               <span className="mt-1 block text-xs text-muted sm:hidden">{u.model} · {u.inp.toLocaleString("en-GB")} in / {u.out.toLocaleString("en-GB")} out</span>
                             </td>
                             <td className="hidden py-2 pr-4 text-ink-2 sm:table-cell">{u.model}</td>

@@ -9,9 +9,19 @@ export interface ModelInfo {
   inputPerM: number;
   outputPerM: number;
   efforts: Effort[];
+  /** Set only where the provider offers fast mode on the API this app calls. Other models reject the request. */
+  fastMode?: FastMode;
+}
+
+export interface FastMode {
+  inputPerM: number;
+  outputPerM: number;
+  /** Beta header the model still needs for fast mode. */
+  beta?: string;
 }
 
 // Prices checked 2026-11-01: OpenAI model page for gpt-6.1-terra; Anthropic pricing for Claude.
+// Fast mode support and prices checked 2026-12-24: OpenAI pricing page; Anthropic fast mode guide.
 export const MODELS: ModelInfo[] = [
   {
     id: "gpt-6.1-terra",
@@ -20,6 +30,7 @@ export const MODELS: ModelInfo[] = [
     inputPerM: 1,
     outputPerM: 5,
     efforts: ["none", "low", "medium", "high", "xhigh", "max"],
+    fastMode: { inputPerM: 2, outputPerM: 10 },
   },
   {
     id: "claude-opus-5-5",
@@ -28,6 +39,7 @@ export const MODELS: ModelInfo[] = [
     inputPerM: 4,
     outputPerM: 20,
     efforts: ["low", "medium", "high", "xhigh", "max"],
+    fastMode: { inputPerM: 8, outputPerM: 40 },
   },
   {
     id: "claude-sonnet-5-5",
@@ -70,18 +82,41 @@ export const DECISIONS_MODEL: ModelInfo = {
   efforts: [],
 };
 
+/**
+ * Custom model IDs known to support fast mode, all at twice their standard price. Matched exactly, so
+ * fine-tuned models and unknown IDs are never asked to use it.
+ * Checked 2026-12-24: OpenAI pricing page; Anthropic fast mode guide. At that date Claude Opus 5.6 had
+ * fast mode only on Google Cloud, and the Claude API this app calls rejects it, so it is left out.
+ */
+const CUSTOM_FAST_MODELS = new Map<string, Pick<FastMode, "beta">>([
+  ["gpt-6.3-astra", {}],
+  ["gpt-6.2-astra", {}],
+  ["gpt-6-astra", {}],
+  ["gpt-6.2-sol", {}],
+  ["gpt-6.1-sol", {}],
+  ["gpt-6-sol", {}],
+  ["gpt-5.6-sol", {}],
+  ["claude-fable-5-2", {}],
+  ["claude-mythos-5-2", {}],
+  ["claude-opus-5", { beta: "fast-mode-2026-02-01" }],
+]);
+
 export function modelInfo(id: string): ModelInfo {
   const known = [...MODELS, DECISIONS_MODEL].find((m) => m.id === id);
   if (known) return known;
   // Custom model IDs: infer provider from the name and use a conservative price.
   const provider = id.startsWith("claude") ? "anthropic" : "openai";
+  const inputPerM = 10;
+  const outputPerM = 50;
+  const fast = CUSTOM_FAST_MODELS.get(id);
   return {
     id,
     provider,
     label: id,
-    inputPerM: 10,
-    outputPerM: 50,
+    inputPerM,
+    outputPerM,
     efforts: provider === "openai" ? ["none", "low", "medium", "high", "xhigh", "max"] : ["low", "medium", "high", "xhigh", "max"],
+    ...(fast ? { fastMode: { inputPerM: inputPerM * 2, outputPerM: outputPerM * 2, ...fast } } : {}),
   };
 }
 
@@ -97,6 +132,22 @@ export const TASKS = {
 } as const satisfies Record<string, { label: string; defaultEffort: Effort }>;
 
 export type Task = keyof typeof TASKS;
+
+/** The writing tasks someone waits for. Fast mode is only offered, and only ever requested, for these. */
+export const DOCUMENT_GENERATION_TASKS: ReadonlySet<Task> = new Set<Task>(["cv_tailor", "cover_letter"]);
+
+/** Whether a model can run in fast mode and, when given, whether the task may use it. */
+export function supportsFastMode(modelId: string, task?: Task): boolean {
+  return (!task || DOCUMENT_GENERATION_TASKS.has(task)) && !!modelInfo(modelId).fastMode;
+}
+
+/** The price of fast mode for labels, e.g. "2× cost ($8/$40 per MTok)". */
+export function fastModeCost(modelId: string): string {
+  const { inputPerM, fastMode } = modelInfo(modelId);
+  if (!fastMode) return "";
+  const estimate = MODELS.some((m) => m.id === modelId) ? "" : "estimated ";
+  return `${fastMode.inputPerM / inputPerM}× cost (${estimate}$${fastMode.inputPerM}/$${fastMode.outputPerM} per MTok)`;
+}
 
 /** Tasks that run on the Decisions endpoint. Their model is fixed (DECISIONS_MODEL). */
 export const DECISION_TASKS = {
