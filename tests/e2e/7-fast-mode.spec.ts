@@ -12,6 +12,7 @@ type Choice = { model: string; fast?: boolean };
 
 const model = (page: Page, task: Task) => page.getByRole("combobox", { name: `Model for ${task}`, exact: true });
 const settingsToggle = (page: Page, task: Task) => page.getByRole("checkbox", { name: `Fast mode for ${task}`, exact: true });
+const effort = (page: Page, task: Task) => page.getByRole("combobox", { name: `Reasoning effort for ${task}`, exact: true });
 /** The per-run toggles on the job and document pages. */
 const runToggle = (page: Page) => page.getByRole("checkbox", { name: /^Fast mode/ });
 
@@ -33,7 +34,21 @@ async function configure(page: Page, choices: Partial<Record<Task, Choice>>) {
   await save(page);
 }
 
-const effort = (page: Page, task: Task) => page.getByRole("combobox", { name: `Reasoning effort for ${task}`, exact: true });
+/** Check the server's copy of the CV settings in a second tab, leaving this one as it is. */
+async function expectStored(page: Page, id: string, level: string, fast: boolean) {
+  const other = await page.context().newPage();
+  await other.goto("/settings?tab=ai");
+  await expect(model(other, "Tailor CV")).toHaveValue(id);
+  await expect(effort(other, "Tailor CV")).toHaveValue(level);
+  await expect(settingsToggle(other, "Tailor CV")).toBeChecked({ checked: fast });
+  await other.close();
+}
+
+async function restoreDefaults(page: Page) {
+  await configure(page, defaults);
+  await effort(page, "Tailor CV").selectOption("medium");
+  await save(page);
+}
 
 const defaults = { "Tailor CV": { model: "gpt-6.1-terra", fast: false }, "Write cover letter": { model: "gpt-6.1-terra", fast: false } };
 
@@ -115,24 +130,20 @@ test("fast mode: a saved unsupported model forgets the toggle without a reload",
   const cv = model(page, "Tailor CV");
   const toggle = settingsToggle(page, "Tailor CV");
   const level = effort(page, "Tailor CV");
-  const stored = async (id: string, saved: string, fast: boolean) => {
-    // A second tab reads the server's copy while this one stays open.
-    const other = await page.context().newPage();
-    await other.goto("/settings?tab=ai");
-    await expect(model(other, "Tailor CV")).toHaveValue(id);
-    await expect(effort(other, "Tailor CV")).toHaveValue(saved);
-    await expect(settingsToggle(other, "Tailor CV")).toBeChecked({ checked: fast });
-    await other.close();
-  };
   try {
     await cv.selectOption("gpt-6.1-terra");
     await level.selectOption("high");
     await toggle.check();
     await save(page);
-    await expect(cv).toHaveValue("gpt-6.1-terra");
-    await expect(level).toHaveValue("high");
-    await expect(toggle).toBeChecked();
-    await stored("gpt-6.1-terra", "high", true);
+    // Saving something else straight after must not change the model's settings.
+    for (const budget of ["21", "20"]) {
+      await expect(cv).toHaveValue("gpt-6.1-terra");
+      await expect(level).toHaveValue("high");
+      await expect(toggle).toBeChecked();
+      await page.getByLabel("Monthly budget (USD)").fill(budget);
+      await save(page);
+      await expectStored(page, "gpt-6.1-terra", "high", true);
+    }
 
     // Comparing models without saving keeps the choice.
     await cv.selectOption("claude-haiku-5-5");
@@ -142,7 +153,7 @@ test("fast mode: a saved unsupported model forgets the toggle without a reload",
 
     await cv.selectOption("claude-haiku-5-5");
     await save(page);
-    await stored("claude-haiku-5-5", "high", false);
+    await expectStored(page, "claude-haiku-5-5", "high", false);
     await cv.selectOption("gpt-6.1-terra");
     await expect(toggle).toBeEnabled();
     await expect(toggle).not.toBeChecked();
@@ -157,11 +168,46 @@ test("fast mode: a saved unsupported model forgets the toggle without a reload",
     await cv.selectOption("gpt-6.1-terra");
     await expect(toggle).not.toBeChecked();
     await save(page);
-    await stored("gpt-6.1-terra", "high", false);
+    await expectStored(page, "gpt-6.1-terra", "high", false);
   } finally {
-    await configure(page, defaults);
-    await effort(page, "Tailor CV").selectOption("medium");
+    await restoreDefaults(page);
+  }
+});
+
+test("fast mode: a rejected save keeps the toggle and effort without a reload", async ({ page }) => {
+  await login(page);
+  await page.goto("/settings?tab=ai");
+  const cv = model(page, "Tailor CV");
+  const toggle = settingsToggle(page, "Tailor CV");
+  const level = effort(page, "Tailor CV");
+  try {
+    await cv.selectOption("gpt-6.1-terra");
+    await level.selectOption("high");
+    await toggle.check();
     await save(page);
+
+    // gpt-6-luna only supports Decisions, so the server refuses it as a writing model.
+    await cv.selectOption("__custom");
+    await page.getByLabel("Custom model ID for Tailor CV").fill("gpt-6-luna");
+    await expect(toggle).toBeDisabled();
+    await page.getByRole("button", { name: "Save AI settings" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Choose a writing model for “Tailor CV”." })).toBeVisible();
+    await expect(cv).toHaveValue("__custom");
+    await expectStored(page, "gpt-6.1-terra", "high", true);
+
+    await cv.selectOption("gpt-6.1-terra");
+    await expect(level).toHaveValue("high");
+    await expect(toggle).toBeChecked();
+    await save(page);
+    await expectStored(page, "gpt-6.1-terra", "high", true);
+
+    // Once a save goes through, the unsupported model's settings are the ones that count.
+    await cv.selectOption("claude-haiku-5-5");
+    await save(page);
+    await cv.selectOption("gpt-6.1-terra");
+    await expect(toggle).not.toBeChecked();
+  } finally {
+    await restoreDefaults(page);
   }
 });
 

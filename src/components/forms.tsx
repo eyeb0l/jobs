@@ -1,7 +1,7 @@
 "use client";
 
 import { Eye, EyeOff, Trash2 } from "lucide-react";
-import { Fragment, useActionState, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, createContext, useActionState, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { Button, Input, Notice, cx } from "./ui";
 import { useUnsavedChanges } from "./use-unsaved-changes";
@@ -47,6 +47,9 @@ export function EditorFields({ className, ...props }: ComponentProps<"fieldset">
   return <fieldset {...props} className={cx("min-w-0", className)} disabled={!ready} aria-busy={!ready} />;
 }
 
+/** Goes up each time the surrounding ActionForm saves, for fields that hold more state than they submit. */
+export const SaveCount = createContext(0);
+
 /** React normally resets uncontrolled inputs even when a server action returns a validation error. */
 export function ActionForm({
   action,
@@ -72,7 +75,8 @@ export function ActionForm({
   leavesPage?: boolean;
   confirmMessage?: string;
 }) {
-  const [revision, setRevision] = useState(0);
+  // Skips rejected saves, and saves overtaken by an edit made while they were running.
+  const [saves, setSaves] = useState(0);
   const [edited, setEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
   const preserve = useRef(false);
@@ -90,7 +94,7 @@ export function ActionForm({
     if (!result?.ok) preserve.current = true;
     if (result?.ok && !preserve.current) {
       setDirty(false);
-      if (refreshFieldsOnSuccess) setRevision(current => current + 1);
+      setSaves(current => current + 1);
     }
     return result;
   }
@@ -130,7 +134,9 @@ export function ActionForm({
         if (keepFields || refreshFieldsOnSuccess || preserve.current) event.preventDefault();
       }}>
       {messagePosition === "top" && msg}
-      <Fragment key={revision}>{children}</Fragment>
+      <SaveCount value={saves}>
+        <Fragment key={refreshFieldsOnSuccess ? saves : undefined}>{children}</Fragment>
+      </SaveCount>
       {saveLabel ? (
         <div className={cx("col-span-full flex flex-wrap items-center gap-3", dirty && state?.ok === false && !edited && "max-sm:flex-col max-sm:items-start", (dirty || state || pending) && "sticky-save")}>
           <SubmitButton pendingText="Saving…">{saveLabel}</SubmitButton>

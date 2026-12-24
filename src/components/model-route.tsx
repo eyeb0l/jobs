@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { useFormStatus } from "react-dom";
+import { useContext, useState } from "react";
 import { DOCUMENT_GENERATION_TASKS, MODELS, TASKS, fastModeCost, modelInfo, supportsFastMode, type Effort, type Task } from "@/lib/ai/models";
+import { SaveCount } from "./forms";
 import { Input, Select, cx } from "./ui";
 
 export function ModelRoute({ task, model, effort, fast }: { task: Task; model: string; effort: Effort; fast: boolean }) {
@@ -16,10 +16,12 @@ export function ModelRoute({ task, model, effort, fast }: { task: Task; model: s
   const supported = info.efforts.includes(preferred) ? preferred : "medium";
   const canUseFast = supportsFastMode(info.id, task);
   const usesFast = canUseFast && wantsFast;
-  // Choices the current model can't use are remembered while comparing models, but not past a save.
-  // Otherwise switching back later would bring back an option that was saved as off.
-  const { pending } = useFormStatus();
-  if (pending && (preferred !== supported || wantsFast !== usesFast)) {
+  // Choices the current model can't use are remembered while comparing models and after a rejected save.
+  // A successful save forgets them, or switching back later would bring back an option saved as off.
+  const saves = useContext(SaveCount);
+  const [seenSaves, setSeenSaves] = useState(saves);
+  if (saves !== seenSaves) {
+    setSeenSaves(saves);
     setPreferred(supported);
     setWantsFast(usesFast);
   }
