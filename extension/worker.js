@@ -64,7 +64,7 @@ async function processOne(requestedSite) {
       await delay(50);
       tab = await chrome.tabs.get(tabId);
     }
-    if (tab.status !== "complete" || tab.active || !await stillOurs()) return await stop("interrupted");
+    if (tab.status !== "complete" || tab.active || !await stillOurs() || Date.now() >= deadline) return await stop("interrupted");
     await chrome.tabs.update(tabId, { url: task.url });
     let continued = false;
     async function execute(step, documentId, files = null) {
