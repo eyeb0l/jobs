@@ -222,9 +222,29 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await saveSettings.click();
     await expect(page.getByText("Checking only", { exact: true })).toBeVisible();
     await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
+    // Keep the new background tab loading through one check. Navigating early can cancel the advert.
+    const worker = ctx.serviceWorkers()[0];
+    await worker.evaluate(`(() => {
+      const { create, get, update } = chrome.tabs;
+      let status = "loading";
+      let first = true;
+      chrome.tabs.create = async props => ({ ...await create(props), status });
+      chrome.tabs.get = async id => {
+        const tab = await get(id);
+        if (first) { first = false; return { ...tab, status }; }
+        status = tab.status;
+        return tab;
+      };
+      chrome.tabs.update = (id, change) => {
+        Object.assign(chrome.tabs, { create, get, update });
+        globalThis.beforeAdvert = status;
+        return update(id, change);
+      };
+    })()`);
     await options.getByRole("button", { name: "Start NIJobs checks" }).click();
     const message = options.locator("#ni-message");
     await expect(message).toContainText("Nothing was filled or sent");
+    expect(await worker.evaluate("globalThis.beforeAdvert")).toBe("complete");
     expect(menuActions).toEqual([]);
     expect(uploads).toEqual([]);
     expect(sent).toEqual([]);

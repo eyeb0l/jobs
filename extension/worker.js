@@ -55,11 +55,17 @@ async function processOne(requestedSite) {
       ? /^https:\/\/www\.nijobfinder\.co\.uk\/job\/([1-9]\d{5,11})(?:\/[a-z0-9-]+)?\/?$/i.exec(task.url)
       : /^https:\/\/www\.nijobs\.com\/job\/(?:[a-z0-9-]+\/[a-z0-9-]+-job)?([1-9]\d{5,11})\/?$/i.exec(task.url);
     if (!match || (finder ? "nijobfinder:" : "") + match[1] !== task.listing || task.mode !== autoApply || !await enabled()) return await stop("mismatch");
-    const tab = await chrome.tabs.create({ url: "about:blank", active: false });
+    const deadline = Date.now() + 18_000;
+    let tab = await chrome.tabs.create({ url: "about:blank", active: false });
     tabId = tab.id;
-    if (tab.active || !await enabled()) return await stop("interrupted");
-    await chrome.tabs.update(tabId, { url: task.url });
     const stillOurs = async () => !takenOver && await enabled() && !(await chrome.tabs.get(tabId)).active && !takenOver;
+    // A second navigation while the blank tab is loading can leave it unloaded.
+    while (tab.status === "loading" && !tab.active && !takenOver && Date.now() < deadline) {
+      await delay(50);
+      tab = await chrome.tabs.get(tabId);
+    }
+    if (tab.status !== "complete" || tab.active || !await stillOurs()) return await stop("interrupted");
+    await chrome.tabs.update(tabId, { url: task.url });
     let continued = false;
     async function execute(step, documentId, files = null) {
       const target = documentId ? { tabId, documentIds: [documentId] } : { tabId };
@@ -73,7 +79,6 @@ async function processOne(requestedSite) {
     // Only send mode can open the latter because NIJobs can save a draft.
     let inspected;
     let opened = false;
-    const deadline = Date.now() + 18_000;
     do {
       await delay(350);
       const current = await chrome.tabs.get(tabId);
