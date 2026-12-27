@@ -15,6 +15,26 @@ pnpm typecheck
 pnpm build       # writes .next/ — does not touch the production .next-prod/
 ```
 
+## Sharing squiggle
+
+Several agents share 6 cores and 14 GB of RAM. When too many suites overlap, tests time out and get run again, which adds more load.
+
+- **Run the smallest check that covers the change.** Use the focused recipes below while working. CI runs the full suite on every pull request, so run it locally only to debug a CI failure or when the change affects the whole app.
+- **Build once per change.** Run `pnpm build`, then set `E2E_BUILT=1` for each browser run. The built app needs about a third of the CPU and memory of `next dev`.
+- **Check the load before starting a full suite.** Run `uptime` and `free -h`. If the load is above 6, wait or run it under `nice -n 10`.
+- **Keep checkouts, builds and logs out of `/tmp`.** It is held in RAM, has a quota and is shared, so a full one makes builds fail with "Disk quota exceeded". Use `/var/tmp`, which is on disk, and point temporary files there too:
+
+  ```sh
+  export TMPDIR=$(mktemp -d /var/tmp/jobs-XXXXXX)   # delete it when you finish
+  ```
+
+- **Compare with `main` once.** If a test also fails there in the same conditions, find the cause before repeating it. More runs only measure how often it fails. Share one `main` checkout between agents instead of building one each.
+- **Check phone screens without the desktop suite.** `mobile-chromium` depends on the whole desktop project, and `--grep` doesn't filter dependencies. This runs only first-run setup and the screens on both:
+
+  ```sh
+  E2E_BUILT=1 E2E_PORT=3281 E2E_ARTIFACT_DIR=artifacts/screens pnpm test:e2e --no-deps --project=desktop-chromium --project=mobile-chromium --grep 'first-run setup|screen: (?!tailored)'
+  ```
+
 ## Browser tests (headless Chromium)
 
 ```sh

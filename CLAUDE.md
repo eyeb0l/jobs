@@ -6,6 +6,7 @@ Personal job-search app (Next.js 16 + node:sqlite), UK/Northern Ireland focus. R
 - Production service, Tailscale route, data/key locations, deploy: **docs/HOSTING.md** (`pnpm release`)
 - Browser extension: `extension/` (plain MV3 JS, no build). App side: `src/lib/capture.ts`, `src/lib/api-tokens.ts`, `src/app/api/extension/*`. Bump `manifest.json` `version` when changing it.
 - Design: **docs/ARCHITECTURE.md** (security model, how "never invent" is enforced)
+- Several agents share this machine. Before running full suites, copying checkouts or comparing with `main`, read **Sharing squiggle** in docs/TESTING.md.
 
 Rules:
 - Never point dev/tests at `~/.local/share/jobs` (production). `pnpm dev` defaults to `.data/dev`; e2e uses `.data/e2e-<port>`.
