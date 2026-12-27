@@ -1,9 +1,9 @@
 name: CI
 
+# Not run again on main. A branch must be up to date to merge, so the merged code is what its pull request tested.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,12 +44,19 @@ jobs:
       # The pinned Playwright's Chromium, plus the full build the extension test loads.
       - run: pnpm exec playwright install --with-deps chromium
       # Mock AI, no scheduler, a fresh .data/e2e-<port> directory and no real keys (see playwright.config.ts).
+      # Builds the app, then runs the whole suite against it.
       - run: pnpm test:e2e
         env:
           E2E_ARTIFACT_DIR: artifacts/e2e
+      # React reports some mistakes, such as missing keys, only in development.
+      - run: |
+          pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|screen: (?!tailored)'
+        env:
+          E2E_DEV: "1"
+          E2E_ARTIFACT_DIR: artifacts/e2e-dev
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-artifacts
-          path: artifacts/e2e
+          path: artifacts
           retention-days: 7
