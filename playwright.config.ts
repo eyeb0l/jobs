@@ -4,6 +4,9 @@ const port = Number(process.env.E2E_PORT || 3247);
 const baseURL = process.env.E2E_BASE_URL || `http://127.0.0.1:${port}`;
 const dataDir = `.data/e2e-${port}`;
 const noKeys = process.env.E2E_NO_KEYS === "1";
+// The development server compiles every route on demand and needs several times the CPU and memory of a built app.
+const dev = process.env.E2E_DEV === "1";
+const build = !dev && process.env.E2E_BUILT !== "1";
 if (noKeys && (process.env.E2E_BASE_URL || process.env.E2E_LIVE)) {
   throw new Error("The no-keys check requires the Playwright-managed local server.");
 }
@@ -40,12 +43,16 @@ export default defineConfig({
     ? undefined
     : {
         // Fresh local data, no scheduling or real credentials. Simulate AI except when testing missing keys.
-        command: `rm -rf ${dataDir} && pnpm exec next ${process.env.E2E_BUILT === "1" ? "start" : "dev"} --hostname 127.0.0.1 --port ${port}`,
+        command: `${build ? "pnpm exec next build && " : ""}rm -rf ${dataDir} && pnpm exec next ${dev ? "dev" : "start"} --hostname 127.0.0.1 --port ${port}`,
         url: `${baseURL}/api/health`,
         reuseExistingServer: false,
-        timeout: 120_000,
+        // Show why a build failed. The time limit includes a cold build on a busy machine.
+        stdout: build ? "pipe" : "ignore",
+        timeout: build ? 300_000 : 120_000,
         env: {
           JOBS_DEV_CACHE: "off",
+          // Never rebuild the running service's directory.
+          JOBS_DIST_DIR: "",
           JOBS_DATA_DIR: dataDir,
           JOBS_KEY_FILE: "",
           JOBS_AI_PROVIDER: noKeys ? "" : "mock",
