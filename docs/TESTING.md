@@ -290,7 +290,7 @@ pnpm eval:screening --from ~/.local/share/jobs --key ~/.config/jobs/master.key -
 
 ## CI (GitHub Actions)
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. It has two jobs:
+`.github/workflows/ci.yml` runs on every pull request. It doesn't repeat the run after a merge, because `main` only accepts branches that are up to date with it, so the merged code is identical to what the pull request tested. If you turn off **Require branches to be up to date before merging**, add the `push` trigger for `main` back. To check `main` by hand, use `gh workflow run ci.yml --ref main`. It has two jobs:
 
 - **Typecheck, unit tests, build**: `pnpm install --frozen-lockfile`, `pnpm typecheck`, `pnpm test`, `pnpm build`.
 - **Browser tests (headless Chromium)**: `pnpm exec playwright install --with-deps chromium`, then `pnpm test:e2e`. This uses the same mock-AI, no-key setup as locally. Artifacts are uploaded only when it fails (`e2e-artifacts`, kept 7 days).
