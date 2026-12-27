@@ -457,6 +457,42 @@ test("a vague listing can't join two vacancies that are known to be different", 
   assert.deepEqual(duplicatesOf(getJob(vague)!)!.extras.concat(duplicatesOf(getJob(vague)!)!.keep).map(c => c.id).sort(), [vague, one, two].sort());
 });
 
+test("an edited listing is compared again while other employers keep their earlier results", async () => {
+  const pairs = (): string[] => duplicateGroups().map(g => [g.keep, ...g.extras].map(c => c.id).sort().join()).sort();
+  const settle = () => new Promise(resolve => setTimeout(resolve, 5));
+  const first = [add(), add()].sort();
+  const second = [add({ company: "Harbour Labs" }), add({ company: "Harbour Labs" })].sort();
+  const both = [first.join(), second.join()].sort();
+  await settle();
+  // The first call stores its results. Each later one follows a write, so it can reuse them.
+  assert.deepEqual(pairs(), both);
+  updateJobDetails(first[0]!, { description: OTHER });
+  assert.deepEqual(pairs(), [second.join()]);
+  // An edit straight after a comparison may share its millisecond.
+  updateJobDetails(first[0]!, { description: ADVERT });
+  assert.deepEqual(pairs(), both);
+  await settle();
+  assert.deepEqual(pairs(), both);
+  updateJobDetails(second[1]!, { company: "Grange Analytics" });
+  assert.deepEqual(pairs(), [first.join()]);
+  updateJobDetails(second[1]!, { company: "Northwind" });
+  assert.deepEqual(pairs(), [[...first, second[1]!].sort().join()]);
+  run("DELETE FROM jobs WHERE id = ?", first[0]!);
+  assert.deepEqual(pairs(), [[first[1]!, second[1]!].sort().join()]);
+});
+
+test("one advert listed under two different titles stays matched on later lookups", async () => {
+  // These share a link but not a role, and are also this employer's only listings.
+  const url = "https://job-boards.greenhouse.io/acme/jobs/7343996";
+  const ids = [add({ url, title: "Data Analyst" }), add({ applyUrl: url, title: "Finance Reporting Lead" })];
+  const other = add({ company: "Harbour Labs" });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  for (const triage of ["saved", "new", "saved"] as const) {
+    assert.deepEqual(duplicateGroups().map(g => [g.keep, ...g.extras].map(c => c.id).sort()), [ids.sort()], triage);
+    setTriage(other, triage);
+  }
+});
+
 test("dismissed, out-of-area and fully tracked copies need no review", () => {
   add();
   const extra = add();
