@@ -1,9 +1,9 @@
 name: CI
 
+# Not run again on main. A branch must be up to date to merge, so the merged code is what its pull request tested.
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
