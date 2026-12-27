@@ -105,9 +105,10 @@ function findGroups(): DuplicateGroup[] {
   const record = (a: string, b: string, match: "duplicate" | "possible") => matches.set(a, (matches.get(a) ?? new Map()).set(b, match));
   const previous = compared.get(db());
   const next = new Map<string, Pair[]>();
-  const compare = (rows: Row[], split: (rows: Row[]) => Row[][]) => {
+  const compare = (shared: "link" | "employer", rows: Row[], split: (rows: Row[]) => Row[][]) => {
     if (rows.length < 2) return;
-    const key = JSON.stringify(rows.map(row => [row.id, row.updatedAt]));
+    // The same listings can share both, and are split differently for each.
+    const key = shared + JSON.stringify(rows.map(row => [row.id, row.updatedAt]));
     let pairs = previous?.get(key);
     if (!pairs) {
       pairs = [];
@@ -124,8 +125,8 @@ function findGroups(): DuplicateGroup[] {
       record(b, a, match);
     }
   };
-  for (const linked of byLink.values()) compare(linked, rows => [rows]);
-  for (const jobs of employers) compare(jobs, byRole);
+  for (const linked of byLink.values()) compare("link", linked, rows => [rows]);
+  for (const jobs of employers) compare("employer", jobs, byRole);
   // Replaced each time, so sets that no longer exist are dropped.
   compared.set(db(), next);
 

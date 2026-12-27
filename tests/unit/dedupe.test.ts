@@ -481,6 +481,18 @@ test("an edited listing is compared again while other employers keep their earli
   assert.deepEqual(pairs(), [[first[1]!, second[1]!].sort().join()]);
 });
 
+test("one advert listed under two different titles stays matched on later lookups", async () => {
+  // These share a link but not a role, and are also this employer's only listings.
+  const url = "https://job-boards.greenhouse.io/acme/jobs/7343996";
+  const ids = [add({ url, title: "Data Analyst" }), add({ applyUrl: url, title: "Finance Reporting Lead" })];
+  const other = add({ company: "Harbour Labs" });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  for (const triage of ["saved", "new", "saved"] as const) {
+    assert.deepEqual(duplicateGroups().map(g => [g.keep, ...g.extras].map(c => c.id).sort()), [ids.sort()], triage);
+    setTriage(other, triage);
+  }
+});
+
 test("dismissed, out-of-area and fully tracked copies need no review", () => {
   add();
   const extra = add();
