@@ -19,7 +19,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: {
     baseURL,
-    trace: "retain-on-failure",
+    // Every test is recorded in case it fails. Leave out the screencast, which is a fifth of a run's CPU.
+    trace: { mode: "retain-on-failure", screenshots: false, snapshots: true, sources: true },
     screenshot: "only-on-failure",
     video: "off",
   },
