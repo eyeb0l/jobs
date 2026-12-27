@@ -1,5 +1,5 @@
 import "server-only";
-import { all, db, get, tx } from "./db";
+import { all, db, get, now, tx } from "./db";
 import { byRole, compareListings, employerKey, worthComparing, type Listing } from "./dedupe";
 import { changeTriage, HAS_VACANCY, jobsById, matchingJobs, parseTriageChange, type Job, type TriageChange } from "./jobs";
 
@@ -56,9 +56,12 @@ function group(copies: Copy[], uncertain: boolean): DuplicateGroup {
   return { keep, extras, uncertain, reason: decisive[1](keep) };
 }
 
-type Row = Omit<Listing, "description"> & { id: string; urlIdentity: string | null; applyIdentity: string | null };
+type Row = Omit<Listing, "description"> & { id: string; urlIdentity: string | null; applyIdentity: string | null; updatedAt: string };
+type Pair = [string, string, "duplicate" | "possible"];
 
 const cache = new WeakMap<object, { stamp: string; groups: DuplicateGroup[] }>();
+/** Matching pairs in each set of listings, from the last run. Every edit to a compared field changes updated_at. */
+const compared = new WeakMap<object, Map<string, Pair[]>>();
 
 /** Kept until something is written to the database, by this process or another. The Jobs page shows the count. */
 export function duplicateGroups(): DuplicateGroup[] {
@@ -74,8 +77,9 @@ export function duplicateGroups(): DuplicateGroup[] {
  * a vague listing can't join two vacancies that are known to be different.
  */
 function findGroups(): DuplicateGroup[] {
+  const started = now();
   const rows = all<Row>(`SELECT j.id, j.source, j.external_id AS externalId, j.url, j.apply_url AS applyUrl, j.title, j.company, j.location,
-      j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt,
+      j.contract_type AS contractType, j.description_truncated AS descriptionTruncated, j.created_at AS createdAt, j.updated_at AS updatedAt,
       j.url_identity AS urlIdentity, j.apply_identity AS applyIdentity
     FROM jobs j LEFT JOIN applications a ON a.job_id = j.id
     WHERE j.location_ok = 1 AND (j.triage != 'dismissed' OR a.id IS NOT NULL) AND ${HAS_VACANCY}`);
@@ -99,15 +103,31 @@ function findGroups(): DuplicateGroup[] {
     return job;
   };
   const record = (a: string, b: string, match: "duplicate" | "possible") => matches.set(a, (matches.get(a) ?? new Map()).set(b, match));
-  for (const bucket of [...byLink.values(), ...[...employers].flatMap(byRole)]) {
-    for (const [i, a] of bucket.entries()) for (const b of bucket.slice(i + 1)) {
-      if (matches.get(a.id)?.has(b.id) || !worthComparing(a, b)) continue;
-      const match = compareListings(listing(a), listing(b));
-      if (match === "distinct") continue;
-      record(a.id, b.id, match);
-      record(b.id, a.id, match);
+  const previous = compared.get(db());
+  const next = new Map<string, Pair[]>();
+  const compare = (rows: Row[], split: (rows: Row[]) => Row[][]) => {
+    if (rows.length < 2) return;
+    const key = JSON.stringify(rows.map(row => [row.id, row.updatedAt]));
+    let pairs = previous?.get(key);
+    if (!pairs) {
+      pairs = [];
+      for (const bucket of split(rows)) for (const [i, a] of bucket.entries()) for (const b of bucket.slice(i + 1)) {
+        if (!worthComparing(a, b)) continue;
+        const match = compareListings(listing(a), listing(b));
+        if (match !== "distinct") pairs.push([a.id, b.id, match]);
+      }
     }
-  }
+    // A later edit in the same millisecond would leave updated_at unchanged, so compare very recent edits again.
+    if (rows.every(row => row.updatedAt < started)) next.set(key, pairs);
+    for (const [a, b, match] of pairs) {
+      record(a, b, match);
+      record(b, a, match);
+    }
+  };
+  for (const linked of byLink.values()) compare(linked, rows => [rows]);
+  for (const jobs of employers) compare(jobs, byRole);
+  // Replaced each time, so sets that no longer exist are dropped.
+  compared.set(db(), next);
 
   const pending = new Set(copiesOf([...matches.keys()]).sort(better));
   const groups: DuplicateGroup[] = [];
