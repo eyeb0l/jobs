@@ -102,7 +102,7 @@ function direction(raw: string) {
   // A flattened list does not imply "and" unless its instruction covers
   // both items. Never discard an unknown item, qualifier or alternative.
   const list = s.replace(/\b(?:CV (?:- )?LETTER|LETTER (?:- )?CV)\b/, "LIST");
-  if (/^(?:ASK of the following(?: documents)? LIST|(?:application documents )?LIST both(?: documents)? are required)$/.test(list)) return "required";
+  if (/^(?:ASK (?:of )?the following(?: documents)? LIST|(?:application documents )?LIST both(?: documents)? are required)$/.test(list)) return "required";
   if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
   if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
   if (/^CV will do(?: for now)?$/.test(s)) return "neutral";
@@ -110,7 +110,7 @@ function direction(raw: string) {
   if (/^(?:ASK (?:LETTER|PAIR)|ASK PAIR (?:enclosed|or we DONOT consider you)|application documents PAIR|PAIR (?:are )?both required)$/.test(request)
     || request === "ASK CV and complete the required LETTER"
     || /^(?:LETTER|PAIR) must (?:reach us|be (?:received|submitted|uploaded|attached|included))$/.test(request)
-    || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: with CV)?$/.test(request)
+    || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: (?:with|alongside) CV)?$/.test(request)
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:applications are incomplete without LETTER|only CV with LETTER can be considered|we (?:DONOT accept CV unless LETTER is included|can only accept CV if it comes with LETTER))$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER (?:is required and )?must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
@@ -155,7 +155,8 @@ function invitation(s: string, letter: string) {
     || /^LETTER can be (?:helpful|useful)(?: when \w+ \w+)? but (?:including|sending|attaching) one is optional$/.test(letter)
     || /^(?:you )?(?:can|may) (?:skip|omit) LETTER(?: section)?(?: if you like)?$/.test(letter)
     || /^LETTER (?:is |are )?welcome$/.test(letter)
-    || /^(?:if you wish )?(?:you )?(?:may|can) SEND LETTER(?: if you wish)?$/.test(letter)
+    || /^(?:if you wish )?(?:you )?(?:may|can) SEND LETTER(?: if you (?:wish|like))?$/.test(letter)
+    || /^ASK CV and SEND LETTER if you (?:wish|like)$/.test(s)
     || /^(?:(?:you )?may leave LETTER blank|optional LETTER|if you wish LETTER|(?:whether you SEND )?LETTER is up to you)$/.test(letter)
     || /^there is no requirement for LETTER$/.test(letter)
     || /^no LETTER (?:is )?(?:required|needed|necessary)$/.test(letter)
@@ -277,6 +278,7 @@ function separateRefusal(action: string, raw: string, source: string) {
   if (/^use the (?:STATEMENT|statement) section (?:of|on) (?:our|the) (?:application )?form and DONOT SEND a separate LETTER$/.test(raw)) return true;
   if (/^no LETTER (?:please )?at the (?:client|employer|company)'s request$/.test(raw)) return true;
   if (/^ASK (?:CV|yours)(?: here| HERE)? and leave LETTER (?:box|field) (?:blank|empty)$/.test(raw)) return true;
+  if (/^ASK CV(?: for the (?:[\w-]+ ){1,4}(?:job|role|vacancy|post))? and (?:omit|leave out) LETTER$/.test(raw)) return true;
   if (/^(?:a note for applicants - )?we (?:DONOT|will not) accept (?:CV or LETTER|LETTER or CV)(?: in place of (?:our|the) (?:application )?form)?$/.test(raw)) return true;
   if (/^DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(raw)) return true;
   const list = raw.replace(/\b(?:a |the )?(?:portfolios?|references?|(?:writing )?samples?|(?:write )?STATEMENT)\b/g, "OTHER");

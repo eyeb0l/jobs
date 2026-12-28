@@ -120,11 +120,11 @@ function read(description: string) {
       }
       continue;
     }
-    // "One" can carry a writing request across a sentence boundary.
+    // A pronoun can carry a writing request across a sentence boundary.
     // It is a prompt to read the instruction, never permission to attach.
     const previous = prior && groupQualifier.test(prior) ? parts[index - 2]?.sentence : prior;
     if (previous && /\b(?:LETTER|STATEMENT)\b/.test(previous) &&
-        /^(?:otherwise,? |please |(?:(?:(?:external|new|other) )?(?:applicants|candidates)|others|everyone else) (?:must|should|are (?:required|asked) to) )SEND one$/.test(action)) {
+        /^(?:otherwise,? |please |(?:(?:(?:external|new|other) )?(?:applicants|candidates)|others|everyone else) (?:must|should|are (?:required|asked) to) )SEND (?:one|that (?:letter|statement)(?: (?:together )?with CV)?)(?: for the [\w-]+ (?:role|post|scheme))?$/.test(action)) {
       record("writing");
       record("unclear");
       continue;

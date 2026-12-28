@@ -731,6 +731,9 @@ test("bulk writing and quick exports check current authorship rules, including o
   assert.equal((await bulkPackFiles(snapshot, "docx")).length, 1);
 
   const doc = snapshot.items[0]!.document!;
+  updateJobDetails(normal, { description: "You may use AI for research but must do the writing yourself." });
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  assert.throws(() => markPackApplied(batch, normal, doc.version), /outside help/);
   updateJobDetails(normal, { description });
   run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", normal);
   assert.deepEqual(statuses(batch), ["held", "held"]);

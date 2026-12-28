@@ -718,6 +718,16 @@ test("an authorship restriction takes priority even beside a qualification or an
     "All answers must be the applicant’s own work.",
     "Your cover letter must be drafted entirely by you.",
     "You must write your application yourself.",
+    "Candidates may use AI for research but must do the writing themselves.",
+    "Do not have a friend or relative rewrite any of your answers.",
+    "We won't accept applications prepared by an agency on your behalf.",
+    "Nobody else may compose your covering letter for you.",
+    "The application must be completed by the applicants themselves.",
+    "You must be the person who writes the application.",
+    "I confirm that the text is entirely my own.",
+    "We do not accept material created on your behalf.",
+    "Any use of generative AI needs to be flagged.",
+    "If a tool was used to generate your answers, tell us.",
   ]) {
     const plan = advertDocuments("Send a CV. " + sentence);
     assert.equal(plan.packets === "review" && plan.reason, "authorship", sentence);
@@ -725,6 +735,7 @@ test("an authorship restriction takes priority even beside a qualification or an
   for (const sentence of [
     "Experience with AI is not essential.", "No prior experience in AI required.",
     "Do not use AI during the interview.", "During the interview, do not use AI.",
+    "The interview will include a written exercise which must be completed without outside help.",
   ]) {
     assert.equal(advertDocuments("Send a CV. " + sentence).packets, "either", sentence);
   }
@@ -733,6 +744,8 @@ test("an authorship restriction takes priority even beside a qualification or an
 test("an employer's screening policy does not say who may draft a CV", () => {
   for (const notice of [
     "We do not use AI to screen candidates",
+    "Our editors do not use AI to assess submissions",
+    "We use AI to help sort incoming applications by department",
     "No decisions about you will be made solely through automated processing",
   ]) {
     assert.equal(advertDocuments(notice).packets, "either", notice);
@@ -918,6 +931,7 @@ test("the tracker distinguishes explicit bans for this role from a restriction o
     ["We do not accept cover letters for temporary roles.", false],
     ["No cover note please, at the client's request.", true],
     ["Please send yours here and leave the covering letter box empty.", true],
+    ["Send a CV for the evening vacancy and leave out the covering letter.", true],
     ["Use the statement section of the form and don't send a separate covering letter.", true],
     ["Don't send a separate covering letter. Combine it with the CV.", false],
   ] as const) {
@@ -929,7 +943,10 @@ test("the tracker distinguishes explicit bans for this role from a restriction o
 });
 
 test("the subject can be the team, the applicant or the application", () => {
+  const personal = advertDocuments("Nobody else may compose your covering letter. Please attach that letter with your CV.");
+  assert.deepEqual(personal, { requested: true, letterRefused: false, packets: "review", reason: "authorship" });
   for (const [s, expected] of [
+    ["Apply here with a CV and add a covering letter if you like.", "either"],
     ["We also require a covering letter for this post.", "both"],
     ["Applications need to include a CV.", "either"],
     ["We ask all applicants to send us a letter of application and a CV.", "both"],

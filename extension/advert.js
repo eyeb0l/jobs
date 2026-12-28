@@ -12,13 +12,15 @@ export function advertNotices(lines, labels = []) {
   const direction = /\b(?:no|not|cannot|can't|don't|won't|only|without|leave|omit|skip|reject\w*|refus\w*|accept\w*|must|should|mandatory|please|need|send|supply|submit|include|attach|provide|enclose|keep|require[ds]?|maximum|pages?|words?|(?<!\w\.)(?:pdf|docx?))\b/;
 
   function authorship(s) {
-    if (/\b(?:own (?:words|work)|entirely your own|unaided|unassisted|ghostwriters?|human authorship|must be yours|(?:without|no) (?:outside |external |third[- ]party )?(?:assistance|help)|(?:assistance|help) from (?:a )?third part\w*)\b/.test(s)) return true;
-    if (/\b(?:write|wrote|written|drafted|prepared|complete[ds]?|produced) .{0,60}\b(?:on your behalf|myself|yourself|by (?:you|them|the applicant))\b/.test(s)) return true;
+    if (/\b(?:own (?:words|work)|(?:entirely|wholly|solely) (?:my|your|their) own|sole author|unaided|unassisted|ghostwriters?|human authorship|must be yours|(?:without|no) (?:outside |external |third[- ]party )?(?:assistance|help)|(?:assistance|help) from (?:a )?third part\w*)\b/.test(s)) return true;
+    if (/\b(?:(?:re)?(?:writ(?:es?|ing|ten)|wrote)|draft(?:s|ed|ing)?|(?:compos|prepar|complet|produc|creat)(?:es?|ed|ing))\b/.test(s) &&
+        /\b(?:on (?:your|their) behalf|myself|yourself|yourselves|themselves|by (?:you|them|the applicants?)|(?:no one|nobody|anyone|someone) else|another person|a (?:friend|relative)|must be the (?:person|one) who)\b/.test(s)) return true;
+    if (/\b(?:no|without) automated (?:drafting|writing|assistance|help)\b/.test(s)) return true;
     if (/\b(?:(?:someone else|another person) (?:to )?(?:complete|write|draft|prepare)|generated (?:answers?|responses?|content)|tool to (?:generate|draft|write))\b/.test(s)) return true;
     if (!tool.test(s)) return false;
     const use = s.replace(/\bwe (?:do not |don't )?use (?:(?:generative )?ai|automated tools) to (?:screen|sift|assess|shortlist) (?:applicants|applications|candidates)\b/g, "")
       .replace(/\bno (?:prior |previous )?ai experience (?:is )?(?:necessary|required)\b/g, "");
-    return tool.test(use) && /\b(?:no|not|don't|cannot|must|your|using|used|generated|draft\w*|write|written|permitted|prohibit\w*|forbid\w*|ban\w*|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only|disqualif\w*)\b/.test(use);
+    return tool.test(use) && /\b(?:no|not|don't|cannot|must|your|using|used|generated|draft\w*|write|written|permitted|prohibit\w*|forbid\w*|ban\w*|allowed|declar\w*|disclos\w*|flagged|credited|cited|acknowledged|reported|withdrawn|against|breach|steer clear|alone|only|disqualif\w*)\b/.test(use);
   }
 
   function extra(s, previousTool) {
