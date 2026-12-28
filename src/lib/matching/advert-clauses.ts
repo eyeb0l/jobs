@@ -75,7 +75,7 @@ const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ign
 const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|needs?|needed|expect|bring|complete|essential|ask for|asked to|compulsory|have to)\b/;
 const format = /\b(?:pdfs?|docx?|file size|word format|(?:word|page|character) (?:limit|count)|maximum length|subject line|file ?name|(?:one|single|combined) (?:document|file)|handwritten)\b|\b(?:\d+|one|two|a|single)[ -](?:a4 )?(?:words?|pages?|characters?|sides?|[mk]b)\b/;
 const anonymity = /\b(?:anonymi[sz]e|anonymous|without (?:disclosing|identifying|revealing)|(?:omit|remove|leave out|DONOT (?:give|SEND)) (?:any |your |all )?(?:identifying|personal|contact|name|photograph))\b/;
-const identifiers = /\b(?:names?|initials|e-?mail address|home address|contact details|personal (?:details|information)|yourself)\b/;
+const identifiers = /\b(?:names?|initials|(?:e-?mail|home|your) address|contact details|(?:personal|identifying) (?:details|information)|yourself)\b/;
 const automated = /\b(?:ai|artificial intelligence|(?:chat ?)?bots?|copilot|gemini|claude|automated|language models?|text generators?|(?:generative|writing) (?:assistants?|tools?|models?|software))\b/;
 
 // Pronouns can carry a condition into the next sentence. "One" as a
@@ -179,13 +179,15 @@ function specificResponse(s: string, hasDocument: boolean) {
 
   if (/\b(?:adjustments?|accommodations?)\b/.test(s) && /\bif you (?:require|need|have)\b/.test(s) && !detail.test(s) && !prompt.test(s.replace("please let us know", ""))) return false;
   if (prompt.test(s)) return true;
-  if (/\b(?:quote (?:the )?(?:job |vacancy )?ref(?:erence)?|tell us|let us know|give us|address (?:each|all|the) .{0,40}criteria)\b/.test(s)) return true;
+  if (/\b(?:quote (?:the )?(?:job |vacancy )?ref(?:erence)?|tell us|let us know|give (?:us|the reasons?)|address (?:each|all|the) .{0,40}(?:criteria|criterion|person specification))\b/.test(s)) return true;
+  if (fieldRequest.test(s) && /\b(?:start|begin|end|finish|sign|date|mark|title|label)\b/.test(s)) return true;
+  if (/\b(?:give|quote|put|state|list|write|enter|provide|SEND) (?:any |your |the )?(?:(?:application|vacancy|role|job) number|adjustments|a link to)\b/.test(s)) return true;
   if (hasDocument && (fieldRequest.test(s) || /\b(?:in it|it needs to|it should|it must)\b/.test(s))) return true;
   if (/\b(?:when you apply|on applying|at the point of applying)\b/.test(s)) return true;
   if (/^(?:please )?(?:put|enter|write|type|state|list|tell|quote|indicate|specify)\b/.test(s)
     && (/\b(?:names?|ref|job number|subject|details|reference)\b/.test(s) ||
         (/\bcode\b/.test(s) && !/^write (?:\w+ )?code (?:that|to|using|for|and)\b/.test(s)))) return true;
-  if (detail.test(s) && /\b(?:state[ds]?|supply|give|mention|SEND|must(?! be available)|ask|note|require[ds]?|includes?)\b/.test(s)) return true;
+  if (detail.test(s) && /\b(?:state[ds]?|supply|give|mention|SEND|must(?! be available)|ask|note|need to know|require[ds]?|includes?)\b/.test(s)) return true;
   if (/^(?:please )?quote \S*\d/.test(s) || /\b(?:written examples?|responses? to (?:all )?(?:the )?questions?)\b/.test(s)) return true;
   const addressed = s.replace(applicantPrefix, "");
   const action = response.exec(addressed);
@@ -335,7 +337,8 @@ export function precedesInstruction(s: string, please: boolean) {
 function requiresRoute(s: string) {
   if (/^(?:if you wish,? you (?:can|may) arrange a visit|(?:please )?contact us if you have (?:any )?questions) before applying$/.test(s)) return false;
   if (/\b(?:before|prior to) (?:you (?:apply|SEND)|applying|submitting)\b/.test(s) &&
-      /\b(?:call|ring|(?:tele)?phone|contact|attend|visit|complete|register|tick|select|arrange|book)\b/.test(s)) return true;
+      /\b(?:call|ring|(?:tele)?phone|contact|attend|visit|complete|register|tick|select|arrange|book|enquiries must)\b/.test(s)) return true;
+  if (/\b(?:use|follow|click) (?:the |our )?registration link\b/.test(s)) return true;
   if (/\bhard cop(?:y|ies)\b/.test(s) && (restriction.test(s) || duty.test(s))) return true;
   if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?(?:at|via|through)|e-?mail (?:your |all )?applications? to|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|contact|ring|go|visit) .{0,40}to apply\b/.test(s)
@@ -358,6 +361,7 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
     && !delivery.test(s) && !material.test(s) && !/\b(?:SEND|must|only|please|your application|apply button|submissions?|DONOT accept|no (?:online|other))\b/.test(s)) return;
   if (explicit || /\bbe (?:included|submitted|attached|uploaded|supplied)\b/.test(s)
     || /\b(?:attach|enclose|upload|submit) (?:a|an|any|the|your|our|their|all|two)\b/.test(sentence)) return "unclear";
+  if (obligation && /\ba link to your\b/.test(s)) return "response";
 
   const imperative = s.replace(applicantPrefix, "").replace(/^(?:please|kindly) /, "");
   const submission = /^(?:SEND|return|download|request|fill (?:out|in)|complete)\b/.test(imperative);
@@ -389,7 +393,8 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s: strin
     s = s.replace(/\b(?:converting word (?:documents?|files?) to pdf|preparing files in (?:several|different|various) formats|(?:maintaining|managing) digital certificates?)\b/g, "skill");
   }
   if (format.test(s) || anonymity.test(s) || /\b(?:page (?:must|should)|name the file|(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template|beyond the first page)\b/.test(s)) return "format";
-  if (identifiers.test(s) && /\b(?:no|DONOT|instead of|leave .{1,60} off|must be removed)\b/.test(s)) return "format";
+  if (identifiers.test(s) && /\b(?:no|DONOT|instead of|leave .{1,60} off|be (?:removed|redacted|omitted|left off))\b/.test(s)) return "format";
+  if (/\b(?:save (?:it |them )?(?:as|in) (?:an? )?(?:microsoft )?word|sign(?: and date)? (?:both|your|the|all) (?:files?|documents?|application))\b/.test(s)) return "format";
   if (/\b(?:get in touch|request|ask for) .{0,55}(?:information|application) pack\b/.test(s)) return "delivery";
   if (/\b(?:good|like|love|interested) to (?:know|hear|see) (?:what|which|why|how|whether|your)\b/.test(s)) return "response";
   if (/\b(?:please|must|need to|required to) (?:declare|disclose)\b/.test(s)) return "response";

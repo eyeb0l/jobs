@@ -193,6 +193,21 @@ test("the object of a refusal matters as much as the verb", () => {
   }
 });
 
+test("a task with an implied document is binding even on a page without a file list", () => {
+  for (const task of [
+    "Your address must be left off.", "Personal information must be redacted.",
+    "Save as a Microsoft Word document.", "Please sign and date both documents.",
+    "Begin your message with the vacancy number.", "In your email, quote the role number.",
+    "Give the reason you are applying.", "We need to know your availability.",
+    "Address each essential criterion.", "Address the person specification.",
+    "We require a link to your work.", "Use the registration link first.",
+  ]) {
+    for (const framing of ["", "Send a CV only. ", "Please attach your CV and covering letter. "]) {
+      assert.equal(advertDocuments(framing + task).packets, "review", framing + task);
+    }
+  }
+});
+
 test("an explicit application heading retains evidence on a flattened page without granting a submission", () => {
   for (const [text, request, refusal] of [
     ["Kitchen porter | Full time HOW TO APPLY CV and covering letter Closing date Monday No calls please", true, false],
@@ -843,6 +858,8 @@ test("an invitation, a refusal and a reminder have different effects on a named 
     ["Submit a CV and leave the covering letter section empty.", "cv"],
     ["Please omit the covering letter.", "cv"],
     ["Only a CV will be accepted.", "cv"],
+    ["Only CVs are accepted.", "cv"],
+    ["Leave the cover letter field blank.", "cv"],
     ["The only document we accept is your CV.", "cv"],
     ["Cover letters must be omitted from all applications.", "cv"],
     ["No covering letters will be accepted.", "cv"],

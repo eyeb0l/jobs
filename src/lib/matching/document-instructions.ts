@@ -8,7 +8,7 @@ const requestVerb = /^(?:SEND(?: us| in| through)?|drop us|(?:apply(?: here| bel
 function instructionText(action: string) {
   return boardRoute(action).replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
-    .replace(/^(?:in order to apply|for consideration|at the application stage|to register your interest) /, "")
+    .replace(/^(?:in order to apply|for consideration|at the application stage|to register your interest|any questions about (?:this|the) (?:role|job|position|post)\?) /, "")
     .replace(heading, "").replace(heading, "")
     .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
     .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
@@ -103,7 +103,7 @@ function direction(raw: string) {
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:applications are incomplete without LETTER|only CV with LETTER can be considered|we (?:DONOT accept CV unless LETTER is included|can only accept CV if it comes with LETTER))$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
-  if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| will be accepted)?)$/.test(s)
+  if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| (?:will be|is|are) accepted)?)$/.test(s)
     || /^(?:CV is the (?:sole|only) document we (?:will )?accept|the (?:sole|only) document we (?:will )?(?:accept|permit)(?: at this stage)? is CV|DONOT SEND(?: us)? anything (?:apart from|except) CV|no other (?:files|documents) or messages will be accepted alongside CV)$/.test(s)
     || /^(?:just CV|CV only(?: please)? no LETTER(?: or other attachments)?|LETTER must be omitted(?: from (?:all )?applications(?: including internal applications)?)?)$/.test(s)
     || /^we (?:run|operate|are (?:running|operating)) (?:a )?CV-only (?:recruitment )?(?:process|campaign)(?: for this (?:role|post|job))? and (?:will not|DONOT) accept LETTER$/.test(s)
@@ -115,7 +115,7 @@ function direction(raw: string) {
   const letter = s.replace(/^(?:ASK CV|CV (?:is )?required|CV only) (?:and |but |- )?(?:please |ask that you )?/, "");
   if (letter !== s && /^(?:we )?(?:will not|DONOT) /.test(letter) && rejectedObject(letter) === "LETTER") return "refused";
   if (/^if you see (?:a )?(?:box|field) for LETTER (?:please )?leave it (?:blank|empty)$/.test(letter)
-    || /^(?:no LETTER|(?:omit|skip|leave out|DONOT SEND) LETTER(?: with CV| section)?|refrain from (?:including|sending|attaching) LETTER|leave LETTER(?: section| box)? (?:blank|empty))$/.test(letter)
+    || /^(?:no LETTER|(?:omit|skip|leave out|DONOT SEND) LETTER(?: with CV| section)?|refrain from (?:including|sending|attaching) LETTER|leave LETTER(?: section| box| field)? (?:blank|empty))$/.test(letter)
     || /^LETTER (?:is |are )?not permitted$/.test(letter)
     || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application| to applications)?$/.test(letter)) return "refused";
   if (s.startsWith("CV only ")) return "unclear";
