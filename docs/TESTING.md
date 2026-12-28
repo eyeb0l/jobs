@@ -4,7 +4,7 @@ Node 24 and pnpm (pinned in `package.json`). Playwright is pinned to **1.64.1**,
 
 ```sh
 pnpm install
-pnpm exec playwright install chromium   # no-op on squiggle (browser already present)
+PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm exec playwright install chromium   # retain browsers used by other releases
 ```
 
 ## Unit tests, typecheck, build

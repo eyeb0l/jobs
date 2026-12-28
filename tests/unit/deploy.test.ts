@@ -64,9 +64,10 @@ test("a failed build or unhealthy release leaves the previous Jobs service resta
 
   const unit = join(home, ".config/systemd/user/jobs.service");
   const read = (file: string) => readFileSync(file, "utf8").trim();
-  function deploy(mode: string, status: number) {
+  function deploy(mode: string, status: number, closeLog = false) {
     rmSync(join(home, "restarted"), { force: true });
-    const result = spawnSync("bash", ["ops/deploy.sh"], {
+    const args = closeLog ? ["-o", "pipefail", "-c", "bash ops/deploy.sh 2>&1 | head -c 0"] : ["ops/deploy.sh"];
+    const result = spawnSync("bash", args, {
       cwd: home, encoding: "utf8", timeout: 15_000,
       env: { NODE_ENV: "test", HOME: home, PATH: bin + ":/usr/bin:/bin", MODE: mode },
     });
@@ -85,6 +86,9 @@ test("a failed build or unhealthy release leaves the previous Jobs service resta
     assert.equal(read(join(home, "restarted")), legacy);
     assert.equal(existsSync(join(home, "enabled")), false, mode);
   }
+  rmSync(join(home, "interrupted"));
+  assert.equal(deploy("stop-restart", 143, true), legacy);
+  assert.equal(read(join(home, "restarted")), legacy);
   assert.equal(deploy("stopped-broken", 1), legacy);
   assert.match(read(join(home, "calls")), /stop jobs\.service$/);
   assert.equal(existsSync(join(home, "enabled")), false);

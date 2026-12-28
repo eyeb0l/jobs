@@ -34,7 +34,8 @@ rollback() {
 }
 
 cleanup() {
-  trap '' HUP INT TERM
+  # A logging pipeline can close when the release is interrupted.
+  trap '' HUP INT TERM PIPE
   if ! "$activated" || [[ -f $scratch/new ]]; then
     rm -rf -- "$release"
   elif ! "$healthy_release" && ! rollback; then

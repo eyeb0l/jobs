@@ -29,7 +29,7 @@ API keys are entered in the app (Settings) and stored encrypted. `OPENAI_API_KEY
 
 ## Deploy or update
 
-PDF exports require the matching Playwright Chromium headless shell and its system libraries. After a restore or Playwright upgrade, install the locked dependencies with `pnpm install --frozen-lockfile`, then run `pnpm exec playwright install --only-shell chromium` as the service account with its default browser cache. The release runs a synthetic CV through the PDF exporter before it changes the unit. An unavailable browser stops the release while the old service is still in place.
+PDF exports require the matching Playwright Chromium headless shell and its system libraries. After a restore or Playwright upgrade, install the locked dependencies with `pnpm install --frozen-lockfile`, then run `PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm exec playwright install --only-shell chromium` as the service account with its default browser cache. Use that variable for other Playwright installs sharing this cache too. Garbage collection can remove the browser needed by an active or rollback release. The release runs a synthetic CV through the PDF exporter before it changes the unit. An unavailable browser stops the release while the old service is still in place.
 
 ```sh
 cd ~/.t3/projects/jobs
@@ -37,6 +37,8 @@ pnpm release
 ```
 
 The release script takes a lock and exports **committed HEAD** to a new directory. Local edits and ignored files such as `.env.local` stay behind. It installs locked dependencies, typechecks, runs unit tests and builds there with isolated data. The running service keeps its original directory throughout the build.
+
+Save unfinished work before a release. Reload open Jobs tabs afterwards. Each fresh build issues new Server Action IDs, so an older form submission may fail.
 
 After a successful build the script replaces the unit, restarts Jobs and checks the active service, the exact release ID and a byte-for-byte copy of a built stylesheet over HTTP. If activation fails or the script receives HUP, INT or TERM during activation, it restores the previous unit, its enablement and whether it was running, or disables the failed first installation. A forced kill or power loss can prevent that recovery. Check the installed unit and the backup in `~/.config/systemd/user/.jobs-*/old` before restarting manually. Rollback does not undo database changes.
 
