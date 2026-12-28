@@ -366,6 +366,11 @@ test("a request to address a topic or write a statement is visible without autho
     ["You’re welcome to include a cover note if there’s anything else you’d like us to know.", false],
     ["We’d like your CV and a few lines about your availability.", true],
     ["Instead attach a separate statement of no more than 200 words.", true],
+    ["What to upload • A CV • Cover letter\nClosing date Friday.", true],
+    ["Alongside your covering letter and CV please submit two writing samples.", true],
+    ["We want a cover letter instead of a CV.", true],
+    ["Please answer the following in the space provided. Why this role? Write your answer in your own words.", true],
+    ["If you wish, write your answer in your own words.", false],
     ["CVs, cover letters and portfolios will not be considered.", false],
     ["Apply with a covering letter for this post with optional overtime.", true],
     ["Include a covering letter for the optional scheme.", false],
@@ -849,6 +854,53 @@ test("directions to the current form can frame a request but cannot change its o
   for (const route of ["via the employer’s website", "to our HR team", "through the portal", "using the form in the pack",
     "via our careers site", "via this site and post a copy", "through this page if you work here", "via Apply as a single file"]) {
     assert.equal(advertDocuments("Please upload a CV and cover letter " + route).packets, "review", route);
+  }
+});
+
+test("the same pair can follow an instruction to apply, upload or enclose", () => {
+  for (const phrase of [
+    "Click apply with your CV and covering letter.",
+    "Please apply online, enclosing a CV and a covering letter.",
+    "Use this job board to share your CV and covering letter.",
+    "Send your CV and a covering letter through this site to be considered.",
+    "Please submit both of the following when you apply online – your CV and covering letter.",
+  ]) {
+    assert.equal(advertDocuments(phrase).packets, "both", phrase);
+    for (const tail of ["if shortlisted", "to head office", "as a single file", "and proof of address"]) {
+      assert.equal(advertDocuments(phrase.slice(0, -1) + " " + tail).packets, "review", phrase + " / " + tail);
+    }
+  }
+  for (const text of [
+    "You can apply online with your CV.", "Click the apply button to share your CV with us.",
+    "If you're interested, submit a CV.", "All applications through this site please.",
+  ]) assert.equal(advertDocuments(text).packets, "either", text);
+  assert.equal(advertDocuments("Use the employer's job board to send your CV.").packets, "review");
+});
+
+test("exclusive wording can constrain the number of files or specify which one is wanted", () => {
+  for (const text of [
+    "Applications are by CV only.", "Send in your CV, please, and nothing else.",
+    "Please submit one document only, your CV.", "Applications with a covering letter will be declined.",
+  ]) assert.equal(advertDocuments(text).packets, "cv", text);
+  for (const text of [
+    "Please submit one document only.", "Please upload one document only, your CV and covering letter.",
+    "Applications are by CV only for internal applicants.",
+  ]) assert.equal(advertDocuments(text).packets, "review", text);
+  const declined = advertDocuments("Applications without a cover letter will be declined.");
+  assert.equal(declined.packets, "both");
+});
+
+test("the tracker distinguishes explicit bans for this role from a restriction on other roles", () => {
+  for (const [text, refused] of [
+    ["Our client has asked that we forward CVs without covering letters.", true],
+    ["We do not accept cover letters for temporary roles, including this one.", true],
+    ["We do not accept cover letters for temporary roles.", false],
+    ["Use the statement section of the form and don't send a separate covering letter.", true],
+    ["Don't send a separate covering letter. Combine it with the CV.", false],
+  ] as const) {
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, "review", text);
+    assert.equal(plan.letterRefused, refused, text);
   }
 });
 

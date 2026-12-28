@@ -3,18 +3,20 @@ import { applicantPrefix, background, boardRoute, completeIntroduction, deadline
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
 const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|(?:(?:applying|applications) )?for (?:this|the) (?:job|role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
-const requestVerb = /^(?:SEND(?: us| in| through)?|drop us|(?:apply(?: here| below| now| online)?(?: today)?|applications are welcome)(?: directly)?(?: HERE)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|we(?:'d| would) like|you(?:'ll| will) need|(?:the )?documents we (?:need|require) are|(?:apply(?: here)?|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
+const send = /^(?:SEND(?: us| in| through)?|share|drop us) /;
+const applyWith = /^(?:(?:click )?apply(?: here| below| now| online)?(?: today)?|applications are welcome|start your application)(?: directly)?(?: HERE)? (?:with|using|(?:by )?(?:sending|uploading|submitting|forwarding|attaching|enclosing)) /;
+const demand = /^(?:we (?:require|need|want|request|ask for|need to receive)|we(?:'d| would) like|you(?:'ll| will) need|(?:the )?documents we (?:need|require) are) /;
 
 function instructionText(action: string) {
   return boardRoute(action).replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
     .replace(/^(?:in order to apply|for consideration|at the application stage|to register your interest|any questions about (?:this|the) (?:role|job|position|post)\?) /, "")
     .replace(heading, "").replace(heading, "")
-    .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
+    .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|if you(?:'re| are) (?:interested|keen)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
     .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
-    .replace(/^you (?:can|may) (?=apply (?:directly )?HERE with CV$)/, "")
+    .replace(/^you (?:can|may) (?=apply (?:here |online |below )?(?:directly )?(?:HERE )?with CV$)/, "")
     .replace(/^(?:click|use) BUTTON to e-?mail /, "SEND ")
-    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?|below)(?: here)? (?:to|and) |apply HERE and |we ask that )/, "")
+    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?|below|this (?:site|job board))(?: here)? (?:to|and) |apply (?:now|HERE) and |we ask that )/, "")
     .replace(/^(?:interested )?(?:applicants|candidates) are asked (not to )/, "$1")
     .replace(/^applications (?:should|must) comprise /, "SEND ")
     .replace(applicantPrefix, "").replace(/^(?:please |simply |also (?=SEND ))/, "")
@@ -22,10 +24,12 @@ function instructionText(action: string) {
     .replace(/\bDONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage| or a letter with it| or LETTER)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
-    .replace(requestVerb, "ASK ")
+    .replace(send, "ASK ").replace(applyWith, "ASK ").replace(demand, "ASK ")
+    .replace(/^ASK both /, "ASK ")
+    .replace(/^ASK of the following(?: documents)?(?: when you apply(?: online)?)? (?:- )?(?=(?:CV|LETTER) and )/, "ASK ")
     .replace(/(?: please| for this (?:role|post|job|position|vacancy))$/, "")
     .replace(/ or (?:ring|call|contact|phone) (?:the (?:office|team)|us) for (?:a )?(?:confidential|informal) (?:chat|discussion)(?: about the (?:role|post))?$/, "")
-    .replace(/ (?:when (?:you apply|applying)|with your application|to apply|in the first instance)$/, "")
+    .replace(/ (?:when (?:you apply|applying)|with your application|to apply|in the first instance|to be considered)$/, "")
     .replace(/^(only CV|(?:ASK )?CV only) for the initial (?:sift|stage)$/, "$1")
     .replace(/\b(?:mandatory|essential|compulsory)\b/g, "required")
     .replace(/ (?:entirely|completely|strictly) optional\b/g, " optional")
@@ -36,14 +40,14 @@ function requestObject(text: string) {
   if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
   return text.replace(/ and you(?:'ll| will) receive an? (?:acknowledgement|confirmation)(?: by e-?mail)?$/, "")
     .replace(/ (?:for consideration|(?:for|to arrange) a (?:confidential|informal) (?:discussion|chat))$/, "")
-    .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|(?:(?:to your application|please apply) )?HERE)$/, "");
+    .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|online|with us|(?:(?:to your application|please apply) )?HERE)$/, "");
 }
 
 // Reduce both voices to the same object. Rejecting a letter, rejecting
 // applicants WITH a letter and rejecting those WITHOUT one are distinct.
 function rejectedObject(s: string) {
   const refusal = s.match(/^(?:(?:we|the (?:selection |hiring )?panel) )?(?:(?:will )?(?:reject|ignore)|(?:DONOT|will not|won't|are unable to) (?:consider|accept|shortlist|review|read)) (.+)$/)
-    ?? s.match(/^(.+) (?:(?:won't|will not) go forward for interview|(?:will be|is|are) (?:automatically )?(?:rejected|ignored)|(?:will not be|(?:is|are) not) (?:accepted|considered|shortlisted|reviewed|read))$/);
+    ?? s.match(/^(.+) (?:(?:won't|will not) go forward for interview|(?:will be|is|are) (?:automatically )?(?:rejected|ignored|declined)|(?:will not be|(?:is|are) not) (?:accepted|considered|shortlisted|reviewed|read))$/);
   return refusal?.[1] ?? s.match(/^no (LETTER|applications .+) will be (?:considered|accepted|read)$/)?.[1]
     ?? s.match(/^(.+) will be (?:returned without (?:consideration|being considered)|(?:deemed|considered) incomplete)$/)?.[1];
 }
@@ -105,7 +109,8 @@ function direction(raw: string) {
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:applications are incomplete without LETTER|only CV with LETTER can be considered|we (?:DONOT accept CV unless LETTER is included|can only accept CV if it comes with LETTER))$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER (?:is required and )?must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
-  if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| (?:will be|is|are) accepted)?)$/.test(s)
+  if (/^(?:ASK just CV|(?:ASK |we accept |applications (?:are )?by )?CV (?:only|alone|(?:please )?and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| (?:will be|is|are) accepted)?)$/.test(s)
+    || /^ASK (?:one|a single) (?:document|file) only (?:- )?CV$/.test(s)
     || /^(?:CV is the (?:sole|only) document we (?:will )?accept|the (?:sole|only) document we (?:will )?(?:accept|permit)(?: at this stage)? is CV|DONOT SEND(?: us)? anything (?:apart from|except) CV|no other (?:files|documents) or messages will be accepted alongside CV)$/.test(s)
     || /^(?:just CV|CV only(?: please)? no LETTER(?: or other attachments)?|LETTER must be omitted(?: from (?:all )?applications(?: including internal applications)?)?)$/.test(s)
     || /^we (?:run|operate|are (?:running|operating)) (?:a )?CV-only (?:recruitment )?(?:process|campaign)(?: for this (?:role|post|job))? and (?:will not|DONOT) accept LETTER$/.test(s)
@@ -171,8 +176,9 @@ function writingHint(sentence: string, raw: string) {
     const before = part.slice(0, part.indexOf("LETTER"));
     if (/\b(?:DONOT|no|not|isn't|aren't|may|can|rather|unable|without|if|unless)\b/.test(before)) return false;
     if (/\b(?:when making a referral|the records|from (?:our |the )?archives?)\b/.test(before)) return false;
-    if (/^what to (?:send|submit|include)\b/.test(sentence) && /^CV LETTER\b/.test(part)
+    if (/^what to (?:send|submit|include|upload|attach|enclose|supply)\b/.test(sentence) && /^(?:CV LETTER|LETTER CV)\b/.test(part)
       && !/\b(?:not|no|DONOT|never|reject\w*)\b/.test(part)) return true;
+    if (/^(?:alongside|together with|in addition to) (?:CV and LETTER|LETTER and CV) (?:please )?SEND\b/.test(part)) return true;
     if (/^(?:also )?write LETTER\b|\bplease (?:also )?write LETTER as part of your application\b/.test(part)) return true;
     if (/\bLETTER (?:please |must |should )?(?:tell us|explain|describe|demonstrate|outline|why|how)\b/.test(part)) return true;
     if (/\b(?:CV \+ LETTER|quote .{1,50} (?:on|in) CV and LETTER|the following .{1,90}LETTER)\b/.test(part)) return true;
@@ -246,6 +252,9 @@ function directRefusal(raw: string, lead: string) {
 
 function separateRefusal(action: string, raw: string, source: string) {
   if (/^we (?:only accept|accept only) CV$/.test(action)) return true;
+  if (/^(?:our|the) client (?:has asked|requests?) that we SEND CV without LETTER$/.test(raw)) return true;
+  if (/^we (?:DONOT|will not) accept LETTER for (?:[\w-]+ ){0,3}(?:roles|jobs|vacancies|positions|posts) including this one$/.test(raw)) return true;
+  if (/^use the (?:STATEMENT|statement) section (?:of|on) (?:our|the) (?:application )?form and DONOT SEND a separate LETTER$/.test(raw)) return true;
   if (/^(?:a note for applicants - )?we (?:DONOT|will not) accept (?:CV or LETTER|LETTER or CV)(?: in place of (?:our|the) (?:application )?form)?$/.test(raw)) return true;
   if (/^DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(raw)) return true;
   const list = raw.replace(/\b(?:a |the )?(?:portfolios?|references?|(?:writing )?samples?|(?:write )?STATEMENT)\b/g, "OTHER");

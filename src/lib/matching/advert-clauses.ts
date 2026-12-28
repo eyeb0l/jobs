@@ -204,8 +204,8 @@ export function boardRoute(s: string) {
 }
 
 function standardRoute(s: string) {
-  if (!/\b(?:apply|application)\b/.test(s)) return false;
-  return /^(?:please )?(?:apply(?: now| here| below| online)?(?: HERE)?|complete the online application|use BUTTON(?: to (?:SEND your application|apply))?)$/.test(boardRoute(s.replace(deadline, "")));
+  if (!applying.test(s)) return false;
+  return /^(?:please )?(?:apply(?: now| here| below| online)?(?: HERE)?|(?:all )?applications (?:are open (?:now )?)?HERE(?: please)?|complete the online application|use BUTTON(?: to (?:SEND your application|apply))?)$/.test(boardRoute(s.replace(deadline, "")));
 }
 
 // Evidence requested at interview and materials handled in the role are

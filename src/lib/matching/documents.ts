@@ -91,6 +91,12 @@ function read(description: string) {
     // independently of the document and route recognised in this clause.
     const prior = parts[index - 1]?.sentence;
     record(writingRule(action, prior));
+    // A written answer may be the statement itself. A simple screening
+    // question still only triggers the narrower response warning.
+    if (/(?:^|\? )(?:please )?write your (?:answer|response) (?:yourself|in your own words)\b/.test(action)) {
+      record("writing");
+      record("response");
+    }
     // In "Attach the following: 1. CV 2. Covering letter" the full
     // stops delimit clauses. Retain the prompt, never authorise the list.
     if (inRequiredList && /^(?:CV|LETTER|STATEMENT|EMAIL)\b/.test(action)) {
