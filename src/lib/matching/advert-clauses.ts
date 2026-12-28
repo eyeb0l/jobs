@@ -43,13 +43,14 @@ export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|e
 // Check actor, operation and object before "add" becomes a submission
 // verb. A condition or a second instruction leaves the clause unresolved.
 export function processedByEmployer(sentence: string) {
-  sentence = sentence.replace(/^after we receive CV, /, "");
+  sentence = sentence.replace(/^(?:after we receive CV, |for the (?:first|initial) round, |how we recruit )/, "");
   if (screening.test(sentence)) return true;
   const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
   if (!staff) return false;
   const operation = sentence.slice(staff[0].length)
     .replace(/ (?:before (?:shortlisting|(?:passing|sending) them to (?:the|our) (?:selection )?(?:panel|assessors))|when we (?:download|receive) the documents)$/, "");
-  return /^(?:removes?|takes?) (?:your )?names?(?: and contact details)?(?: (?:from|out of) CV)?$/.test(operation)
+  return /^(?:assess(?:es)?|scores?|reviews?|screens?) (?:each )?CV against (?:the )?(?:published |essential )?(?:criteria|job description|person specification)(?: in the (?:role profile|person specification))?$/.test(operation)
+    || /^(?:removes?|takes?) (?:your )?names?(?: and contact details)?(?: (?:from|out of) CV)?$/.test(operation)
     || /^anonymi[sz]es? (?:all )?(?:CV|applications?)$/.test(operation)
     || /^prints? CV on a4 paper$/.test(operation)
     || /^converts? (?:CV|it|both documents) to pdf(?: for the panel)?$/.test(operation)
@@ -94,7 +95,7 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 
 // Remove only the employer's specific use of a tool. A second mention,
 // or an instruction to applicants about using it, still needs checking.
-const screening = /^(?:how we recruit )?(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)$/;
+const screening = /^(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)$/;
 const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?))\b/g;
 const toolMentions = new RegExp(automated, "g");
 const ownWork = /\b(?:human[- ]written|work must be (?:your|their) own|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant)|write (?:it|this) yourself)\b/;
@@ -194,6 +195,7 @@ const task = new RegExp(response.source + "|\\b(?:SEND|ask for|bring|show|presen
 // would let an interview notice swallow a separate request after a lost break.
 function laterTask(sentence: string, action: string) {
   if (applying.test(action)) return false;
+  if (/^(?:an? (?:enhanced )?(?:dbs|accessni) check and )?(?:(?:two )?(?:satisfactory )?references|(?:original )?(?:qualification )?certificates) will be required before (?:taking up (?:the )?post|starting work)$/.test(action)) return true;
   const stage = later.exec(action) ?? /^the (?:successful (?:applicant|candidate)|person appointed)\b(?=.+\b(?:before (?:starting|teaching)|prior to)\b)/.exec(action);
   if (!stage && !/\b(?:present|bring|show|ask for) .{1,50} (?:at|to) (?:the |your )?interview$/.test(sentence)) return false;
   const body = action.slice(stage?.[0].length ?? 0).replace(/^[:, -]+/, "")
@@ -358,6 +360,8 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
 
 export function otherConstraint(sentence: string, hasDocument: boolean, s: string): Constraint | undefined {
   if (standardRoute(s) || /^(?:(?:how )?to apply|application (?:process|requirements))[:]?$/.test(s)) return;
+  if (/^late applications (?:DONOT|will not|won't) be (?:accepted|considered)$/.test(s)) return;
+  if (/^we can SEND the (?:job description|application pack)(?: and application guidance)? (?:in [a-z]+ or )?in an accessible format on request$/.test(s)) return;
   if (/^we (?:keep|limit) our (?:\w+ )?(?:article|column|newsletter|report)s? to (?:a |one )/.test(s) && !applying.test(s) && !/\b(?:you|will|your|must|should|required|SEND)\b/.test(s)) return;
   // Mask only the objects of technical skills. Any other file, format or
   // qualification evidence on the same line still needs checking.

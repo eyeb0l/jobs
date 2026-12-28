@@ -348,6 +348,27 @@ test("an enumerated application list needs an explicit instruction covering both
   assert.equal(advertDocuments("Please send both documents.").packets, "review");
   assert.equal(advertDocuments("Your CV and covering letter are essential. Click Apply to send both.").packets, "both");
   assert.equal(advertDocuments("A CV is required and a letter is optional. Upload both.").packets, "review");
+  for (const items of ["1. Covering letter\n2. CV", "1. CV\n2. Covering letter"]) {
+    const plan = advertDocuments("We require the following documents:\n" + items + "\n3. Portfolio");
+    assert.ok(plan.requested && plan.packets === "review");
+    assert.equal(advertDocuments("Do not attach the following:\n" + items).requested, false);
+  }
+  assert.equal(advertDocuments("Please attach the following:\n1. Covering letter (optional)\n2. CV").requested, false);
+});
+
+test("screening, deadlines and onboarding notices are separate from demands made now", () => {
+  for (const notice of [
+    "The selection panel will assess CVs against the published criteria.",
+    "Original certificates will be required before taking up post.",
+    "Late applications cannot be considered.",
+    "We won't take applications over the phone.",
+    "We can provide the job description in an accessible format on request.",
+  ]) {
+    const base = "Attach a CV and cover letter. ";
+    assert.equal(advertDocuments(base + notice).packets, "both", notice);
+    const extra = notice.slice(0, -1) + "\nUpload proof of your qualifications.";
+    assert.equal(advertDocuments(base + extra).packets, "review", extra);
+  }
 });
 
 test("a direct request for a written answer cannot be satisfied by standard attachments", () => {

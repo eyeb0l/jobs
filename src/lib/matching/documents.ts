@@ -79,6 +79,7 @@ function read(description: string) {
   let overridesAssessment = false;
   let unclassifiedLetter = false;
   let cvOnlyList: number | undefined;
+  let inRequiredList = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence || processedByEmployer(sentence)) continue;
@@ -90,6 +91,15 @@ function read(description: string) {
     // independently of the document and route recognised in this clause.
     const prior = parts[index - 1]?.sentence;
     record(writingRule(action, prior));
+    // In "Attach the following: 1. CV 2. Covering letter" the full
+    // stops delimit clauses. Retain the prompt, never authorise the list.
+    if (inRequiredList && /^(?:CV|LETTER|STATEMENT|EMAIL)\b/.test(action)) {
+      if (/^(?:LETTER|STATEMENT|EMAIL)(?: [2-9])?$/.test(action)) record("writing");
+      inRequiredList = / [2-9]$/.test(action);
+    } else {
+      inRequiredList = /(?:^|to be considered,? )(?:please )?(?:SEND|we require) the following(?: documents| to your (?:online )?application)?:? 1$/.test(action);
+      if (inRequiredList) record("unclear");
+    }
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     if (cvOnlyList === index - 1 && excludesExtras(action)) {
       record("refused");

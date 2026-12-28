@@ -51,9 +51,9 @@ function rejectedObject(s: string) {
 // Strip a route only when the whole remaining instruction rejects that route.
 export function excludesOtherRoute(s: string) {
   if (/^no (?:(?:recruitment )?agency|agencies or third party) CV$/.test(s)) return true;
-  const plain = s.replace(/ (?:by (?:e-?mail|post)|(?:from|through|via) (?:an? )?(?:recruitment |recruiting )?agenc(?:y|ies))\b/, "");
+  const plain = s.replace(/ (?:by (?:e-?mail|post|(?:tele)?phone)|over the phone|(?:from|through|via) (?:an? )?(?:recruitment |recruiting )?agenc(?:y|ies))\b/, "");
   if (plain === s) return false;
-  return plain === "DONOT SEND CV" || /^(?:CV|applications)$/.test(rejectedObject(plain) ?? "");
+  return plain === "DONOT SEND CV" || /^(?:CV|applications)$/.test(rejectedObject(plain.replace(/ take applications$/, " accept applications")) ?? "");
 }
 
 function applicationDecision(s: string) {
