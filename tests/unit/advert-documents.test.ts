@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { advertDocuments, chooseDocuments } from "../../src/lib/matching/documents";
+import { advertDocuments, chooseDocuments, documentPassages } from "../../src/lib/matching/documents";
 
 test("the advert and the inspected field must agree on every attachment", () => {
   const fields = ["absent", "optional", "required"] as const;
@@ -337,5 +337,21 @@ test("a benefits list cannot transfer or hide conditions on application document
   }
   for (const restriction of ["For new starters only", "To apply, include a sample", "Only if requested", "Do not send", "For a guaranteed interview"]) {
     assert.equal(advertDocuments(heading + restriction + "\n• Submit your CV and a cover letter.").packets, "review", restriction);
+  }
+});
+
+test("warnings point back to the original wording, including both sides of a conflict", () => {
+  const request = "Please upload a résumé and a COVERING letter.";
+  const restriction = "Don’t send a cover letter!";
+  const detail = "In the letter, give us your preferred location.";
+  const intro = "Pay from £13.50 an hour.  \n\n";
+  for (const [text, expected] of [
+    [intro + request + "\r\n" + detail, [detail]],
+    [intro + restriction + " " + request, [restriction, request]],
+    [intro + request, []],
+    [intro, []],
+  ] as const) {
+    const spans = documentPassages(text, advertDocuments(text, true));
+    assert.deepEqual(spans.map(({ start, end }) => text.slice(start, end)), expected);
   }
 });

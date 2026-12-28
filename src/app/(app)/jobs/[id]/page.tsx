@@ -2,6 +2,7 @@ import { requireAuth } from "@/lib/auth";
 import { AlertTriangle, ArrowLeft, ArrowUpRight, Bookmark, BookmarkCheck, Check, CircleDashed, FileText, Mail, MapPin, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Fragment } from "react";
 import {
   addNoteAction,
   assessAction,
@@ -33,7 +34,7 @@ import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
-import { documentWarning } from "@/lib/matching/documents";
+import { documentPassages, documentWarning } from "@/lib/matching/documents";
 import { getJob, jobPlacer } from "@/lib/jobs";
 import { relocationSummary } from "@/lib/location";
 import type { CvHit } from "@/lib/matching/cv";
@@ -91,6 +92,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
   const warning = documentWarning(job.documentPolicy);
+  const passages = documentPassages(job.description, job.documentPolicy);
   const { cv } = getCv();
   const hasCv = !cvIsEmpty(cv);
   const { hits } = discoveryMatcher(cv).match(job.description);
@@ -346,7 +348,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </p>
             )}
             <div className="prose-job mt-3 max-h-[640px] overflow-y-auto rounded-[8px] border border-line bg-surface p-5 text-[0.93rem] leading-relaxed text-ink-2">
-              {job.description || "No description."}
+              {passages.map(({ start, end }, i) => (
+                <Fragment key={start}>
+                  {job.description.slice(passages[i - 1]?.end ?? 0, start)}
+                  <mark id={`instruction-${i}`} tabIndex={-1} className="scroll-mt-28 rounded-sm bg-warn-soft text-warn">
+                    {job.description.slice(start, end)}
+                  </mark>
+                </Fragment>
+              ))}
+              {job.description ? job.description.slice(passages.at(-1)?.end ?? 0) : "No description."}
             </div>
             <details className="mt-6">
               <summary className="cursor-pointer text-[0.9rem] text-muted hover:text-ink">Edit details</summary>
@@ -371,7 +381,18 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           <Card id="documents" className="p-5">
             <h2 className="font-semibold">Application documents</h2>
             {warning ? (
-              <Notice tone="warn" className="mt-2">{warning} Auto-apply will skip this job.</Notice>
+              <Notice tone="warn" className="mt-2">
+                {warning} Auto-apply will skip this job.
+                {!!passages.length && (
+                  <span className="mt-1 flex flex-wrap gap-x-3">
+                    {passages.map(({ start }, i) => (
+                      <a key={start} href={`#instruction-${i}`} className="font-medium underline">
+                        {passages.length > 1 ? `See instruction ${i + 1}` : "See wording in advert"}
+                      </a>
+                    ))}
+                  </span>
+                )}
+              </Notice>
             ) : job.coverLetterRequested && (
               <p className="mt-2 flex items-center gap-1.5 text-[0.85rem] text-warn">
                 <AlertTriangle size={14} aria-hidden /> This advert asks for a cover letter or statement.

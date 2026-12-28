@@ -217,6 +217,11 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await expect(page.getByText("On their wishlist")).toBeVisible();
   const jobUrl = page.url().replace(/\?.*$/, "");
   await shot(page, "job", info.project.name);
+  await page.getByRole("link", { name: "See wording in advert" }).click();
+  const instruction = page.locator("#instruction-0");
+  await expect(instruction).toBeInViewport();
+  await expect(instruction).toHaveText("Please apply with your CV and a covering letter explaining your interest.");
+  await expect(page.locator(".prose-job")).toHaveText(ADVERT);
 
   await page.getByRole("button", { name: "Tailor my CV" }).click();
   await expect(page).toHaveURL(/\/documents\//);

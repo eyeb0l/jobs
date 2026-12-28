@@ -123,8 +123,7 @@ function requiresRoute(s: string) {
   return /^(?:please )?e-?mail\b/.test(s) && !/\b(?:questions?|queries|information|enquir(?:y|ies)|informal|discussion)\b/.test(s);
 }
 
-export function otherConstraint(sentence: string, hasDocument: boolean): Constraint | undefined {
-  const s = sentence.replace(submissionVerbs, "SEND");
+export function otherConstraint(sentence: string, hasDocument: boolean, s = sentence.replace(submissionVerbs, "SEND")): Constraint | undefined {
   if (/^(?:some|many) (?:students|candidates|applicants) (?:use|choose) one to [^,]+,? but (?:a )?letter (?:isn't|is not) (?:required|compulsory)$/.test(s)) return;
   if (standardRoute(s) || /^(?:(?:how )?to apply|application (?:process|requirements))[:]?$/.test(s)) return;
   if (authorship(s)) return "authorship";
