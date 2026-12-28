@@ -169,14 +169,20 @@ function separateRefusal(action: string) {
   const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
   const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
-  if (/\b(?:if|unless|who|that|which|when|except)\b/.test(before) && !separateNotice(before)) return false;
-  const rest = action.slice(ban.index + ban[0].length).replace(/^,?(?: and)? /, "");
-  // A format limit can govern the pair. A CV with its own predicate
-  // ("CV must be PDF") starts a new instruction instead.
-  if (/^CV\b/.test(rest)) return background(rest) || /^CV (?:(?:only|alone)(?: please)?$|(?:is|must|should)\b)/.test(rest);
+  // A relative clause can describe a group of applicants or an omission.
+  // An earlier "that" in a description of the employer has neither effect.
+  const group = /\b(?:applicants?|candidates?|applications?|submissions?|anyone|those) (?:that|which|where|whose)\b/.test(before);
+  const condition = /\b(?:if|unless|who|when|except)\b|\b(?:that|which|(?:where|whose)(?: \w+){1,2})$/.test(before);
+  if ((group || condition) && !separateNotice(before)) return false;
+  // "Letter, CV only" excludes a letter. "Letter and CV only" limits the
+  // pair, unless the CV starts a new instruction with its own predicate.
+  const next = action.slice(ban.index + ban[0].length).replace(/^,? /, "");
+  if (/^CV (?:only|alone)(?: please)?$/.test(next)) return true;
+  const rest = next.replace(/^and /, "");
+  if (/^CV\b/.test(rest)) return background(rest) || /^CV (?:is|are|must|should|will)\b/.test(rest);
   if (ban[0].startsWith("DONOT") && (/^(?:to (?:your|this|the) application|at this stage|(?:or )?references)$/.test(rest)
     || /^(?:as|because) we (?:DONOT|will not|won't) (?:read|consider|accept|review) (?:it|them)$/.test(rest))) return true;
-  return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
+  return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will|can expect)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
 }
 
 export function instruction(sentence: string, action: string) {
