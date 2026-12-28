@@ -299,7 +299,7 @@ export function niJobsApplication(task, step, data) {
 
   if (step === "edit") {
     if (stage.contact || data.spec.replaceCv !== !!cv || data.spec.field !== spec.field ||
-        data.spec.cv !== format || data.spec.letter !== letter) return fail("mismatch");
+        data.spec.cv !== format || (data.spec.letter ?? null) !== letter) return fail("mismatch");
     stage.contact = data.contact;
     if (!cv) return { spec };
     if (disabled(cv.menu) || cv.menu.getAttribute("aria-expanded") === "true") return fail("saved");

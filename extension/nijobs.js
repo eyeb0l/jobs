@@ -319,7 +319,9 @@ export async function niJobsStep(task, step, data) {
   if (step === "edit") {
     const original = globalThis.__jobsNIControls;
     if (original?.size !== names.size || [...names].some(([el, name]) => original.get(el) !== name)) return fail("mismatch");
-    if (spec.replaceCv !== data.spec.replaceCv || spec.field !== data.spec.field || spec.letter !== data.spec.letter || spec.cv !== data.spec.cv) return fail("mismatch");
+    // Chrome omits null properties from the arguments to executeScript.
+    if (spec.replaceCv !== data.spec.replaceCv || spec.field !== data.spec.field ||
+        spec.letter !== (data.spec.letter ?? null) || spec.cv !== (data.spec.cv ?? null)) return fail("mismatch");
     if (!contactValues(data.contact)) return fail("contact");
     const stage = { id: task.id, url: location.href, form, submit, destination: destination.url, menu, attachmentId, fields,
       email: shownEmails[0], contact: data.contact, field: spec.field, letter: spec.letter, cv: spec.cv, names };

@@ -607,6 +607,12 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     await expect(target.locator("#cv")).toHaveValue("");
     await visit(base.replace("</form>", "<p>Signed in as someone@example.com</p></form>"));
     expect((await run("edit", { spec, contact })).reason).toBe("contact");
+    const cvAlone = (await visit(base.replace(/<label for="letter">[\s\S]*?<\/textarea>/, ""))).spec;
+    expect(cvAlone).toMatchObject({ cv: "pdf", field: "absent", letter: null });
+    await target.locator("#cv").evaluate(el => el.setAttribute("name", "other"));
+    expect((await run("edit", { spec: cvAlone, contact })).reason).toBe("mismatch");
+    await target.locator("#cv").evaluate(el => el.setAttribute("name", "cv"));
+    expect((await run("edit", { spec: cvAlone, contact })).spec).toEqual(cvAlone);
     // Never follow an attachment's menu reference to another part of the page.
     const otherMenu = '<section id="outside" hidden><button type="button" onclick="this.textContent=\'Removed\'">Remove</button></section>';
     const outside = base.replace(picker, selected.replace('aria-controls="cv-menu"', 'aria-controls="outside" onclick="document.getElementById(\'outside\').hidden=false"'))
@@ -762,6 +768,11 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
     expect((await run("form", null, { mode: "check" })).reason).toBe("interrupted");
     expect((await run("form", null, { allowCvDeletion: false })).reason).toBe("deletion");
     expect(await actions()).toEqual([]);
+    await open(signed.replace('hidden type="file"', 'hidden type="file" aria-label="CV"'));
+    const cvOnly = (await run("form")).spec;
+    expect(cvOnly).toMatchObject({ cv: "pdf", field: "absent", letter: null });
+    expect(await run("edit", { spec: cvOnly, contact })).toMatchObject({ menu: true });
+    expect(await actions()).toEqual(["open-menu"]);
     await open(signed, app, link(2));
     expect((await run("form")).reason).toBe("mismatch");
     await open(signed, app + "&jobId=12345");
