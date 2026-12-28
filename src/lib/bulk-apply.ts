@@ -303,9 +303,10 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
 
 /** One CV for quick download. Whatever the page showed, the content returned is the content checked. */
 export function packCv(batchId: string, documentId: string, version: string | null):
-  { content: DocContent; company: string | null } | { status: 404 | 409; message: string } {
-  const row = get<{ company: string | null; job_id: string }>(
-    `SELECT j.company, i.job_id FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
+  { content: DocContent; company: string | null; version: string } | { status: 404 | 409; message: string } {
+  const row = get<Pick<ItemRow, "company" | "description" | "description_truncated" | "cover_letter_requested">>(
+    `SELECT j.company, j.description, j.description_truncated, j.cover_letter_requested
+       FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
        JOIN documents d ON d.id = i.document_id AND d.job_id = i.job_id AND d.kind = 'cv'
      WHERE i.batch_id = ? AND i.document_id = ? AND i.status = 'ready'`, batchId, documentId,
   );
@@ -313,8 +314,8 @@ export function packCv(batchId: string, documentId: string, version: string | nu
   if (!doc) return { status: 404, message: "This CV isn’t in the pack. Reload the pack for the latest version." };
   if (version !== null && version !== doc.updatedAt) return { status: 409, message: "This CV has changed. Reload the pack, then download it again." };
   if (unresolvedFlags(doc.content)) return { status: 409, message: "Fix or confirm the statements to check in this CV before downloading it from the pack." };
-  if (checkWriting(getJob(row.job_id)?.documentPolicy)) return { status: 409, message: writingWarning };
-  return { content: doc.content, company: row.company };
+  if (checkWriting(documentPolicyFor(row))) return { status: 409, message: writingWarning };
+  return { content: doc.content, company: row.company, version: doc.updatedAt };
 }
 
 /** `_2` can't clash with a real name: fileBaseName never contains an underscore. Case is ignored, as on Windows and macOS. */
@@ -330,10 +331,17 @@ export function uniqueNames(names: string[]): string[] {
 /** Files for the pack's ZIP, in pack order. CVs with unresolved errors are left out: the warning wouldn't travel with the file. */
 export async function bulkPackFiles(pack: BulkPack, format: "pdf" | "docx"): Promise<{ name: string; data: Buffer }[]> {
   const ready = pack.items.filter(readyToSend).flatMap(item => {
-    const file = packCv(pack.id, item.document!.id, item.document!.version);
-    return "content" in file ? [file] : [];
+    const { id, version } = item.document!;
+    const file = packCv(pack.id, id, version);
+    return "content" in file ? [{ id, version, content: file.content }] : [];
   });
   const contents = ready.map(r => r.content);
   const data = format === "pdf" ? await toPdfs(contents) : await Promise.all(contents.map(toDocx));
-  return uniqueNames(ready.map(r => fileBaseName(r.content, r.company))).map((name, i) => ({ name: `${name}.${format}`, data: data[i]! }));
+  // Rendering can take several seconds. Recheck the advert and revision
+  // before releasing bytes, keeping each file paired with its original index.
+  const files = ready.flatMap(({ id, version }, i) => {
+    const cv = packCv(pack.id, id, version);
+    return "content" in cv ? [{ name: fileBaseName(cv.content, cv.company), data: data[i]! }] : [];
+  });
+  return uniqueNames(files.map(f => f.name)).map((name, i) => ({ name: `${name}.${format}`, data: files[i]!.data }));
 }

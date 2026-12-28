@@ -17,10 +17,12 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if ("status" in cv) return new Response(cv.message, { status: cv.status, headers: { "Cache-Control": "no-store" } });
   try {
     const data = await (format === "pdf" ? toPdf : toDocx)(cv.content);
+    const current = packCv(id, documentId, cv.version);
+    if ("status" in current) return new Response(current.message, { status: current.status, headers: { "Cache-Control": "no-store" } });
     return new Response(new Uint8Array(data), {
       headers: {
         "Content-Type": format === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "Content-Disposition": `attachment; filename="${fileBaseName(cv.content, cv.company)}.${format}"`,
+        "Content-Disposition": `attachment; filename="${fileBaseName(current.content, current.company)}.${format}"`,
         "Cache-Control": "no-store",
       },
     });

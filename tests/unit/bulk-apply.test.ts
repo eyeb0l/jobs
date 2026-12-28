@@ -738,3 +738,19 @@ test("bulk writing and quick exports check current authorship rules, including o
   assert.deepEqual(statuses(batch), ["held", "ready"]);
   assert.equal(calls("cv_tailor"), 2);
 });
+
+test("a new restriction while rendering a ZIP cannot release the wrong CV under another name", async () => {
+  const first = addJob("Analyst", "Harbour");
+  const batch = createBulkBatch([first, addJob("Adviser", "Orchard")]);
+  await runBulkQueue();
+  const second = getBulkPack(batch)!.items[1]!.document!;
+  const cv = getDocument(second.id)!.content as TailoredCv;
+  cv.summary.text = "Prepared for Orchard";
+  updateDocument(second.id, cv);
+  const rendering = bulkPackFiles(getBulkPack(batch)!, "docx");
+  updateJobDetails(first, { description: "Do not use AI to write your application." });
+  const files = await rendering;
+  assert.deepEqual(files.map(f => f.name), ["Test-Candidate-CV-Orchard.docx"]);
+  const xml = unzip(files[0]!.data).find(f => f.name === "word/document.xml")!;
+  assert.match(xml.data.toString(), /Prepared for Orchard/);
+});
