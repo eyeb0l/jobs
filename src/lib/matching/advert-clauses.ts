@@ -3,7 +3,12 @@
 export function advertText(description: string) {
   return description.normalize("NFKD").toLowerCase().replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
     .replace(/[’‘]/g, "'").replace(/[‐‑–—]/g, "-").replace(/\n\s*\n|[•▪●]/g, " • ").replace(/\s+/g, " ")
-    .replace(/\bc\.v\.(?:'s|s)?(?=\W|$)|\b(?:cv'?s?|curricul(?:um|a) vitae|resumes?)\b/g, "CV")
+    .replace(/\bc\.v\.(?:'s|s)?(?=\W|$)/g, "CV");
+}
+
+export function documentsIn(text: string) {
+  return text.replace(/[\s•]+/g, " ").trim()
+    .replace(/\b(?:cv'?s?|curricul(?:um|a) vitae|resumes?)\b/g, "CV")
     .replace(/\b(?:cover(?:ing)?[ -]?(?:letters?|notes?|messages?)|letters? of (?:application|interest|intent|introduction|motivation)|(?:application|motivation(?:al)?) letters?)\b/g, "LETTER")
     .replace(/\b(?:(?:application|supporting|personal|cover(?:ing)?|motivation(?:al)?)[ -]statements?|statements? (?:of (?:interest|suitability|motivation|support)|in support))\b/g, "STATEMENT")
     .replace(/\b(?:cover(?:ing)? e-?mails?)\b/g, "EMAIL")
@@ -16,7 +21,7 @@ export function advertText(description: string) {
 
 // Keep "we provide" and "your duties include" in their original voice
 // until we know which sentence we are reading.
-export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|enclose|supply|add|forward)\b/g;
+export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|enclose|supply|add|(?<!look )(?<!looking )(?<!go )forward)\b/g;
 
 export const applicantPrefix = /^(?:you|your application|(?:all )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/;
 
@@ -25,69 +30,98 @@ export const applicantPrefix = /^(?:you|your application|(?:all )?(?:applicants|
 export const deadline = / (?:by|before) (?:(?:noon|midday|\d{1,2}(?::\d\d)? ?(?:am|pm))(?: on)? )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:the )?closing date)$/;
 
 // These instructions matter even in a sentence with no document name.
-const response = /\b(?:write|answer|explain|describe|outline|tell us|set out|state|specify|indicate|detail|list|confirm|let us know|give us|give details)\b/;
+const response = /\b(?:write|answer|explain|describe|outline|tell us|set out|state|specify|indicate|detail|list|confirm|let us know|give us|give details|mention)\b/;
 const subject = /\b(?:us|your|their|details of|(?:why|how|what|whether|when|date) (?:you|they)|criteria|suitability|salary|availability|notice period|(?:brief|short|written) (?:account|summary|answer|response)|(?:the|these|our|following|screening|application) questions?)\b/;
-const material = /\b(?:documents?|files?|attachments?|forms?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of (?:your|their) work|(?:written|personal) (?:answers?|responses?)|(?:following|screening) questions?|salary expectations?)\b/;
-const delivery = /\b(?:e-?mail|by post|in person|address|portal|web ?site|link|directly|via|through|elsewhere|(?:careers|recruitment) (?:site|page|platform|system)|qr code)\b/;
+const material = /\b(?:documents?|files?|attachments?|forms?(?! of\b)|application packs?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of (?:your|their) work|(?:written|personal) (?:answers?|responses?)|(?:following|screening) questions?|salary expectations?)\b/;
+const delivery = /\b(?:e-?mail|by (?:post|phone)|in person|address|portal|web ?site|link|directly|via|through|elsewhere|(?:careers|recruitment) (?:site|page|platform|system)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
 const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ignor\w*|instead|never|won't|refus\w*|only|forbidden|prohibited|banned|avoid|barred|discourag\w*)\b/;
-const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|need(?:ed)?|expect|bring|complete|essential|ask for|compulsory|have to)\b/;
+const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|needs?|needed|expect|bring|complete|essential|ask for|asked to|compulsory|have to)\b/;
 const format = /\b(?:pdfs?|docx?|file size|word format|(?:word|page|character) (?:limit|count)|maximum length|subject line|file ?name|(?:one|single|combined) (?:document|file)|handwritten)\b|\b(?:\d+|one|two|a|single)[ -](?:a4 )?(?:words?|pages?|characters?|sides?|[mk]b)\b/;
 const anonymity = /\b(?:anonymi[sz]e|anonymous|(?:omit|remove|leave out|DONOT (?:give|SEND)) (?:any |your |all )?(?:identifying|personal|contact|name|photograph))\b/;
 const automated = /\b(?:ai|artificial intelligence|chatgpt|chatbots?|automated|language models?|text generators?|writing assistants?)\b/;
 
-// "One" may refer back to a document. Don't mistake a shift pattern or
-// experience requirement for a request to include one.
+// Pronouns can carry a condition into the next sentence. "One" as a
+// determiner (one Saturday, one year) does not refer back to a document.
 function followUp(s: string, obligation: boolean) {
   if (/^(?:unless|except|only if|only for)\b|\b(?:it|one|them) (?:if|unless)\b/.test(s)) return true;
   if (!obligation) return false;
-  return /\b(?:one(?![- ](?:of|other|years?|months?|weeks?|days?|weekends?|hours?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b)|them|theirs|others|other (?:applicants|candidates)|do so|everyone else)\b/.test(s)
-    || /\b(?:this|it|the above) (?:applies|does|must|should|needs?|will|is(?! \w+ that))\b/.test(s)
+  return /\b(?:one(?![- ](?:of|other|full|years?|months?|weeks?|days?|weekends?|hours?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b)|them|theirs|others|other (?:applicants|candidates)|do so|everyone else)\b/.test(s.replace(/\b(?:at least|more than|less than|around|every) one (?:scheme|funding|year|day|hour|project|programme|department)/g, ""))
+    || /\b(?:this|it|the above) (?:applies|does|must|should|needs? to|will (?:only|have to)|is (?:mandatory|compulsory|required))\b/.test(s)
     || /\b(?:SEND|without|require|request|need|expect|bring|complete) (?:it|this)\b/.test(s)
     || /\b(?:internal|external) (?:candidates|applicants) only$/.test(s);
 }
 
-export type Constraint = "unclear" | "delivery" | "format" | "authorship";
+export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "response";
 
 function authorship(s: string) {
-  if (/\b(?:without assistance|(?:your|their) own (?:work|words)|write (?:it|this) yourself)\b/.test(s)) return true;
+  if (/\b(?:human[- ]written|drafted by the applicant|without assistance|(?:your|their) own (?:work|words)|write (?:it|this) yourself)\b/.test(s)) return true;
   if (!automated.test(s)) return false;
   if (/\bduring (?:the |your )?(?:test|interview|assessment)\b/.test(s)
     && !/\b(?:apply|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return false;
+  if (/^(?:experience (?:with|of|using)|working with|familiarity with)\b/.test(s)
+    && !/\b(?:apply|applicants?|applications?|CV|LETTER|STATEMENT|draft|written|submissions?|permitted|allowed|prohibited)\b/.test(s)) return false;
   return restriction.test(s) || /\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|applicants? must)\b/.test(s);
 }
 
-// Imperatives can be duties ("Write SQL", "Answer customer questions").
-// Start with instructions about the application, then look at the subject
-// and object before treating other verbs as instructions to the applicant.
+const consent = /\b(?:agree|acknowledge|confirm|consent|certify|acceptance|declare|accept (?:the|our) terms)\b/;
+const detail = /\b(?:salary expectations?|expected salary|notice period|earliest start date|preferred (?:location|shift)|contact details|eligibility|availability|reference number)\b/;
+const fieldRequest = /\b(?:this|that|the|your) (?:letter|message|response|statement|answer|attachment)\b/;
+const ask = /\b(?:tell us|let us know|give us|we (?:also )?(?:ask|expect) you to|you (?:must|should|need to)|please|kindly)\b/;
+
+// A standard covering letter cannot guarantee a particular answer. This
+// also applies to follow-up sentences with no document name.
+function specificResponse(s: string, hasDocument: boolean) {
+  if (/\b(?:screening|application) questions?\b/.test(s) || (/\b(?:applying|apply|application|submitting|SEND)\b/.test(s) && consent.test(s))) return true;
+  if (/\b(?:adjustments?|accommodations?)\b/.test(s) && /\bif you (?:require|need|have)\b/.test(s) && !detail.test(s)) return false;
+  if (/\b(?:quote (?:the )?(?:job |vacancy )?ref(?:erence)?|tell us|let us know|give us|address (?:each|all|the) .{0,40}criteria)\b/.test(s)) return true;
+  if (hasDocument && (fieldRequest.test(s) || /\b(?:in it|it needs to|it should|it must)\b/.test(s))) return true;
+  if (detail.test(s) && /\b(?:state[ds]?|supply|give|mention|SEND|must|ask|note|require[ds]?)\b/.test(s)) return true;
+  const addressed = s.replace(applicantPrefix, "");
+  const action = response.exec(addressed);
+  return !!action && (action.index === 0 || ask.test(s) || duty.test(s) || applying.test(s)) && subject.test(addressed.slice(action.index, action.index + 90));
+}
+
+// The online Apply button is the current route. A separate form, address,
+// portal or route with missing details needs a person.
+function standardRoute(s: string) {
+  return /^(?:please )?(?:apply(?: now| online| through this site)?|complete the online application|use the apply button to SEND your application|use the link below to apply|apply (?:using|via) the (?:link|button) (?:provided|below))$/.test(s.replace(deadline, ""));
+}
+
+const inRole = /^(?:experience (?:with|of|in)|knowledge of|customers|clients|your (?:role|day|duties)|(?:our \w+|the team|you will|you'll|we) (?:also )?(?:provide|send|keep|review|manage|maintain|process|help|deal|handle|work|prepare|write|issue|answer|support|use))\b/;
+const later = /^(?:if (?:both sides|you (?:are|have been) invited to interview)|at (?:the )?interview|after (?:an? )?(?:offer|interview)|the (?:successful (?:applicant|candidate)|person appointed)|once we have made (?:an? )?(?:conditional )?offer)\b/;
+
 export function otherConstraint(sentence: string, hasDocument: boolean): Constraint | undefined {
   const s = sentence.replace(submissionVerbs, "SEND");
-  if (/^(?:please )?(?:apply(?: now| online| through this site)?|complete the online application|use the apply button to SEND your application)$/.test(s.replace(deadline, ""))) return;
-  if (/^(?:use the link below to apply|apply (?:using|via) the link (?:provided|below))$/.test(s)) return;
+  if (standardRoute(s) || /^(?:(?:how )?to apply|application (?:process|requirements))[:]?$/.test(s)) return;
   if (authorship(s)) return "authorship";
   if (format.test(s) || anonymity.test(s) || /\b(?:page (?:must|should)|name the file)\b/.test(s)) return "format";
-  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT apply|apply (?:online )?at|redirected to)\b/.test(s)) return "delivery";
+  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT apply|apply (?:online )?at|redirected to|(?:phone|call) .{0,40}to apply)\b/.test(s)) return "delivery";
+  if (specificResponse(s, hasDocument)) return "response";
 
   const application = applying.test(s);
   const obligation = restriction.test(s) || duty.test(s);
-  const addressed = s.replace(applicantPrefix, "");
-  const request = /^(?:please(?! note )|kindly|e-?mail|to apply|how to apply|to be considered)\b/.test(s)
-    || /\b(?:must|should|need to|required to|asked to|please|kindly|also) SEND\b/.test(s);
-  if (/\b(?:be (?:included|submitted|attached|uploaded|supplied)|quote (?:the )?(?:job |vacancy )?ref(?:erence)?|tell us|let us know)\b/.test(s)) return "unclear";
-  if (response.test(s) && subject.test(s) && (response.exec(addressed)?.index === 0 || request || obligation || application || /\bask you to\b/.test(s))) return "unclear";
+  const explicit = /\b(?:must|should|have to|need to|required to|asked to|please|kindly|also) SEND\b/.test(s);
+  if (application && /^(?:we (?:particularly )?welcome applications|applications are (?:encouraged|welcomed?)) from /.test(s)
+    && !delivery.test(s) && !material.test(s) && !/\b(?:SEND|must|only)\b/.test(s)) return;
   if (hasDocument && followUp(s, obligation || /\bSEND\b/.test(s))) return "unclear";
-
-  if (!request && !/\b(?:CV|LETTER|STATEMENT)\b/.test(s)) {
-    if (/^(?:we (?:particularly )?welcome applications|applications are (?:encouraged|welcomed?)) from /.test(s)
-      && !delivery.test(s) && !material.test(s) && !/\b(?:SEND|must|only)\b/.test(s)) return;
-    if (/^(?:our \w+|the team|you will|you'll|we) (?:also )?(?:provide|send|keep|review|manage|maintain|process|help|deal|handle|work|prepare|write|issue|answer|support)\b/.test(sentence) && !obligation &&
-        !/\b(?:us|your application|to apply|when applying|please|you (?:should|must))\b/.test(sentence)) return;
-    if (/^(?:experience (?:with|of|in)|knowledge of|customers |clients )/.test(s) && !application && !/\bSEND\b/.test(s)) return;
+  if (!/\b(?:please|us|now|applicants?|attach|upload|submit|include|enclose|your application|to apply|when applying|must|should|need to apply)\b/.test(sentence)) {
+    if (inRole.test(sentence) || later.test(s) || /\b(?:present|bring|show) .{1,40} at (?:the )?interview$/.test(s)) return;
     if (/^references (?:will|are) (?:only )?(?:be )?(?:requested|taken up|checked) (?:after|following) (?:an? )?(?:offer|interview)(?: is made)?$/.test(s)) return;
   }
-  if ((application || request || restriction.test(s) || /\b(?:must|should) (?:use|go|visit|follow|be made|be sent)\b/.test(s)) && delivery.test(s)) return "delivery";
-  if (application && (obligation || material.test(s) || /\b(?:SEND|your application|to apply|when applying)\b/.test(s))) return "unclear";
-  if (request || /^(?:SEND|return|download|complete) /.test(s)) return "unclear";
+  if (explicit || /\bbe (?:included|submitted|attached|uploaded|supplied)\b/.test(s)) return "unclear";
+
+  const imperative = s.replace(applicantPrefix, "").replace(/^(?:please|kindly) /, "");
+  const submission = /^(?:SEND|return|download|request|fill (?:out|in)|complete|e-?mail)\b/.test(imperative);
+  const route = /\b(?:apply|applying|applications?|submissions?|submitted|accepted|must (?:use|go|visit|follow)|only (?:via|through|by|accept))\b/.test(s);
+  if (delivery.test(s) && (route || submission || /^please (?:use|follow|visit)\b/.test(s))) return "delivery";
+  if (/^(?:if you (?:require|need|have)\b.*|please let us know if you (?:require|need|have) .*)(?:adjustment|accommodation)s?\b/.test(s) && !material.test(s) && !explicit) return;
+  if (application) {
+    if (/\b(?:(?:to apply(?! for\b)|when applying)(?!$)|with (?:your|the) application|apply (?:on|via|using|at|by|in|with|through)|(?:your|the) application (?:needs?|must|should|requires?)|SEND (?:your |the )?application)\b/.test(s)) return "unclear";
+    if (/\b(?:applications?|submissions?|apply button)\b/.test(s) && !/\b(?:we welcome your application|all sections of the community|late applications DONOT be accepted)\b/.test(s) && (obligation || material.test(s) || /\bSEND\b/.test(s))) return "unclear";
+  }
+  if (/^(?:to be considered|(?:please )?(?:follow|read) (?:the |our )?(?:instructions|guidance))\b/.test(s)) return "unclear";
+  if (submission && (!/^provide\b/.test(sentence) || material.test(s) || subject.test(s) || /\b(?:proof|evidence|details)\b/.test(s))) return "unclear";
   if ((obligation || /\b(?:SEND|submitted|uploaded|return|download|attach|enclosed)\b/.test(s)) && material.test(s)) return "unclear";
 }
 

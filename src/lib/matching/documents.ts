@@ -1,4 +1,4 @@
-import { advertText, applicantPrefix, background, deadline, otherConstraint, submissionVerbs, type Constraint } from "./advert-clauses";
+import { advertText, documentsIn, applicantPrefix, background, deadline, otherConstraint, submissionVerbs, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. A writing hint alone cannot settle what
  * the advert permits, or whether the form can take that combination. */
@@ -24,6 +24,7 @@ export function documentWarning(plan: AdvertDocuments) {
   if (plan.reason === "incomplete") return "Incomplete advert.";
   if (plan.reason === "conflict") return "The advert gives conflicting cover letter instructions.";
   if (plan.reason === "delivery") return "Check how and where the employer accepts applications.";
+  if (plan.reason === "response" && !plan.requested) return "Check for a specific answer or declaration before applying.";
   if (plan.reason === "authorship") return "Check the employer’s rules on AI and outside help before drafting anything.";
   if (plan.reason === "format") return "Check the length or format the employer asks for.";
   if (plan.reason === "assessment") return "Check the original advert for a possible letter or statement request.";
@@ -140,22 +141,14 @@ function writingHint(sentence: string) {
 // A complete instruction and a wider writing hint have different authority.
 // Combining evidence is order-independent. A later rule cannot cancel a hold.
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {
-  const text = advertText(description);
-  const hasDocument = /\b(?:LETTER|STATEMENT|EMAIL|CV)\b/.test(text);
+  const parts = advertText(description).split(/[.!;]+/);
+  const sentences = parts.map(documentsIn);
+  const hasDocument = sentences.some(sentence => /\b(?:LETTER|STATEMENT|EMAIL|CV)\b/.test(sentence));
   let named = false;
   const rules = new Set<ReturnType<typeof instruction> | Constraint>();
   let suggestion = false;
-  for (const part of text.split(/[.!;]+/)) {
-    const sentence = part.replace(/[\s•]+/g, " ").trim();
+  for (const [index, sentence] of sentences.entries()) {
     if (!sentence || excludesOtherRoute(sentence.replace(submissionVerbs, "SEND"))) continue;
-    // A bullet can introduce an extra instruction. It cannot give permission
-    // by separating a condition or a refusal from what follows it.
-    if (part.includes("•")) {
-      for (const bullet of part.split("•")) {
-        const limit = otherConstraint(bullet.trim(), hasDocument);
-        if (limit && !/\b(?:CV|LETTER|STATEMENT|EMAIL)\b/.test(bullet)) rules.add(limit);
-      }
-    }
     if (/\b(?:LETTER|STATEMENT|EMAIL|CV)\b/.test(sentence) && background(sentence)) continue;
     const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
     named ||= writing;
@@ -169,6 +162,17 @@ export function advertDocuments(description: string, assessment: boolean | null 
       if (rule !== "unclear") continue;
       suggestion ||= writingHint(sentence);
     }
+    // A bullet can introduce an extra instruction. It cannot give permission
+    // by separating a condition or a refusal from what follows it.
+    if (parts[index].includes("•")) {
+      for (const fragment of parts[index].split("•")) {
+        if (!fragment.trim()) continue;
+        const bullet = documentsIn(fragment);
+        if (bullet === sentence || /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/.test(bullet)) continue;
+        const limit = otherConstraint(bullet, hasDocument);
+        if (limit) rules.add(limit);
+      }
+    }
     const limit = otherConstraint(sentence, hasDocument);
     if (limit) rules.add(limit);
   }
@@ -176,7 +180,7 @@ export function advertDocuments(description: string, assessment: boolean | null 
   const refused = rules.has("refused");
   if (required && (refused || rules.has("optional"))) return { requested: true, packets: "review", reason: "conflict" };
   const requested = required || suggestion || (!named && !refused && assessment === true);
-  for (const reason of ["authorship", "delivery", "format", "unclear"] as const) {
+  for (const reason of ["authorship", "delivery", "format", "response", "unclear"] as const) {
     if (rules.has(reason)) return { requested, packets: "review", reason };
   }
   if (required) return { requested: true, packets: "both" };

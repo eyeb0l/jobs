@@ -221,3 +221,46 @@ test("privacy and careers advice carry no authority over a separate request", ()
   assert.equal(advertDocuments("We offer CV advice. No cover letters.").packets, "cv");
   assert.equal(advertDocuments("We offer CV advice but require a writing sample.").packets, "review");
 });
+
+test("a writing request can acquire mandatory content in the next sentence", () => {
+  for (const detail of [
+    "In the letter, give us your salary expectations.",
+    "In the letter put your earliest start date.",
+    "It needs to explain why you want this role.",
+    "Mention the team you would prefer in it.",
+    "Your notice period must be stated.",
+    "Address each of the essential criteria.",
+  ]) {
+    const plan = advertDocuments("Forward a CV and cover letter. " + detail);
+    assert.equal(plan.packets, "review", detail);
+    assert.equal(plan.requested, true, detail);
+  }
+});
+
+test("applicant declarations and extra questions require a person", () => {
+  for (const detail of [
+    "By applying you agree to our terms and confirm you have read our privacy policy.",
+    "Stage one is a set of application questions.",
+    "When you submit, you confirm that you understand the attendance requirements.",
+  ]) assert.equal(advertDocuments(detail).packets, "review", detail);
+});
+
+test("blank lines inside a document name or under a heading cannot erase an instruction", () => {
+  for (const text of [
+    "No cover message.",
+    "Cover note required.",
+    "How to apply: Send your CV and covering letter.",
+    "How to apply: CV only.",
+    "Send a statement of interest.",
+    "No letter of application.",
+    "Do not attach a covering letter.",
+    "Upload your C.V. and cover letter using the button below.",
+  ]) {
+    for (const sep of ["\n\n", "\r\n\r\n", "\n • "]) {
+      for (const match of text.matchAll(/ /g)) {
+        assert.deepEqual(advertDocuments(text.slice(0, match.index) + sep + text.slice(match.index + 1)),
+          advertDocuments(text), text + " at " + match.index);
+      }
+    }
+  }
+});
