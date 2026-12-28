@@ -427,6 +427,34 @@ test("a bullet can introduce a new restriction but cannot remove a qualification
   assert.equal(advertDocuments("Experience using email is essential. No cover letters.").packets, "cv");
 });
 
+test("a writing rule applies even in a separate sentence with no document name", () => {
+  for (const rule of [
+    "You must write it unaided.", "All wording must be your own.", "No help from third parties is permitted.",
+    "Only original work by the applicant is permitted.", "Machine-generated applications will be rejected.",
+    "If you use A.I. in your application you must tell us.", "Do not use LLMs.", "Do not use Chat GPT.",
+  ]) {
+    const text = "Upload your CV. " + rule;
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets === "review" && plan.reason, "authorship", rule);
+    assert.ok(documentPassages(text, plan).some(({ start, end }) => text.slice(start, end) === rule), rule);
+  }
+  for (const tool of ["GenAI", "ChatGPT", "large language models", "automated tools"]) {
+    const notice = "We do not use " + tool + " to shortlist applicants.";
+    assert.equal(advertDocuments(notice).packets, "either", notice);
+    const plan = advertDocuments(notice + " Do not use " + tool + " when applying.");
+    assert.equal(plan.packets === "review" && plan.reason, "authorship", tool);
+  }
+});
+
+test("wrapped abbreviations retain their object and original evidence", () => {
+  for (const name of ["C. V.", "C V", "c.v", "c.\nv."]) {
+    const text = "Open to all. A " + name + " will not be accepted.";
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, "review", name);
+    assert.deepEqual(documentPassages(text, plan), [{ start: 13, end: text.length }]);
+  }
+});
+
 test("an authorship restriction takes priority even beside a qualification or an interview rule", () => {
   for (const sentence of [
     "No prior experience required but AI-generated answers are not permitted.",
@@ -516,6 +544,24 @@ test("privacy and careers advice carry no authority over a separate request", ()
   assert.equal(advertDocuments(footer + " Please attach a covering letter.").packets, "both");
   assert.equal(advertDocuments("We offer CV advice. No cover letters.").packets, "cv");
   assert.equal(advertDocuments("We offer CV advice but require a writing sample.").packets, "review");
+});
+
+test("conditions on the application survive separate sentences and either order", () => {
+  for (const instruction of [
+    "Before applying, you must telephone the scheme manager.", "Tick the shifts you can cover before applying.",
+    "Only hard copies will be accepted.", "You must use our template.", "Do not identify yourself in your answers.",
+    "Leave your home address off it.", "All personal information must be removed.", "You must sign it.",
+    "Start with your salary expectations.", "Quote ADM/34.", "Provide a written example against each criterion.",
+  ]) {
+    for (const text of [instruction + " Send a CV.", "Attach a cover letter. " + instruction]) {
+      assert.equal(advertDocuments(text).packets, "review", text);
+    }
+  }
+  for (const extra of ["We will ask for your salary expectations at interview.", "Please bring two references to your interview.",
+    "We anonymise all CVs before sending them to our selection panel.", "The selection panel will print your CV on A4 paper."]) {
+    assert.equal(advertDocuments("Please send your CV. " + extra).packets, "either", extra);
+    assert.equal(advertDocuments(extra.slice(0, -1) + "\nPlease attach a photograph.").packets, "review", extra);
+  }
 });
 
 test("a writing request can acquire mandatory content in the next sentence", () => {

@@ -1,5 +1,5 @@
 import { excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
-import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, type Constraint } from "./advert-clauses";
+import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
  * so the tracker cannot infer one even if a different rule stops the form. */
@@ -51,11 +51,14 @@ const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
 // names changes string lengths and would highlight the wrong words.
-const boundary = /[!;！；]+|[.．](?<!\bc\.)(?<!\bc\.v\.)(?=[\s•▪●]|$)|$/giu;
+const boundary = /[!;！；]+|[.．](?=[\s•▪●]|$)|$/gu;
 function clauses(description: string) {
   const result = [];
   let start = 0;
-  for (const end of description.matchAll(boundary)) {
+  // A board can wrap either initial in C.V. or A.I. Mask the full stops
+  // only while locating boundaries, preserving the original UTF-16 offsets.
+  const masked = description.replace(/\b(?:c\.\s*v|a\.\s*i)\.?(?=s?\b|\W|$)/gi, match => match.replaceAll(".", " "));
+  for (const end of masked.matchAll(boundary)) {
     const raw = advertText(description.slice(start, end.index));
     const after = end.index + end[0].length;
     if (raw) result.push({ start, end: after, source: raw, sentence: documentsIn(raw) });
@@ -78,10 +81,13 @@ function read(description: string) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence || processedByEmployer(sentence)) continue;
     const action = sentence.replace(/\bdata (?:may )?include\b/g, "data contains").replace(submissionVerbs, "SEND");
-    if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     const record = (signal: Signal | undefined) => {
       if (signal && !rules.has(signal)) rules.set(signal, index);
     };
+    // An authorship restriction also controls bulk drafting. Evaluate it
+    // independently of the document and route recognised in this clause.
+    record(writingRule(action));
+    if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     if (hasDocument && /^(?:you )?DONOT need to SEND one$/.test(action)) {
       record("optional");
       continue;
