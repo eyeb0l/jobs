@@ -387,6 +387,9 @@ test("a request to address a topic or write a statement is visible without autho
     ["What to upload • A CV • Cover letter\nClosing date Friday.", true],
     ["Alongside your covering letter and CV please submit two writing samples.", true],
     ["We want a cover letter instead of a CV.", true],
+    ["Your application must contain a CV and a supporting statement.", true],
+    ["Please combine your CV and cover letter into one PDF.", true],
+    ["Do not combine a cover letter with your CV.", false],
     ["Please answer the following in the space provided. Why this role? Write your answer in your own words.", true],
     ["If you wish, write your answer in your own words.", false],
     ["CVs, cover letters and portfolios will not be considered.", false],
@@ -913,12 +916,37 @@ test("the tracker distinguishes explicit bans for this role from a restriction o
     ["Our client has asked that we forward CVs without covering letters.", true],
     ["We do not accept cover letters for temporary roles, including this one.", true],
     ["We do not accept cover letters for temporary roles.", false],
+    ["No cover note please, at the client's request.", true],
+    ["Please send yours here and leave the covering letter box empty.", true],
     ["Use the statement section of the form and don't send a separate covering letter.", true],
     ["Don't send a separate covering letter. Combine it with the CV.", false],
   ] as const) {
     const plan = advertDocuments(text);
     assert.equal(plan.packets, "review", text);
     assert.equal(plan.letterRefused, refused, text);
+    if (refused) assert.equal(plan.requested, false, text);
+  }
+});
+
+test("the subject can be the team, the applicant or the application", () => {
+  for (const [s, expected] of [
+    ["We also require a covering letter for this post.", "both"],
+    ["Applications need to include a CV.", "either"],
+    ["We ask all applicants to send us a letter of application and a CV.", "both"],
+    ["We ask returning applicants to send a CV and a letter of application.", "review"],
+    ["We don't accept covering letters for these vacancies.", "cv"],
+    ["We don't accept covering letters for vacancies in our other offices.", "review"],
+    ["Submit your CV to apply and please do not send a cover letter.", "cv"],
+    ["Upload your CV to apply for the post.", "either"],
+    ["It's fine to submit a covering letter if the site asks for one.", "either"],
+    ["The covering letter field is optional.", "either"],
+    ["You're welcome to include a cover letter if you like.", "either"],
+    ["You're welcome to include a cover letter if you like, provided it's handwritten.", "review"],
+    ["We're happy to receive a covering letter with it if you wish.", "either"],
+  ]) {
+    const plan = advertDocuments(s);
+    assert.equal(plan.packets, expected, s);
+    if (expected !== "review") assert.equal(plan.requested, expected === "both", s);
   }
 });
 
