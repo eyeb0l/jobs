@@ -84,7 +84,9 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
   const review = doc && withJobList(`/documents/${doc.id}`, from);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {item.status === "held" && <LinkButton href={jobHref(item.jobId, from)} size="sm">Check writing rules</LinkButton>}
+      {item.status === "held" && <LinkButton href={jobHref(item.jobId, from)} size="sm">
+        {item.documentCheck === "incomplete" ? "Check full advert" : "Check writing rules"}
+      </LinkButton>}
       {canRetry(item) && <Retry batch={batch} item={item} label="Retry" />}
       {doc && sendable && (
         <>

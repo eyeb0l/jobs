@@ -740,6 +740,31 @@ test("bulk writing and quick exports check current authorship rules, including o
   assert.equal(calls("cv_tailor"), 2);
 });
 
+test("an incomplete advert can hide a writing restriction from bulk actions", async () => {
+  const job = addJob("Assistant");
+  const batch = createBulkBatch([job]);
+  await runBulkQueue();
+  const snapshot = getBulkPack(batch)!;
+  const doc = snapshot.items[0]!.document!;
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", job);
+  const fresh = createBulkBatch([job]);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 1);
+  for (const id of [batch, fresh, createBulkBatch([job], true)]) {
+    assert.deepEqual(statuses(id), ["held"]);
+    assert.equal(getBulkPack(id)!.items[0]!.document, null);
+  }
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  assert.ok("status" in packCv(batch, doc.id, doc.version));
+  assert.throws(() => markPackApplied(batch, job, doc.version), /full advert/);
+  assert.equal(getApplication(job), null);
+
+  updateJobDetails(job, { description: "The full advert. Please attach a CV.", descriptionTruncated: false });
+  assert.equal(retryBulkBatch(fresh), 1);
+  await runBulkQueue();
+  assert.deepEqual(statuses(fresh), ["ready"]);
+});
+
 test("a new restriction while rendering a ZIP cannot release the wrong CV under another name", async () => {
   const first = addJob("Analyst", "Harbour");
   const batch = createBulkBatch([first, addJob("Adviser", "Orchard")]);

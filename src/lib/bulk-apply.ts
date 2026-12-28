@@ -113,10 +113,13 @@ function next() {
   return claim();
 }
 
-// A bulk selection is no substitute for checking an employer's rules about
-// outside help. Leave that decision on the individual advert.
-const writingWarning = "Check the employer’s rules on AI or outside help on the job before drafting or using a CV.";
-const checkWriting = (policy?: AdvertDocuments) => policy?.packets === "review" && policy.reason === "authorship";
+// A missing part of the advert can contain the employer's writing rules.
+function writingHold(policy?: AdvertDocuments) {
+  if (policy?.packets !== "review") return null;
+  if (policy.reason === "incomplete") return "Check and confirm the full advert on the job before drafting or using a CV.";
+  if (policy.reason === "authorship") return "Check the employer’s rules on AI or outside help on the job before drafting or using a CV.";
+  return null;
+}
 
 async function write(item: Claim) {
   const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => run(
@@ -125,8 +128,9 @@ async function write(item: Claim) {
   );
   try {
     if (!hasVacancy(item.job_id)) throw new Error("There’s no advert to tailor this CV to. Add one to the job, then retry.");
-    if (checkWriting(getJob(item.job_id)?.documentPolicy)) {
-      finish("interrupted", null, writingWarning);
+    const hold = writingHold(getJob(item.job_id)?.documentPolicy);
+    if (hold) {
+      finish("interrupted", null, hold);
       return;
     }
     const sinceQueued = get<{ id: string }>(
@@ -208,8 +212,8 @@ function autoApplied(r: ItemRow): BulkItem["autoApply"] {
 
 function toItem(r: ItemRow): BulkItem {
   const policy = documentPolicyFor(r);
-  const held = checkWriting(policy) && r.status !== "queued" && r.status !== "running";
-  const doc = !held && r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
+  const hold = r.status === "queued" || r.status === "running" ? null : writingHold(policy);
+  const doc = !hold && r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
   const errors = doc ? unresolvedFlags(doc.content) : 0;
   const deleted = r.status === "ready" && !doc;
   return {
@@ -227,8 +231,8 @@ function toItem(r: ItemRow): BulkItem {
     applied: !!r.applied,
     submissionRecorded: !!r.submission_recorded,
     autoApply: autoApplied(r),
-    status: held ? "held" : deleted ? "failed" : r.status,
-    error: held ? writingWarning : deleted ? "This CV was deleted." : r.error,
+    status: hold ? "held" : deleted ? "failed" : r.status,
+    error: hold ?? (deleted ? "This CV was deleted." : r.error),
     document: doc && {
       id: doc.id,
       version: doc.updatedAt,
@@ -288,7 +292,8 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
     const doc = row?.document_id ? getDocument(row.document_id) : null;
     if (!doc) throw new Error("This CV is no longer in the pack. Reload the page.");
     if (unresolvedFlags(doc.content)) throw new Error("Fix the statements to check in this CV first.");
-    if (checkWriting(getJob(jobId)?.documentPolicy)) throw new Error(writingWarning);
+    const hold = writingHold(getJob(jobId)?.documentPolicy);
+    if (hold) throw new Error(hold);
     const { status, recorded } = get<{ status: ApplicationStatus | null; recorded: number }>(
       `SELECT a.status, ${SUBMISSION_RECORDED} AS recorded FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.id = ?`, jobId,
     )!;
@@ -314,7 +319,8 @@ export function packCv(batchId: string, documentId: string, version: string | nu
   if (!doc) return { status: 404, message: "This CV isn’t in the pack. Reload the pack for the latest version." };
   if (version !== null && version !== doc.updatedAt) return { status: 409, message: "This CV has changed. Reload the pack, then download it again." };
   if (unresolvedFlags(doc.content)) return { status: 409, message: "Fix or confirm the statements to check in this CV before downloading it from the pack." };
-  if (checkWriting(documentPolicyFor(row))) return { status: 409, message: writingWarning };
+  const hold = writingHold(documentPolicyFor(row));
+  if (hold) return { status: 409, message: hold };
   return { content: doc.content, company: row.company, version: doc.updatedAt };
 }
 

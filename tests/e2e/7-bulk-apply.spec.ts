@@ -229,6 +229,11 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
         await expect(row.getByText(partial ? "Incomplete advert" : "Long advert", { exact: true })).toBeVisible();
         await expect(row.getByText("Check letter or statement")).toHaveCount(requested ? 1 : 0);
         await expect(row.getByText("Check document instructions")).toHaveCount(0);
+        if (name === "bulk" && partial) {
+          await expect(row.getByRole("link", { name: "Check full advert" })).toBeVisible();
+          await expect(row.getByRole("link", { name: /^(PDF|Word|Apply for)/ })).toHaveCount(0);
+          await expect(row.getByRole("button", { name: /Mark as applied/ })).toHaveCount(0);
+        }
       }
       await shot(page, `${name}-advert-warnings`, info.project.name);
     }
