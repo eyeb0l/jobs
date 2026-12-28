@@ -7,7 +7,7 @@ import { expect, login, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(...args: ["seed" | "clean" | "calls"] | ["running" | "failed" | "flag" | "moved-back" | "auto-applied", string]) {
+function fixture(...args: ["seed" | "clean" | "calls"] | ["running" | "failed" | "no-ai" | "flag" | "moved-back" | "auto-applied", string]) {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/bulk-apply.ts", ...args], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
@@ -212,7 +212,7 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     expect(await page.evaluate(() => document.body.dataset.sameDocument)).toBe("yes");
 
     await page.getByRole("link", { name: "All bulk packs" }).click();
-    await expect(page.getByRole("listitem").filter({ hasText: "Slipway analyst, Slipway reporting officer and 2 more" })).toContainText("4 of 4 ready");
+    await expect(page.getByRole("listitem").filter({ hasText: "Slipway analyst, Slipway reporting officer and 2 more" })).toContainText("4 of 4 written");
     await expect(page.getByText("1 applied")).toBeVisible();
     await shot(page, "bulk-packs", info.project.name);
   } finally {
@@ -298,6 +298,16 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await page.goBack();
     await expect(page.getByText("Check NIJobs", { exact: true })).toBeVisible();
     await shot(page, "bulk-pack-notices", info.project.name);
+    fixture("no-ai", "Slipway reporting officer");
+    await page.reload();
+    const held = card(page, "Slipway reporting officer");
+    await expect(held.getByText("Writing on hold")).toBeVisible();
+    await expect(held.getByRole("link", { name: /^(PDF|Word|Apply for)/ })).toHaveCount(0);
+    await expect(held.getByRole("button", { name: /Mark as applied/ })).toHaveCount(0);
+    await shot(page, "bulk-writing-hold", info.project.name);
+    await held.getByRole("link", { name: "Check writing rules" }).click();
+    await expect(page.getByText(/outside help before drafting/)).toBeVisible();
+
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/jobs?q=Slipway&view=all");
     await page.getByRole("checkbox", { name: "Select all on page" }).check();

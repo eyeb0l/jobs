@@ -11,7 +11,8 @@ import { fileBaseName } from "./cv/render";
 import { all, get, now, run, tx } from "./db";
 import { getDocument, listDocuments } from "./documents";
 import { listingSite } from "./job-url";
-import { hasVacancy, documentPolicyFor } from "./jobs";
+import { documentPolicyFor, getJob, hasVacancy } from "./jobs";
+import type { AdvertDocuments } from "./matching/documents";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import { suggestedDocument, suggestedSelections } from "./submissions";
@@ -112,6 +113,11 @@ function next() {
   return claim();
 }
 
+// A bulk selection is no substitute for checking an employer's rules about
+// outside help. Leave that decision on the individual advert.
+const writingWarning = "Check the employer’s rules on AI or outside help on the job before drafting or using a CV.";
+const checkWriting = (policy?: AdvertDocuments) => policy?.packets === "review" && policy.reason === "authorship";
+
 async function write(item: Claim) {
   const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => run(
     "UPDATE bulk_apply_items SET status = ?, document_id = ?, error = ?, finished_at = ? WHERE batch_id = ? AND job_id = ?",
@@ -119,6 +125,10 @@ async function write(item: Claim) {
   );
   try {
     if (!hasVacancy(item.job_id)) throw new Error("There’s no advert to tailor this CV to. Add one to the job, then retry.");
+    if (checkWriting(getJob(item.job_id)?.documentPolicy)) {
+      finish("interrupted", null, writingWarning);
+      return;
+    }
     const sinceQueued = get<{ id: string }>(
       "SELECT id FROM documents WHERE job_id = ? AND kind = 'cv' AND created_at > ? ORDER BY created_at DESC LIMIT 1",
       item.job_id, item.queued_at,
@@ -198,7 +208,8 @@ function autoApplied(r: ItemRow): BulkItem["autoApply"] {
 
 function toItem(r: ItemRow): BulkItem {
   const policy = documentPolicyFor(r);
-  const doc = r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
+  const held = checkWriting(policy) && r.status !== "queued" && r.status !== "running";
+  const doc = !held && r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
   const errors = doc ? unresolvedFlags(doc.content) : 0;
   const deleted = r.status === "ready" && !doc;
   return {
@@ -216,8 +227,8 @@ function toItem(r: ItemRow): BulkItem {
     applied: !!r.applied,
     submissionRecorded: !!r.submission_recorded,
     autoApply: autoApplied(r),
-    status: deleted ? "failed" : r.status,
-    error: deleted ? "This CV was deleted." : r.error,
+    status: held ? "held" : deleted ? "failed" : r.status,
+    error: held ? writingWarning : deleted ? "This CV was deleted." : r.error,
     document: doc && {
       id: doc.id,
       version: doc.updatedAt,
@@ -277,6 +288,7 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
     const doc = row?.document_id ? getDocument(row.document_id) : null;
     if (!doc) throw new Error("This CV is no longer in the pack. Reload the page.");
     if (unresolvedFlags(doc.content)) throw new Error("Fix the statements to check in this CV first.");
+    if (checkWriting(getJob(jobId)?.documentPolicy)) throw new Error(writingWarning);
     const { status, recorded } = get<{ status: ApplicationStatus | null; recorded: number }>(
       `SELECT a.status, ${SUBMISSION_RECORDED} AS recorded FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.id = ?`, jobId,
     )!;
@@ -292,8 +304,8 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
 /** One CV for quick download. Whatever the page showed, the content returned is the content checked. */
 export function packCv(batchId: string, documentId: string, version: string | null):
   { content: DocContent; company: string | null } | { status: 404 | 409; message: string } {
-  const row = get<{ company: string | null }>(
-    `SELECT j.company FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
+  const row = get<{ company: string | null; job_id: string }>(
+    `SELECT j.company, i.job_id FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
        JOIN documents d ON d.id = i.document_id AND d.job_id = i.job_id AND d.kind = 'cv'
      WHERE i.batch_id = ? AND i.document_id = ? AND i.status = 'ready'`, batchId, documentId,
   );
@@ -301,6 +313,7 @@ export function packCv(batchId: string, documentId: string, version: string | nu
   if (!doc) return { status: 404, message: "This CV isn’t in the pack. Reload the pack for the latest version." };
   if (version !== null && version !== doc.updatedAt) return { status: 409, message: "This CV has changed. Reload the pack, then download it again." };
   if (unresolvedFlags(doc.content)) return { status: 409, message: "Fix or confirm the statements to check in this CV before downloading it from the pack." };
+  if (checkWriting(getJob(row.job_id)?.documentPolicy)) return { status: 409, message: writingWarning };
   return { content: doc.content, company: row.company };
 }
 
@@ -317,8 +330,8 @@ export function uniqueNames(names: string[]): string[] {
 /** Files for the pack's ZIP, in pack order. CVs with unresolved errors are left out: the warning wouldn't travel with the file. */
 export async function bulkPackFiles(pack: BulkPack, format: "pdf" | "docx"): Promise<{ name: string; data: Buffer }[]> {
   const ready = pack.items.filter(readyToSend).flatMap(item => {
-    const content = getDocument(item.document!.id)?.content;
-    return content && !unresolvedFlags(content) ? [{ content, company: item.company }] : [];
+    const file = packCv(pack.id, item.document!.id, item.document!.version);
+    return "content" in file ? [file] : [];
   });
   const contents = ready.map(r => r.content);
   const data = format === "pdf" ? await toPdfs(contents) : await Promise.all(contents.map(toDocx));

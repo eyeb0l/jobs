@@ -25,7 +25,8 @@ export interface BulkItem {
   submissionRecorded: boolean;
   /** An automatic application the employer has, or may have, received, unless it is already tracked as applied. */
   autoApply: { site: ApplySite; label: string; message: string } | null;
-  status: BulkItemStatus;
+  /** A current writing restriction overrides a previously ready CV, including in an old pack. */
+  status: BulkItemStatus | "held";
   error: string | null;
   document: {
     id: string;
@@ -64,8 +65,9 @@ export function packCounts(items: BulkItem[]) {
   const ready = count(i => i.status === "ready");
   const sendable = count(readyToSend);
   const retryable = count(canRetry);
+  const held = count(i => i.status === "held");
   return {
-    total: items.length, ready, sendable, toCheck: ready - sendable, retryable, finished: ready + retryable,
+    total: items.length, ready, sendable, toCheck: ready - sendable + held, retryable, finished: ready + retryable + held,
     applied: count(i => i.applied),
   };
 }

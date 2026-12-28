@@ -68,6 +68,7 @@ function Retry({ batch, item, label }: { batch: string; item?: BulkItem; label: 
 }
 
 function StatusBadge({ item }: { item: BulkItem }) {
+  if (item.status === "held") return <Badge tone="warn">Writing on hold</Badge>;
   if (item.status === "queued") return <Badge>Queued</Badge>;
   if (item.status === "running") return <Badge tone="accent"><Spinner className="size-3" /> Tailoring CV…</Badge>;
   if (item.status === "failed") return <Badge tone="bad">Failed</Badge>;
@@ -83,6 +84,7 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
   const review = doc && withJobList(`/documents/${doc.id}`, from);
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {item.status === "held" && <LinkButton href={jobHref(item.jobId, from)} size="sm">Check writing rules</LinkButton>}
       {canRetry(item) && <Retry batch={batch} item={item} label="Retry" />}
       {doc && sendable && (
         <>
@@ -151,8 +153,8 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
           {item.company && <span className="text-ink-2">{item.company}</span>}
           {item.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{item.location}</span>}
           {item.closingDate && <ClosingDate date={item.closingDate} />}
-          {item.checkDocuments ? <Badge tone="warn">Check document instructions</Badge> :
-          item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
+          {item.status !== "held" && (item.checkDocuments ? <Badge tone="warn">Check document instructions</Badge> :
+            item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>)}
         </div>
         {notes.length > 0 && <p className="mt-1.5 text-[0.84rem] text-muted">{notes.join(" · ")}</p>}
         {!!doc?.errors && (
@@ -217,7 +219,7 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
           </div>
         )}
         {counts.toCheck > 0 && counts.sendable > 0 && (
-          <p className="mt-3 text-sm text-muted">Downloads leave out {counts.toCheck === 1 ? "the CV" : `the ${counts.toCheck} CVs`} with statements to check.</p>
+          <p className="mt-3 text-sm text-muted">Downloads leave out jobs with writing restrictions or statements to check.</p>
         )}
       </section>
       {stopped && (

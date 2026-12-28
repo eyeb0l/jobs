@@ -700,3 +700,37 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
   assert.equal(getJob(job)?.documentPolicy.packets, "review");
   assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
 });
+
+test("bulk writing and quick exports check current authorship rules, including on a retry", async () => {
+  const normal = addJob("General assistant");
+  const restricted = addJob("Editorial assistant");
+  const batch = createBulkBatch([normal, restricted]);
+  // The advert changed after selection. A document conflict must not mask the writing rule.
+  const description = "Do not use AI to write your application. No cover letter. Attach a cover letter.";
+  updateJobDetails(restricted, { description });
+  await runBulkQueue();
+  const snapshot = getBulkPack(batch)!;
+  assert.deepEqual(statuses(batch), ["ready", "held"]);
+  assert.equal(calls("cv_tailor"), 1);
+  assert.deepEqual(packCounts(snapshot.items), { total: 2, ready: 1, sendable: 1, toCheck: 1, retryable: 0, finished: 2, applied: 0 });
+  assert.equal((await bulkPackFiles(snapshot, "docx")).length, 1);
+
+  const doc = snapshot.items[0]!.document!;
+  updateJobDetails(normal, { description });
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", normal);
+  assert.deepEqual(statuses(batch), ["held", "held"]);
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  const download = packCv(batch, doc.id, doc.version);
+  assert.ok("status" in download && download.status === 409);
+  assert.throws(() => markPackApplied(batch, normal, doc.version), /outside help/);
+  assert.deepEqual(statuses(createBulkBatch([normal], true)), ["held"]);
+  retryBulkBatch(batch);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 1);
+
+  updateJobDetails(restricted, { description: "Please attach a CV." });
+  assert.equal(retryBulkBatch(batch), 1);
+  await runBulkQueue();
+  assert.deepEqual(statuses(batch), ["held", "ready"]);
+  assert.equal(calls("cv_tailor"), 2);
+});

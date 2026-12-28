@@ -59,6 +59,9 @@ switch (command) {
   case "failed":
     run("UPDATE bulk_apply_items SET status = 'failed', document_id = NULL, error = 'OpenAI rate limit or quota reached. Try again shortly.' WHERE rowid = ?", entry().rowid);
     break;
+  case "no-ai":
+    run("UPDATE jobs SET description = 'Do not use AI to write your application.' WHERE id = ?", job());
+    break;
   case "flag": {
     const doc = getDocument(entry().document_id!)!;
     const content = structuredClone(doc.content) as TailoredCv;
