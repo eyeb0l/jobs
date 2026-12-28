@@ -195,7 +195,7 @@ The evaluator reads the chosen database through a read-only SQLite connection. S
 
 Nine calls check 20 contact-free statements each. Three use the CV facts alone. The three letter and three form-labelled runs add the same advert. The evaluator shuffles statements, sends opaque IDs without expected answers and never calls a writer or submits an application.
 
-Keep `results.json` private. Compare the recorded charges with the standard-rate calculation. Only unique valid verdicts for the requested IDs enter the accuracy totals. Check `complete`, missing answers, duplicates and invalid verdicts before interpreting them. Run `node --conditions=react-server --import tsx --test tests/unit/eval-fact-check-cli.test.ts` for isolated checks with intercepted provider responses and synthetic credentials.
+Keep `results.json` private. Compare the temporary ledger charges with the standard-rate calculation from provider-reported tokens. A reply that fails SDK parsing can still cost money. Check `missingUsage` for successful HTTP responses without usable token counts. The totals exclude any such missing usage. Only unique valid verdicts for the requested IDs enter the accuracy totals. Check `complete`, missing answers, duplicates and invalid verdicts before interpreting them. Run `node --conditions=react-server --import tsx --test tests/unit/eval-fact-check-cli.test.ts` for isolated checks with intercepted provider responses and synthetic credentials.
 
 ### Fast mode (no spend)
 

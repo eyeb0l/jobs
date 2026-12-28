@@ -79,9 +79,9 @@ test("free preflight reads one route, honours older settings and counts only thi
   const outputAllowance = 9 * 8000 * modelInfo(DEFAULT_MODEL).outputPerM / 1e6 * 1.25;
   assert.ok(first.estimatedUsd > outputAllowance, "the estimate also includes inputs and per-request overhead");
   assert.equal(first.estimateWithRetries, first.estimatedUsd * 2);
-  config({ model: "claude-haiku-5-5" }, 0);
+  config({ model: "claude-haiku-5-5", effort: "medium" }, 0);
   const other = preflight();
-  assert.deepEqual(other.route, { model: "claude-haiku-5-5" });
+  assert.deepEqual(other.route, { model: "claude-haiku-5-5", effort: "medium" });
   assert.equal(other.remainingBudget, null);
   assert.ok(Math.abs(other.estimatedUsd * 10 - first.estimatedUsd) < 1e-8);
 });
@@ -118,6 +118,7 @@ for (const provider of ["openai", "anthropic"]) {
     assert.equal(requests[0].attempts[0].status, 403);
     assert.match(requests[0].attempts[0].parseError, /response/i);
     assert.equal(totals.providerAttempts, 1);
+    assert.equal(totals.missingUsage, 0);
     assert.equal(totals.judgements, 0);
     assert.equal(totals.missingVerdicts, 20);
     assert.deepEqual([totals.falseRejections, totals.missedUnsupportedClaims, totals.labelDisagreements], [[], [], []]);
@@ -133,6 +134,9 @@ test("only unambiguous, valid verdicts for issued IDs enter incomplete accuracy 
   const { totals, requests, complete } = report(out);
   assert.equal(complete, false);
   assert.equal(totals.judgements, 17);
+  assert.equal(totals.missingUsage, 0);
+  assert.deepEqual([totals.inputTokens, totals.outputTokens], [1000, 2000]);
+  assert.equal(totals.costUsdAtStandardRates, 0.011);
   assert.equal(totals.missingVerdicts, 1);
   assert.equal(totals.duplicateVerdicts, 1);
   assert.equal(totals.invalidVerdicts, 1);
@@ -142,6 +146,35 @@ test("only unambiguous, valid verdicts for issued IDs enter incomplete accuracy 
   assert.equal(requests[0].rows.length, 20);
   assert.equal(requests[0].rows[0].actual, null);
   assert.equal(requests[0].rows[1].actual, null);
+});
+
+test("a truncated Claude answer retains its provider usage even when SDK parsing fails", () => {
+  config({ model: "claude-haiku-5-5", effort: "medium" });
+  setSecret("anthropic_api_key", "synthetic-anthropic-credential");
+  const { out, status } = evaluate("truncated");
+  assert.equal(status, 1);
+  const { totals, complete } = report(out);
+  assert.equal(complete, false);
+  assert.equal(totals.judgements, 0);
+  assert.deepEqual([totals.inputTokens, totals.outputTokens], [3500, 8000]);
+  assert.equal(totals.costUsdAtStandardRates, 0.00435);
+});
+
+test("a valid reply with unknown usage is identified in the totals", () => {
+  const { status, out } = evaluate("no-usage");
+  assert.equal(status, 0);
+  assert.equal(report(out).totals.missingUsage, 9);
+});
+
+test("a wrong key does not consume the output directory or dispatch a request", () => {
+  const { out, args, env } = invocation("setup");
+  const wrong = join(dir, "wrong.key");
+  fs.writeFileSync(wrong, Buffer.alloc(32).toString("base64"));
+  args[args.indexOf("--key") + 1] = wrong;
+  assert.equal(spawnSync(process.execPath, args, { env }).status, 1);
+  assert.equal(fs.existsSync(calls), false);
+  assert.equal(fs.existsSync(out), false);
+  assert.equal(evaluate("setup").status, 0);
 });
 
 test("provider diagnostics cannot leak into ordinary CLI output or failed-trial evidence", () => {

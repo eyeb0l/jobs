@@ -56,12 +56,6 @@ if (estimateWithRetries > 1) throw new Error("The selected route exceeds the pre
 if (remainingBudget !== null && remainingBudget < estimateWithRetries) throw new Error("Insufficient remaining Jobs monthly budget for this evaluation estimate.");
 if (!sealedKey) throw new Error("No stored credential for the configured verifier; no requests made.");
 const out = path.resolve(args.out);
-fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
-try { fs.mkdirSync(out, { mode: 0o700 }); }
-catch (error) {
-  if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Choose a new output directory to preserve earlier evaluation evidence.");
-  throw error;
-}
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-eval-fact-check-"));
 fs.chmodSync(temp, 0o700);
 // Also remove isolated state on setup errors or interruption, before the main
@@ -101,6 +95,12 @@ const report: Record<string, any> = {
   scope: "Worktree checker with a contact-free fixture. The selected settings, credential and monthly spend are read-only. Three flow labels exercise two evidence configurations. The CV uses cited facts alone. Letters and form answers add the same advert. No writer calls or application submissions. Usage is isolated and exported before cleanup.",
   requests: [], complete: false,
 };
+fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
+try { fs.mkdirSync(out, { mode: 0o700 }); }
+catch (error) {
+  if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Choose a new output directory to preserve earlier evaluation evidence.");
+  throw error;
+}
 const writeReport = () => fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(report, (_, value) => typeof value === "string" ? redact(value) : value, 2) + "\n", { mode: 0o600 });
 const originalFetch = globalThis.fetch;
 let attempts: Record<string, any>[] = [];
@@ -110,7 +110,7 @@ globalThis.fetch = async (url, init) => {
   if (destination.protocol !== "https:" || destination.host !== expectedHost) throw new Error("Unexpected provider destination; credential not sent.");
   const attempt: Record<string, any> = { startedAt: new Date().toISOString() };
   attempts.push(attempt);
-  const response = await originalFetch(url, init);
+  const response = await originalFetch(url, { ...init, redirect: "manual" });
   attempt.status = response.status;
   attempt.requestId = response.headers.get("request-id") ?? response.headers.get("x-request-id");
   // Inspection must not turn an HTTP response (including a plain-text 403) into a retryable fetch failure.
@@ -123,9 +123,11 @@ globalThis.fetch = async (url, init) => {
     if (info.provider === "anthropic" && body.stop_reason === "end_turn") {
       text = body.content.find((c: any) => c.type === "text")?.text;
     } else if (info.provider === "openai" && body.status === "completed") {
-      const parts = body.output.flatMap((item: any) => item.content ?? []);
+      // Match responses.parse: non-final commentary is not a structured answer.
+      const parts = body.output.flatMap((item: any) =>
+        item.type === "message" && (item.phase == null || item.phase === "final_answer") ? item.content : []);
       if (!parts.some((c: any) => c.type === "refusal"))
-        text = parts.filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
+        text = parts.find((c: any) => c.type === "output_text")?.text;
     }
     if (text) {
       const { results } = JSON.parse(text);
@@ -192,12 +194,21 @@ try {
   const usage = all<{ input_tokens: number; output_tokens: number; cost_usd: number }>(
     "SELECT created_at, task, provider, model, input_tokens, output_tokens, fast, cost_usd, ok FROM ai_usage ORDER BY id",
   );
-  const inputTokens = usage.reduce((sum, r) => sum + r.input_tokens, 0);
-  const outputTokens = usage.reduce((sum, r) => sum + r.output_tokens, 0);
+  // A paid response may fail SDK validation before the client records its usage.
+  const sent: typeof attempts = report.requests.flatMap((r: any) => r.attempts);
+  let inputTokens = 0, outputTokens = 0, missingUsage = 0;
+  for (const { status, usage } of sent) {
+    if (!(status >= 200 && status < 300)) continue;
+    if (Number.isSafeInteger(usage?.input_tokens) && Number.isSafeInteger(usage?.output_tokens)
+        && usage.input_tokens >= 0 && usage.output_tokens >= 0) {
+      inputTokens += usage.input_tokens;
+      outputTokens += usage.output_tokens;
+    } else missingUsage++;
+  }
   report.usage = usage;
   report.finishedAt = new Date().toISOString();
   report.totals = {
-    requests: report.requests.length, providerAttempts: report.requests.reduce((sum: number, r: any) => sum + r.attempts.length, 0), judgements: rows.length,
+    requests: report.requests.length, providerAttempts: sent.length, missingUsage, judgements: rows.length,
     missingVerdicts: allRows.filter(r => r.status === "missing").length,
     duplicateVerdicts: allRows.filter(r => r.status === "duplicate").length,
     invalidVerdicts: allRows.filter(r => r.status === "invalid").length,
