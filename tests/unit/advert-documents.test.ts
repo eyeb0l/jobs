@@ -874,6 +874,54 @@ test("applicant declarations and extra questions require a person", () => {
   ]) assert.equal(advertDocuments(detail).packets, "review", detail);
 });
 
+test("a document list cannot complete a separate declaration for the applicant", () => {
+  for (const detail of [
+    "Please sign the declaration.", "Initial each page.", "Date and sign our consent form.",
+    "Please tick the consent box.", "I certify that these details are true.",
+    "Applicants must agree to our terms.", "Your signature is required.",
+    "You will sign a declaration.", "The form has to be signed.",
+    "Applications will be excluded if unsigned.",
+  ]) {
+    const plan = advertDocuments("Send a CV. Nothing else. " + detail);
+    assert.equal(plan.packets, "review", detail);
+    assert.equal(plan.letterRefused, true, detail);
+  }
+  for (const text of [
+    "You will sign for deliveries.", "Your duties include obtaining consent from patients.",
+    "At interview, you will be asked to sign the declaration.",
+    "Successful candidates will sign a declaration when they start work.",
+    "We'll arrange an initial telephone conversation to discuss your salary expectations.",
+    "The job involves opening files and arranging appointments for clients to sign.",
+  ]) {
+    assert.equal(advertDocuments(text + " Please send your CV.").packets, "either", text);
+    assert.equal(advertDocuments(text + " Please sign the declaration.").packets, "review", text);
+  }
+});
+
+test("a proposal is a separate response even without a length limit", () => {
+  for (const request of ["We need a short proposal.", "Upload your CV and include a workshop proposal."]) {
+    const limit = "Keep the proposal to one side of A4.";
+    assert.equal(advertDocuments(request).packets, "review");
+    const advert = request + " " + limit;
+    const plan = advertDocuments(advert);
+    assert.equal(plan.requested, false);
+    assert.deepEqual(documentPassages(advert, plan).map(p => advert.slice(p.start, p.end)), [request, limit]);
+  }
+  assert.equal(advertDocuments("You will prepare proposals for clients. Send your CV.").packets, "either");
+});
+
+test("limited editing permission and third-party authorship restrictions block bulk writing", () => {
+  for (const detail of [
+    "We allow applicants to use AI tools for spelling and grammar checks only.",
+    "No one else may check or edit your letter before you send it.",
+    "We won't consider CVs put together by a professional CV writing service.",
+    "We do not accept material written by third parties.",
+  ]) {
+    const plan = advertDocuments("Attach a CV and a cover letter. " + detail);
+    assert.deepEqual(plan, { requested: true, letterRefused: false, packets: "review", reason: "authorship" }, detail);
+  }
+});
+
 test("blank lines inside a document name or under a heading cannot erase an instruction", () => {
   for (const text of [
     "No cover message.",
@@ -955,6 +1003,7 @@ test("the tracker distinguishes explicit bans for this role from a restriction o
     ["We do not accept cover letters for temporary roles.", false],
     ["No cover note please, at the client's request.", true],
     ["Please send yours here and leave the covering letter box empty.", true],
+    ["Please don't send a covering letter or any other attachments.", true],
     ["Send a CV for the evening vacancy and leave out the covering letter.", true],
     ["Use the statement section of the form and don't send a separate covering letter.", true],
     ["Don't send a separate covering letter. Combine it with the CV.", false],
@@ -975,6 +1024,9 @@ test("the subject can be the team, the applicant or the application", () => {
     ["Applications need to include a CV.", "either"],
     ["We ask all applicants to send us a letter of application and a CV.", "both"],
     ["We ask returning applicants to send a CV and a letter of application.", "review"],
+    ["We ask you not to send a covering letter with your CV.", "cv"],
+    ["To keep shortlisting consistent, we do not accept cover letters.", "cv"],
+    ["You're welcome to include a little covering note if you like.", "either"],
     ["We don't accept covering letters for these vacancies.", "cv"],
     ["We don't accept covering letters for vacancies in our other offices.", "review"],
     ["Submit your CV to apply and please do not send a cover letter.", "cv"],
@@ -999,6 +1051,13 @@ test("voluntary correspondence and callback offers do not hide mandatory work", 
     "Send your CV over, with or without a covering letter.",
     "A letter of application isn’t essential, but we’re happy to read one.",
     "Apply here with a CV to arrange a chat with our team.",
+    "Interested? Hit Apply and send over your CV.",
+    "We need a CV from everyone who applies.",
+    "Send us your CV if you're interested.",
+    "Apply via the link below with a CV and one of our consultants will be in touch.",
+    "There's no need for a cover letter, though we're happy to read one.",
+    "Apply today with your CV for a call back from the transport manager.",
+    "A CV is enough to get the conversation started.",
     "Upload your CV and we'll call you.",
     "Duties include typing referral letters and organising appointments.",
     "No speculative CVs from recruitment agencies, please.",

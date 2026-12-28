@@ -185,6 +185,8 @@ The tracker looks for a direct ban before leaving a draft out of the inferred re
 
 “Nothing else” closes the list immediately before it. After a request for just a CV, it rules out a letter. After a request for both documents, the letter remains part of the list. If the next sentence limits the rule to a group of applicants, Jobs leaves the decision to you.
 
+A signature, a declaration or a separate proposal requires a person. If the proposal has a length limit, the job shows both instructions. Only a letter or supporting statement should trigger the letter prompt. Permission to use tools solely for spelling or grammar still restricts who can draft the application.
+
 The actor and timing matter. A panel converting files after receipt imposes no format requirement on the applicant. A question reserved for interview needs no written answer today. Jobs only makes those exceptions when it recognises the action and its scope. A job duty and an instruction to applicants can share a line, so a heading or a sentence beginning “You will” cannot exempt the rest of the text.
 
 An authorship restriction or an incomplete advert also holds bulk drafting, quick downloads and **Mark as applied**. Jobs checks again after rendering a file or ZIP. A person can still review the instructions and work on the individual job. The recogniser covers a subset of English. Incidental mentions can stop a valid application and unfamiliar instructions can go undetected.

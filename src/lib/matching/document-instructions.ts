@@ -3,7 +3,7 @@ import { applicantPrefix, background, boardRoute, completeIntroduction, deadline
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
 const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|(?:(?:applying|applications) )?for (?:this|the) (?:job|role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
-const send = /^(?:SEND(?: us| in| through)?|share|drop us) /;
+const send = /^(?:SEND(?: us| our team| in| over| through)?|share|drop us) /;
 const applyWith = /^(?:(?:click )?apply(?: here| below| now| online)?(?: today)?|applications are welcome|start your application)(?: directly)?(?: HERE)? (?:with|using|(?:by )?(?:sending|uploading|submitting|forwarding|attaching|enclosing)) /;
 const demand = /^(?:we (?:also )?(?:require|need|want|request|ask for|need to receive)|we(?:'d| would) like|(?:we|you)(?:'ll| will) need|(?:the )?documents we (?:need|require) are) /;
 
@@ -12,12 +12,14 @@ function instructionText(action: string) {
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
     .replace(/^(?:in order to apply|for consideration|at the application stage|to register your interest|any questions about (?:this|the) (?:role|job|position|post)\?) /, "")
     .replace(heading, "").replace(heading, "")
-    .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|if you(?:'re| are) (?:interested|keen)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
+    .replace(/^to keep (?:the )?shortlisting (?:process )?consistent /, "")
+    .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|if you(?:'re| are) (?:interested|keen)|interested in joining (?:us|the team)\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
     .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
     .replace(/^you (?:can|may) (?=apply (?:here |online |below )?(?:directly )?(?:HERE )?with CV$)/, "")
     .replace(/^(?:click|use) BUTTON to e-?mail /, "SEND ")
-    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?|below|this (?:site|job board))(?: here)? (?:to|and) |apply (?:now|HERE) and |we ask that )/, "")
+    .replace(/^(?:(?:click|hit|use|select) (?:BUTTON|apply(?: now)?|below|this (?:site|job board))(?: here)? (?:to|and) |apply (?:now|HERE) and |we ask that )/, "")
     .replace(/^(?:interested )?(?:applicants|candidates) are asked (not to )/, "$1")
+    .replace(/^we (?:kindly )?ask (?:you|(?:all )?(?:applicants|candidates)) not to /, "not to ")
     .replace(/^we ask (?:all )?(?:applicants|candidates) to /, "")
     .replace(/^(?:your )?applications? (?:should|must|needs? to) (?:comprise|contain|SEND) /, "SEND ")
     .replace(applicantPrefix, "").replace(/^(?:please |simply |also (?=SEND ))/, "")
@@ -42,8 +44,9 @@ function instructionText(action: string) {
 function requestObject(text: string) {
   if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
   return text.replace(/ and you(?:'ll| will) receive an? (?:acknowledgement|confirmation)(?: by e-?mail)?$/, "")
-    .replace(/ and we(?:'ll| will) (?:call you|give you a (?:ring|call)|get in touch)$/, "")
-    .replace(/ (?:for consideration|(?:for|to arrange) (?:an? )?(?:(?:confidential|informal) )?(?:discussion|chat|call back)(?: with (?:our team|us|\w+))?)$/, "")
+    .replace(/ and (?:we|i|one of our (?:recruiters|consultants))(?:'ll| will) (?:call you|give you a (?:ring|call)|(?:get|be) in touch(?: with shortlisted candidates)?)$/, "")
+    .replace(/ (?:for consideration|(?:for|to arrange) (?:an? )?(?:(?:confidential|informal) )?(?:discussion|chat|call back)(?: with (?:our team|us|\w+)| from (?:our|the) (?:\w+ )?manager)?)$/, "")
+    .replace(/^ASK CV (?:if you(?:'re| are) interested|if you(?:'d| would) like to join us|from everyone(?: who applies)?)$/, "ASK CV")
     .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|online|with us|(?:(?:to your application|please apply) )?HERE)$/, "");
 }
 
@@ -106,7 +109,7 @@ function direction(raw: string) {
   const list = s.replace(/\b(?:CV (?:- )?LETTER|LETTER (?:- )?CV)\b/, "LIST");
   if (/^(?:ASK (?:of )?the following(?: documents)? LIST|(?:application documents )?LIST both(?: documents)? are required)$/.test(list)) return "required";
   if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
-  if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
+  if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving|the conversation started))?$/.test(s)) return "neutral";
   if (/^CV will do(?: for now)?$/.test(s)) return "neutral";
   if (/^ASK CV to be considered(?: for (?:one of )?(?:our|the) (?:roles|vacancies|position))?$/.test(s)) return "neutral";
   if (/^(?:ASK (?:LETTER|PAIR)|ASK PAIR (?:enclosed|or we DONOT consider you)|application documents PAIR|PAIR (?:are )?both required)$/.test(request)
@@ -147,7 +150,7 @@ function invitation(s: string, letter: string) {
   if (/^it(?:'s| is) (?:fine|ok) to SEND LETTER if the (?:site|form|website) asks for one$/.test(letter)) return true;
   if (/^if you(?:'d| would) like to SEND LETTER there(?:'s| is) (?:space|room) for one$/.test(letter)) return true;
   if (/^ASK CV(?: over)?(?: if you(?:'re| are) interested)? with or without LETTER$/.test(s)) return true;
-  if (/^LETTER (?:isn't|is not) required (?:although|but) (?:we(?:'re| are)|the (?:hiring )?manager is) happy to read one$/.test(letter)) return true;
+  if (/^(?:LETTER (?:isn't|is not) required|there(?:'s| is) no need for LETTER) (?:although|though|but) (?:we(?:'re| are)|the (?:hiring )?manager is) happy to read one$/.test(letter)) return true;
   if (/^(?:we (?:can )?accept )?CV with or without LETTER(?: (?:is|are) accepted)?$/.test(s)
     || /^(?:(?:there is|there's) no need for LETTER|we (?:also )?accept LETTER (?:if|should) you wish(?: to SEND one)?|we DONOT require LETTER(?: or references)? at this (?:point|stage))$/.test(s)
     || /^(?:you )?can apply with CV alone or SEND LETTER$/.test(s)
@@ -274,6 +277,7 @@ function directRefusal(raw: string, lead: string) {
 }
 
 function separateRefusal(action: string, raw: string, source: string) {
+  if (/^DONOT SEND LETTER or (?:any )?other attachments$/.test(raw)) return true;
   if (/^we (?:only accept|accept only) CV$/.test(action)) return true;
   if (/^(?:our|the) client (?:has asked|requests?) that we SEND CV without LETTER$/.test(raw)) return true;
   if (/^we (?:DONOT|will not) accept LETTER for (?:[\w-]+ ){0,3}(?:roles|jobs|vacancies|positions|posts) including this one$/.test(raw)) return true;

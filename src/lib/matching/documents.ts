@@ -188,6 +188,7 @@ export function documentPassages(description: string, plan: AdvertDocuments) {
   // The limit or delivery route can be in a different paragraph from
   // the writing task. Link to both so the applicant can check the scope.
   if (reason === "delivery" || reason === "format" || reason === "authorship") sources.push("required", "writing", "refused");
+  if (reason === "format") sources.push("response");
   if (reason === "unclear" || reason === "response") sources.push("writing", "refused");
   const wanted = new Set(sources.map(s => rules.get(s)));
   return parts.flatMap(({ start, end }, index) => {
