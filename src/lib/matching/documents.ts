@@ -70,7 +70,7 @@ function read(description: string) {
   const parts = clauses(description);
   const hasDocument = parts.some(part => namedDocument.test(part.sentence));
   const rules = new Map<Signal, number>();
-  let named = false;
+  let overridesAssessment = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence || processedByEmployer(sentence)) continue;
@@ -87,7 +87,9 @@ function read(description: string) {
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
       const { rule, writing, suggested, refused } = instruction(sentence, action);
-      named ||= writing;
+      // A CV-only instruction can contradict an old assessment even when
+      // the surrounding text prevents us from choosing documents.
+      overridesAssessment ||= writing || /\bplease SEND CV (?:only|alone)$/.test(action);
       if (suggested) record("writing");
       if (refused) record("refused");
       record(rule);
@@ -95,14 +97,14 @@ function read(description: string) {
     }
     record(otherConstraint(sentence, hasDocument, action));
   }
-  return { rules, named, parts };
+  return { rules, overridesAssessment, parts };
 }
 
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {
-  const { rules, named } = read(description);
+  const { rules, overridesAssessment } = read(description);
   const required = rules.has("required");
   const letterRefused = rules.has("refused");
-  const requested = required || rules.has("writing") || (!named && !letterRefused && assessment === true);
+  const requested = required || rules.has("writing") || (!overridesAssessment && !letterRefused && assessment === true);
   const review = { requested, letterRefused, packets: "review" } as const;
   // Bulk writing needs to see authorship restrictions even if the employer
   // also gives conflicting instructions about which files to attach.

@@ -1,4 +1,4 @@
-import { advertField, applicantPrefix, background, deadline, precedesInstruction, separateNotice } from "./advert-clauses";
+import { applicantPrefix, background, completeIntroduction, deadline, precedesInstruction, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -173,7 +173,7 @@ function directRefusal(raw: string, lead: string) {
   // Removing a general addressee leaves qualifiers like “many”,
   // “internal” and “in case” intact. They cannot stand on their own.
   const context = before.replace(recipient, "").replace(connector, "");
-  if (!context || advertField(context)) return true;
+  if (!context || completeIntroduction(context)) return true;
   if (/^(?:we (?:kindly )?(?:ask|request) that|(?:please )?(?:be aware|ensure) that|however)$/.test(context)) return true;
   if (/^(?:(?:in|with) your application|as part of the application(?: process)?|at this stage of the process)$/.test(context)) return true;
   return /^(?:ASK CV(?: online| by e-?mail| but they)?|apply online|CV must be in (?:word|pdf) format)$/.test(instructionText(context));

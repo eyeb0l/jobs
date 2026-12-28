@@ -22,6 +22,16 @@ test("the advert and the inspected field must agree on every attachment", () => 
   }
   assert.deepEqual(advertDocuments("Do not attach a cover letter.", true), { requested: false, letterRefused: true, packets: "cv" });
   assert.deepEqual(advertDocuments("See instructions.", true), { requested: true, letterRefused: false, packets: "review", reason: "assessment" });
+  for (const heading of ["Location: Belfast", "Job title: Data Analyst"]) {
+    const text = heading + "\nPlease send your CV only.";
+    const plan = advertDocuments(text, true);
+    assert.equal(plan.requested, false, text);
+    assert.equal(plan.packets, "review", text);
+    assert.equal(advertDocuments(text + " A supporting statement is required.", true).requested, true, text);
+  }
+  for (const text of ["Do not send a CV only.", "Please send your CV only to the address given."]) {
+    assert.equal(advertDocuments(text, true).requested, true, text);
+  }
 });
 
 test("a separate instruction can rule out an otherwise valid application", () => {

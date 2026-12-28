@@ -206,12 +206,13 @@ export function separateNotice(s: string) {
   return outsideSubmission(s, s, false) || /^(?:if you need this advert|please let us know if you (?:need|require))\b/.test(s);
 }
 
-// Only consume fields whose complete value we can recognise. A job title
-// or a location can run straight into a restriction on one group.
-export function advertField(s: string) {
+// After removing a general addressee the whole introduction must match.
+// Free text can run straight into a restriction on one group.
+export function completeIntroduction(s: string) {
   const date = /^(?:closing date|deadline|start date): (.+?)(?: \d{4})?$/.exec(s);
   if (date) return (" by " + date[1]).replace(deadline, "") === "";
-  return /^(?:(?:salary|pay):? £[\d,]+(?: per (?:annum|hour|week))?|hours: \d+(?: per week)?|reference: [a-z-]*\d+|(?:job type|contract): (?:permanent|temporary|full-time|part-time))$/.test(s);
+  if (/^we (?:SEND|offer) (?:full |ongoing )?(?:training|coaching)(?: and (?:ongoing support|help with CV preparation)| for new staff)?$/.test(s)) return true;
+  return /^(?:(?:salary|pay):? £[\d,]+(?: per (?:annum|hour|week))?|hours: \d+(?: per week)?|location: [a-z-]+|reference: [a-z-]*\d+|(?:job type|contract): (?:permanent|temporary|full-time|part-time))$/.test(s);
 }
 
 // “Shortlisted candidates will be contacted, please don't ...” can start
@@ -221,22 +222,34 @@ function beforePlease(s: string) {
   if (/^(?:only )?(?:shortlisted (?:applicants|candidates)|(?:applicants|candidates) shortlisted for interview) will be contacted(?: by e-?mail)?$/.test(s)) return true;
   if (/^(?:applicants|candidates) from (?:all|many) backgrounds are (?:welcome|encouraged)(?: to apply)?$/.test(s)) return true;
   if (/^we respond to all (?:applicants|candidates)(?: within .+)?$/.test(s)) return true;
+  if (/^we are an? (?:small |local )?(?:company|charity|business|team|organisation)$/.test(s)) return true;
   if (applying.test(s) || restriction.test(s) || /\b(?:if|when|because|ask\w*|request\w*|you|your|to|SEND|CV|LETTER)\b|, for\b/.test(s)) return false;
-  return /^(?:we (?:are (?:an?|looking for|seeking)|want (?:candidates|applicants)|value|welcome|interview|offer training)|our clients)\b/.test(s);
+  return /^(?:we (?:are (?:an? .+ (?:that|which|whose|where)|looking for|seeking)|want (?:candidates|applicants)|value|welcome|interview|offer training)|our clients)\b/.test(s);
 }
 
 // On a flattened board page a notice can precede a separate refusal.
 // These exceptions are only for the tracker while the form stays on hold.
 export function precedesInstruction(s: string, please: boolean) {
-  if (processedByEmployer(s) || background(s)) return true;
+  if (processedByEmployer(s)) return true;
   if (/\b(?:internal|external|already|currently|employed|working here|unless|except|in case|in the event)\b/.test(s)) return false;
-  if (/^(?:we welcome applications from all sections of the community|due to (?:the |a )?(?:high )?volume of applications .+ feedback|because we shortlist from CV|we assess all (?:applicants|candidates) on CV)$/.test(s)) return true;
+  if (/^(?:we welcome applications from all sections of the community|due to (?:the |a )?(?:high )?volume of applications .+ feedback)$/.test(s)) return true;
+  if (/^(?:because we shortlist from CV|we assess all (?:applicants|candidates) on CV|we only (?:read|consider|accept) CV|to save you time)$/.test(s)) return true;
   if (please && beforePlease(s)) return true;
-  if (/\b(?:who|whose|where|which|that|why|because|when)\b/.test(s)) return false;
-  if (/\bif\b/.test(s) && !/^(?:if |please let us know )| if we offer you the (?:job|post)$/.test(s)) return false;
+  // Advice and duties can introduce a condition or observation rather
+  // than a new instruction, e.g. “you will find students do not ...”.
+  if (/\b(?:who|whose|where|which|that|why|because|when|as|since|while|whereas|many|most|some)\b| or$/.test(s)) return false;
+  if (/^you(?: will|'ll) (?:also )?(?:find|notice|observe|see|hear|learn|discover)\b/.test(s)) return false;
+  if (/^please let us know if /.test(s)) return / (?:adjustments?|accommodations?)$/.test(s);
+  if (/\bif\b/.test(s) && !/^if | if we offer you the (?:job|post)$/.test(s)) return false;
+  if (/^(?:essential |desirable )?(?:experience|knowledge|ability to)\b/.test(s)) {
+    return / (?:essential|desirable|required)$|^(?:essential|desirable) |^experience \w+ing \w+$/.test(s);
+  }
+  if (background(s)) {
+    return /\b(?:weeks?|months?|years?|vacancies|CV (?:advice|writing|preparation)(?: and interview coaching)?|CV|LETTER|clients?|customers?)$/.test(s);
+  }
   if (separateNotice(s) || /^need .+ at interview\? please contact [^?]+ ADDRESS$/.test(s)) return true;
   if (applying.test(s) || /\b(?:applicants?|candidates?|employees?|your|if)\b/.test(s)) return false;
-  return /^(?:we (?:SEND|offer) (?:full |ongoing )?(?:training|coaching)|SEND .+ to clients$|(?:essential |desirable )?(?:experience|knowledge|ability to)|you (?:must|should) be (?:able|available))\b/.test(s);
+  return /^(?:SEND .+ to clients$|you (?:must|should) be (?:able|available))\b/.test(s);
 }
 
 function requiresRoute(s: string) {
