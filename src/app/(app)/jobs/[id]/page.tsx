@@ -343,8 +343,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             </h2>
             {job.descriptionTruncated && (
               <p className="mb-3 text-[0.85rem] text-warn">
-                This source only provides a snippet.{" "}
-                {job.url ? "Open the advert and paste the full text under “Edit details” for a better assessment." : ""}
+                Some wording may be missing. Paste the full advert under “Edit details” and mark it complete before reassessing.
               </p>
             )}
             <div className="prose-job mt-3 max-h-[640px] overflow-y-auto rounded-[8px] border border-line bg-surface p-5 text-[0.93rem] leading-relaxed text-ink-2">

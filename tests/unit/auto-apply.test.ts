@@ -989,10 +989,28 @@ test("an assessment finishing after an edit cannot restore the old letter reques
 test("instructions lost at the storage limit cannot authorise an application", async () => {
   configure();
   const id = await save(url, advert.padEnd(60_000, " ") + "No CVs.");
+  assert.equal(getJob(id)!.descriptionTruncated, true);
   // Older rows could be clipped without recording that fact.
   run("UPDATE jobs SET description_truncated = 0 WHERE id = ?", id);
   assert.equal(getJob(id)!.description.length, 60_000);
   assert.equal(candidateFor(id, inputs())?.blocked, "Incomplete advert.");
+  assert.ok(!nextTask(browser)?.task);
+  // Trimming a clipped row must not silently clear the hold.
+  updateJobDetails(id, { description: advert, descriptionTruncated: false });
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())?.blocked, "Incomplete advert.");
+  updateJobDetails(id, { description: advert + " Apply online.", descriptionTruncated: false });
+  assert.equal(getJob(id)!.descriptionTruncated, false);
+  assert.equal(getJob(id)!.matchBasis, null);
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())?.blocked, null);
+});
+
+test("an assessment missing the end of a long advert cannot qualify for automatic preparation", async () => {
+  configure();
+  const id = await save(url, advert.padEnd(40_001, " "));
+  assert.equal(getJob(id)!.descriptionTruncated, false);
+  assert.deepEqual(getJob(id)!.documentPolicy, { packets: "review", requested: false, reason: "length" });
   assert.ok(!nextTask(browser)?.task);
 });
 

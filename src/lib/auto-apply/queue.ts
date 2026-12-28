@@ -9,7 +9,7 @@ import { getDocument, type DocumentRecord } from "../documents";
 import { directListing, listingSite, type ApplySite } from "../job-url";
 import { AutoApplySchema, getConfig, saveConfig, type AutoApplyRule } from "../settings";
 import { storeSubmission, submittedCopy, type SubmittedDocument } from "../submissions";
-import { ukDayStart } from "../text";
+import { advertWords, ukDayStart } from "../text";
 import { chooseDocuments, type LetterField } from "../matching/documents";
 import { candidateFor, candidates, inputs, setupIssue } from "./eligibility";
 
@@ -161,7 +161,7 @@ export function activeAttempt(browser: string, id: string, expected: State) {
 function task(a: Pick<Attempt, "id" | "state" | "letter">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
   return { id: a.id, ready: a.state === "ready", mode: rule.mode, site: c.site, listing: c.listing, url: c.url,
     letterRequested: !!a.letter,
-    title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]+/g, " ").trim()) };
+    title: c.job.title, company: c.job.company, descriptionHash: sha256(advertWords(c.job.description)) };
 }
 
 /** A successful dry check is not an application. Live mode will always inspect

@@ -1,4 +1,5 @@
 import "server-only";
+import { JOB_TEXT_LIMIT } from "./ai/prompts";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, db, get, now, run, tx } from "./db";
 import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
@@ -11,7 +12,7 @@ import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
 import { discoveryMatcher } from "./matching/transfer";
 import { keywordExclusion } from "./matching/heuristic";
-import { dateInput, ukDate } from "./text";
+import { advertWords, dateInput, ukDate } from "./text";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -134,15 +135,26 @@ function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[]
   }
 }
 
-const DESCRIPTION_LIMIT = 60_000;
+export const DESCRIPTION_LIMIT = 60_000;
+
+// The browser may already have cut pasted text at maxlength. A trailing
+// space must not turn the clipped text into an apparently complete advert.
+export function advertInput(raw: string) {
+  const text = raw.replace(/\r\n?/g, "\n");
+  return text.length >= DESCRIPTION_LIMIT ? text : text.trim();
+}
 
 // Older rows can reach the storage limit without a truncation flag. An unseen
 // instruction could change what the employer accepts, even after assessment.
 export function documentPolicyFor(r: Pick<JobRow, "description" | "description_truncated" | "cover_letter_requested">): AdvertDocuments {
   const policy = advertDocuments(r.description, r.cover_letter_requested === 1);
-  return r.description_truncated || r.description.length >= DESCRIPTION_LIMIT
-    ? { requested: policy.requested, packets: "review", reason: "incomplete" }
-    : policy;
+  if (r.description_truncated || r.description.length >= DESCRIPTION_LIMIT) {
+    return { requested: policy.requested, packets: "review", reason: "incomplete" };
+  }
+  if (r.description.length > JOB_TEXT_LIMIT && policy.packets !== "review") {
+    return { requested: policy.requested, packets: "review", reason: "length" };
+  }
+  return policy;
 }
 
 function toJob(r: JobRow): Job {
@@ -166,7 +178,7 @@ function toJob(r: JobRow): Job {
     salaryText: r.salary_text,
     contractType: r.contract_type,
     description: r.description,
-    descriptionTruncated: !!r.description_truncated,
+    descriptionTruncated: !!r.description_truncated || r.description.length >= DESCRIPTION_LIMIT,
     postedAt: r.posted_at,
     closingDate: r.closing_date,
     triage: r.triage,
@@ -319,7 +331,7 @@ export function insertJob(
     j.salaryText ?? null,
     j.contractType ?? null,
     j.description.slice(0, DESCRIPTION_LIMIT),
-    j.descriptionTruncated ? 1 : 0,
+    j.descriptionTruncated || j.description.length >= DESCRIPTION_LIMIT ? 1 : 0,
     j.postedAt ?? null,
     j.closingDate ?? null,
     dedupeKeyOf(j),
@@ -351,7 +363,7 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     salary_min: j.salaryMin,
     salary_max: j.salaryMax,
     contract_type: j.contractType,
-    description: j.description,
+    description: j.description?.slice(0, DESCRIPTION_LIMIT),
     closing_date: j.closingDate,
   };
   tx(() => {
@@ -362,6 +374,13 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     if (j.description !== undefined && j.description !== current.description) {
       // Even undoing the edit cannot restore the score without its letter hint.
       map.cover_letter_requested = map.match_basis = null;
+      // Form submission trims trailing spaces, including those on legacy
+      // rows saved at the limit. Keep their incomplete status across edits.
+      if (j.descriptionTruncated === false && j.description.length < DESCRIPTION_LIMIT && advertWords(j.description) !== advertWords(current.description)) {
+        map.description_truncated = 0;
+      } else if (current.description.length >= DESCRIPTION_LIMIT || j.description.length >= DESCRIPTION_LIMIT) {
+        map.description_truncated = 1;
+      }
     }
     if (j.title !== undefined || j.company !== undefined) {
       map.fingerprint = fingerprintOf({

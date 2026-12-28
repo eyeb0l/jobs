@@ -178,10 +178,10 @@ $("view-form").addEventListener("submit", async (e) => {
   show("loading");
   $("loading-text").textContent = capture.source === "structured" ? "Saving…" : "Reading the advert and saving…";
   try {
-    const { jsonLd, pageTitle, selection, text, url } = capture;
+    const { jsonLd, pageTitle, selection, text, url, incomplete } = capture;
     const job = await call(connection, "/api/extension/capture", {
       method: "POST",
-      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields }),
+      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields, incomplete }),
     });
     $("saved-text").textContent = job.duplicate ? "This job was already in Jobs." : "Saved to Jobs.";
     $("saved-title").textContent = job.title;

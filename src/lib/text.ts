@@ -1,3 +1,8 @@
+/** Match the extension's comparison without joining adjacent words. */
+export function advertWords(text: string) {
+  return text.toLowerCase().replace(/[\s•]+/g, " ").trim();
+}
+
 const ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", pound: "£", euro: "€", ndash: "–", mdash: "—",
   hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™",

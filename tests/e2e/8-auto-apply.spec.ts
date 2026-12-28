@@ -23,7 +23,8 @@ const posting = (i: number) => JSON.stringify({
        This permanent role involves preparing dashboards with colleagues across the organisation. Strong communication skills are desirable.` +
       (i === 10 ? " &lt;p&gt;Please attach a covering letter.&lt;/p&gt;" : ""),
 });
-const visibleAdvert = (i: number) => `<div data-at="job-ad-description">${htmlToText(decodeEntities(JSON.parse(posting(i)).description))}</div>`;
+const descriptionText = (i: number) => htmlToText(decodeEntities(JSON.parse(posting(i)).description));
+const visibleAdvert = (i: number) => `<div data-at="job-ad-description">${descriptionText(i)}</div>`;
 // A footer login link is present in both states. The real page exposes
 // Apply or Continue application as buttons, without a link to a form.
 function buttonAdvert(i: number, signedIn: boolean, label: string, destination?: string) {
@@ -139,7 +140,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     return data.jobs.find((j: { id: string }) => j.id === ids[i]);
   };
   const save = async (i: number) => {
-    const response = await page.request.post("/api/extension/capture", { headers, data: { url: link(i), jsonLd: [posting(i)] } });
+    const response = await page.request.post("/api/extension/capture", { headers, data: { url: link(i), jsonLd: [posting(i)], text: descriptionText(i) } });
     const saved = await response.json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });
     ids[i] = saved.id;
@@ -502,6 +503,7 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
       expect((await visit(content.replace("</div>", " CVs will not be accepted.</div>"))).reason).toBe("advert");
     }
     expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
+    expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
     // Compare the packaged script against the importer's two decoding steps.
     // Equivalent markup must pass, but editing a word must still stop the job.
     for (const description of [

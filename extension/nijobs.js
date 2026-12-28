@@ -119,6 +119,10 @@ export async function niJobsStep(task, step, data) {
     if (!value) return fail("advert");
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
     const visibleText = rendered();
+    // A separate application section is outside the verified description.
+    if (find('h1,h2,h3,h4,h5,h6,[role=heading]').some(el =>
+        /^(?:how to apply|application instructions):?$/.test(normal(el.innerText)) &&
+        !visibleText.some(body => body.contains(el)))) return fail("advert");
     if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash || location.href !== here.url ||
         !visibleText.length || visibleText.some(el => words(el.innerText) !== value)) return fail("advert");
   }

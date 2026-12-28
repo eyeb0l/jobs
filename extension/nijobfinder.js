@@ -70,6 +70,10 @@ export async function niJobFinderStep(task, step, data) {
 
   // Match the rendered advert as well as the structured one used by capture.
   const descriptions = find("#job-description .mds-prose");
+  // A separate application section is outside the verified description.
+  if (find('h1,h2,h3,h4,h5,h6,[role=heading]').some(el =>
+      /^(?:how to apply|application instructions):?$/.test(normal(el.innerText)) &&
+      !descriptions.some(body => body.contains(el)))) return fail("advert");
   if (descriptions.length !== 1 || typeof post.description !== "string") return fail("advert");
   const compact = s => normal(s.replace(/•/g, " "));
   const text = compact(descriptions[0].innerText);

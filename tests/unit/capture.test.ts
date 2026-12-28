@@ -126,3 +126,30 @@ test("migration 3 rewrites old URL dedupe keys, keeping the old key on a clash",
   assert.equal(key(c).dedupe_key, "url:https://www.linkedin.com/jobs/search");
   assert.equal(findByUrl("https://uk.indeed.com/viewjob?jk=old1")?.id, a);
 });
+
+test("a visible instruction missing from the structured board advert marks the capture incomplete", async () => {
+  const description = ADVERT + " " + ADVERT;
+  const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Data Analyst", description })];
+  for (const url of ["https://www.nijobs.com/job/108765432", "https://www.nijobfinder.co.uk/job/2061049/data-analyst/"]) {
+    const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text }));
+    assert.equal(!!(await capture(description.replaceAll(" ", "\n"))).descriptionTruncated, false);
+    assert.ok((await capture(description + " Include a personal statement.")).descriptionTruncated);
+    assert.ok((await capture("")).descriptionTruncated);
+    assert.ok((await jobFromCapture(CaptureSchema.parse({ url, jsonLd, text: description, incomplete: true }))).descriptionTruncated);
+  }
+});
+
+test("a selected advert keeps the late instruction outside the metadata extractor's input", async () => {
+  const text = ADVERT.padEnd(51_000, " ") + "No covering letters.";
+  const before = process.env.JOBS_AI_PROVIDER;
+  try {
+    process.env.JOBS_AI_PROVIDER = "mock";
+    const job = await jobFromCapture(CaptureSchema.parse({
+      url: "https://boards.example/job/17", fields: { title: "Analyst" }, text, selection: true,
+    }));
+    assert.equal(job.description, text);
+    assert.equal(!!job.descriptionTruncated, false);
+  } finally {
+    process.env.JOBS_AI_PROVIDER = before;
+  }
+});

@@ -30,7 +30,7 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
   const tracked = (i: number) => url(i) + "?TrackID=2310&pcid=example#application-form";
   const status = async (url: string) => (await page.request.get("/api/extension/status", { headers, params: { url } })).json();
   const capture = async (i: number, href = tracked(i)) => {
-    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)] } })).json();
+    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)], text: description } })).json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });
     await expect.poll(async () => (await job(saved.id)).matchScore).toBeGreaterThan(80);
     return saved;
@@ -311,6 +311,7 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
       expect((await run("receipt")).confirmed).toBe(false);
     }
     expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
+    expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
     // Capture decodes HTML entities in the structured heading and employer.
     const escaped = base.replace('"title":"BI Analyst"', '"title":"BI&#32;Analyst"')
       .replace('"name":"Linen Exchange"', '"name":"Linen&#32;Exchange"');
@@ -457,7 +458,7 @@ test("cross-board duplicate review links to the tracked vacancy with auto-apply 
   const headers = { Authorization: "Bearer " + code.split("#")[1] };
   const capture = async (url: string, title: string) => {
     const response = await page.request.post("/api/extension/capture", { headers, data: {
-      url, jsonLd: [posting(0)], fields: { title, company: "Dockside Analytics" },
+      url, jsonLd: [posting(0)], text: description, fields: { title, company: "Dockside Analytics" },
     } });
     const saved = await response.json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });

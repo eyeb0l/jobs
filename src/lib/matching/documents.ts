@@ -6,7 +6,7 @@ import { advertText, documentsIn, background, otherConstraint, submissionVerbs, 
 export type AdvertDocuments =
   | { requested: true; packets: "both" }
   | { requested: false; packets: "cv" | "either" }
-  | { requested: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" | "incomplete" };
+  | { requested: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" | "incomplete" | "length" };
 
 export type LetterField = "absent" | "optional" | "required";
 const choices = {
@@ -23,6 +23,7 @@ export function chooseDocuments({ packets }: AdvertDocuments, field: LetterField
 export function documentWarning(plan: AdvertDocuments) {
   if (plan.packets !== "review") return null;
   if (plan.reason === "incomplete") return "Incomplete advert.";
+  if (plan.reason === "length") return "Assessment and drafting only see the start of this long advert. Check the full text before applying.";
   if (plan.reason === "conflict") return "The advert gives conflicting cover letter instructions.";
   if (plan.reason === "delivery") return "Check how and where the employer accepts applications.";
   if (plan.reason === "response" && !plan.requested) return "Check for a specific answer or declaration before applying.";
@@ -123,7 +124,7 @@ export function advertDocuments(description: string, assessment: boolean | null 
 /** Only the details page needs the original wording. Never invent textual
  * evidence for an incomplete capture or an assessment-only warning. */
 export function documentPassages(description: string, plan: AdvertDocuments) {
-  if (plan.packets !== "review" || plan.reason === "incomplete" || plan.reason === "assessment") return [];
+  if (plan.packets !== "review" || plan.reason === "incomplete" || plan.reason === "length" || plan.reason === "assessment") return [];
   const { parts, rules } = read(description);
   const sources: Signal[] = plan.reason === "conflict" ? ["required", "refused", "optional"] : [plan.reason];
   const wanted = new Set(sources.map(s => rules.get(s)));

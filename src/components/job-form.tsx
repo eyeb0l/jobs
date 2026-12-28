@@ -37,6 +37,12 @@ export function JobFields({ job }: { job?: Partial<Job> }) {
       <Field label="Advert text" htmlFor="description" className="sm:col-span-2" hint="The fuller the description, the better the assessment and tailoring.">
         <Textarea id="description" name="description" maxLength={60000} rows={12} defaultValue={job?.description ?? ""} />
       </Field>
+      {job?.descriptionTruncated && (
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input className="mt-0.5 size-4" type="checkbox" name="completeAdvert" />
+          I’ve replaced the incomplete text with the full advert, including how to apply.
+        </label>
+      )}
     </div>
   );
 }
