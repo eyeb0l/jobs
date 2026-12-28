@@ -108,11 +108,18 @@ test("a direct request for a written answer cannot be satisfied by standard atta
     "Applicants must answer the two screening questions in the space provided.",
     "Candidates are asked to explain why they want the post.",
     "A written response is mandatory.",
+    "Answer the following questions.",
+    "Answer the questions below.",
+    "Tell us why you want to work here.",
   ]) {
     for (const prefix of ["", "Send a CV. ", "A covering letter is required. "]) {
       assert.equal(advertDocuments(prefix + text).packets, "review", text);
     }
   }
-  assert.equal(advertDocuments("You will write reports and answer calls. Submit a CV.").packets, "either");
+  for (const duty of [
+    "Write SQL and use Power BI, Excel and Python to automate reports.",
+    "Answer customer questions and write reports.",
+    "You will write reports and answer calls.",
+  ]) assert.equal(advertDocuments(duty + " Submit a CV.").packets, "either", duty);
   assert.equal(advertDocuments("Candidates must be able to explain figures. Send a cover letter.").packets, "both");
 });

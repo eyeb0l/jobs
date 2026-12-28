@@ -45,7 +45,8 @@ function normalise(description: string) {
 }
 
 const applicantPrefix = /^(?:you|your application|(?:all )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/;
-const writtenRequest = /^(?:write|answer|explain|describe|outline|tell us|set out|state|specify|indicate)\b/;
+const writtenAction = /^(?:write|answer|explain|describe|outline|tell us|set out|state|specify|indicate)\b/;
+const responseSubject = /\b(?:us|your|their|(?:why|how|what) (?:you|they)|criteria|suitability|(?:brief|short|written) (?:account|summary|answer|response)|(?:the|these|our|following|screening|application) questions?)\b/;
 const material = /\b(?:documents?|forms?|questionnaires?|statements?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|written (?:answers?|responses?)|screening questions?)\b/;
 const delivery = /\b(?:e-?mail|by post|in person|address|portal|website|link|directly|via|through|elsewhere|careers (?:site|page)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
@@ -68,9 +69,9 @@ function followUp(s: string, obligation: boolean) {
 // is neutral only when the whole sentence describes the supported route.
 function otherConstraint(s: string, hasDocument: boolean): Constraint | undefined {
   if (/^(?:please )?(?:apply (?:online|through this site)|complete the online application|use the apply button to SEND your application)$/.test(s)) return;
-  // "Applicants must answer" asks for input. "You will answer calls" describes the job.
+  // Duties can also start with an imperative. "Write SQL" asks for no submission.
   const directed = /^(?:please(?! note )|kindly|SEND|e-?mail|to apply|how to apply)\b/.test(s)
-    || writtenRequest.test(s.replace(applicantPrefix, ""));
+    || (writtenAction.test(s.replace(applicantPrefix, "")) && responseSubject.test(s));
   const application = applying.test(s);
   const restricted = restriction.test(s);
   const obligation = restricted || duty.test(s) || /\bSEND\b/.test(s);
