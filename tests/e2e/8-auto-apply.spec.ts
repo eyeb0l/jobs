@@ -538,6 +538,9 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
       expect((await visit(base + html)).reason, html).toBe("advert");
     }
     expect((await visit(base + "<p>We do not use AI to shortlist applicants.</p>")).spec).toBeDefined();
+    const facts = "<dl><dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd></dl>";
+    expect((await visit(base + facts)).spec).toBeDefined();
+    expect((await visit(base + "<p>Include the</p>" + facts)).reason).toBe("advert");
     expect((await visit(base + "<p>We use AI to forecast demand.</p>")).spec).toBeDefined();
     expect((await visit(base.replace("Apply for BI Analyst", "Apply for Legal Adviser"))).reason).toBe("mismatch");
     expect((await visit(base + '<p data-at="metadata-company-name">Different company</p>')).reason).toBe("mismatch");

@@ -276,6 +276,8 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   const controls = $("label[for],label:has(input)");
   const labels = controls.toArray().map(el => $(el).html());
   controls.remove();
+  // The extension reads each fact label and value as a separate block.
+  $("dt,dd").before("\n").after("\n");
   const outside = $.html();
   for (const separator of ["", " "] as const) {
     if (advertNotices(htmlToText(outside, separator).split("\n"), labels.map(text => htmlToText(text, separator)))) {

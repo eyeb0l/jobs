@@ -97,12 +97,15 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 // Remove only the employer's specific use of a tool. A second mention,
 // or an instruction to applicants about using it, still needs checking.
 function employerScreening(sentence: string) {
+  if (/^ai is not used to make (?:hiring|recruitment) decisions$/.test(sentence)
+    || /^applications are reviewed by (?:people|humans),? not ai$/.test(sentence)) return true;
   const actor = /^(?:we|our (?:(?:recruitment )?team|editors|recruiters)) (?:DONOT |does not |will not |may )?uses? /.exec(sentence);
   if (!actor) return false;
-  const tool = /^(?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) /.exec(sentence.slice(actor[0].length));
+  const tool = /^(?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence(?: \(ai\))?|automated)(?: tools)?|(?:large )?language models?) /.exec(sentence.slice(actor[0].length));
   if (!tool) return false;
   const purpose = sentence.slice(actor[0].length + tool[0].length);
   return /^to (?:help )?(?:screen|sift|sort|review|assess|shortlist|assist) (?:(?:our|incoming) )?(?:recruiters?|applicants?|candidates?|(?:applications?|submissions?)(?: by department)?|CV(?: (?:and|or) LETTER)?|LETTER)$/.test(purpose)
+    || /^to support (?:parts of )?(?:the|our) (?:hiring|recruitment) process(?:,? such as reviewing applications(?:, analy[sz]ing CV,? (?:and|or) assessing responses)?\.*)?$/.test(purpose)
     || /^(?:when|for) (?:screening|shortlisting|sifting)(?: and every application will be read by (?:\w+ ){0,4}(?:team|panel|staff))?$/.test(purpose);
 }
 
@@ -110,7 +113,7 @@ const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|
 const toolMentions = new RegExp(automated, "g");
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
 const drafting = /\b(?:compos(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|prepar(?:e|ing)|generat(?:e|ing)) (?:the )?(?:it|them|either|yours|former|latter|both|text|content|documents?)\b/;
-const allowedHelp = /^(?:you (?:can|may|are welcome to)|we (?:allow|permit) (?:you|applicants|candidates) to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:edit|improve|polish|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|(?:your|their) applications?)(?: if that's helpful)?$/;
+const allowedHelp = /^(?:you (?:can|may|are welcome to)|we (?:allow|permit) (?:you|applicants|candidates) to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:help prepare|edit|improve|polish|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|(?:your|their) applications?)(?: if that's helpful)?$/;
 const waiver = /(?:^| and )there(?: is|'s) no need to tell us (?:if you do|whether you(?:'ve| have) done so)$/;
 // An explicit teaching duty describes someone else's documents.
 const coaching = /^you(?: will|'ll) (?:help|teach) (?:adults|students|learners|clients|jobseekers) (?:to )?(?:write|prepare) CV(?: and LETTER)? in their own words(?:, including how to (?:spot|correct) (?:mistakes|errors) in ai-generated text)?$/;
@@ -119,6 +122,7 @@ const coaching = /^you(?: will|'ll) (?:help|teach) (?:adults|students|learners|c
 // that” after the permission must remain visible to the restriction check.
 export function informational(sentence: string, previous = "") {
   if (processedByEmployer(sentence) || coaching.test(sentence)) return true;
+  if (/^(?:ability to|you (?:must|should) be able to) work without assistance$/.test(sentence)) return true;
   if (/^(?:(?:enhanced|higher|overtime|premium) )?rates? apply (?:on|at|for) (?:bank holidays|public holidays|weekends?|nights?|sundays?|saturdays?|overtime)$/.test(sentence)) return true;
   if (/^(?:we|our (?:office|team)) will (?:only )?contact (?:your )?referees (?:only )?after (?:an? )?(?:conditional )?(?:offer|interview)$/.test(sentence)) return true;
   if (/^(?:the|your) interview (?:will )?includes? a (?:short )?written (?:exercise|test) (?:which|that) must be completed without (?:outside )?(?:help|assistance)$/.test(sentence)) return true;
@@ -152,19 +156,20 @@ function personalWork(s: string) {
   if (/\b(?:CV|LETTER|application)[ -]writing services?\b/.test(s) &&
       /\b(?:by|through|using|DONOT use|prohibited|banned|won't (?:accept|consider)|will not (?:accept|consider))\b/.test(s)) return true;
   if (proxy.test(s) && editing.test(s) && (submissionText.test(s) || /\byour letter\b/.test(s))) return true;
-  if (/\b(?:human[- ]written|human authorship|sole author|original work by the applicant|(?:your|their|my|applicant's) own (?:work|words)|(?:work(?: submitted)?|wording) must be (?:your|their) own|(?:entirely|solely|wholly) (?:my|your|their) own)\b/.test(s)) return true;
+  if (/\b(?:human[- ]written|human authorship|sole author|original work by the applicant|(?:your|their|my|applicant's) own (?:work|words)|(?:work(?: submitted)?|wording|text) must be (?:your|their) own|(?:entirely|solely|wholly) (?:my|your|their) own)\b/.test(s)) return true;
   if (composition.test(s) && (/\b(?:myself|yourself|yourselves|themselves|by (?:you|the applicants?)|on (?:your|their|the applicant's) behalf|must be the (?:one|person) who)\b/.test(s)
     || (proxy.test(s) && (restriction.test(s) || submissionText.test(s))))) return true;
   if (/\b(?:without assistance|no (?:help|assistance) from (?:others|third parties)|received no (?:assistance|help))\b/.test(s)) return true;
   if (restriction.test(s) && /\b(?:(?:outside|external|third[- ]party) (?:help|assistance)|(?:help|assistance) from (?:a )?third party|ghostwriters?)\b/.test(s)) return true;
   if (!submissionText.test(s) && !/\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s)) return false;
   return /\b(?:unaided|unassisted|without (?:any )?(?:assistance|help)|(?:outside|external|third[- ]party|no) (?:assistance|help)|must be (?:yours|(?:entirely )?(?:your|their) own))\b/.test(s)
-    || /\b(?:machine[- ]generated|automatically generated|generated (?:responses?|answers?|content)|tools? (?:(?:(?:was|were|is|are) )?used )?to (?:generate|write|draft|prepare))\b/.test(s);
+    || /\b(?:(?:machine|auto)[- ]generated|automatically generated|generated (?:responses?|answers?|content)|tools? (?:(?:(?:was|were|is|are) )?used )?to (?:generate|write|draft|prepare))\b/.test(s);
 }
 
 export function writingRule(s: string, previous = ""): Constraint | undefined {
   if (personalWork(s)) return "authorship";
   if (automated.test(previous)) {
+    if (/^(?:but )?(?:only for|not to (?:write|draft|prepare)|for (?:grammar|spelling|proofreading|research) only)\b/.test(s)) return "authorship";
     if (/\b(?:declare|disclose|acknowledge|report|explain|tell us about) (?:it|this|that|any use|your use)\b|\b(?:any use|this|it) must be (?:declared|disclosed|reported)\b/.test(s)) return "authorship";
     if (/\b(?:use[ds]? (?:it|them|these)|do so)\b/.test(s) &&
       (restriction.test(s) || /\b(?:to (?:apply|prepare|write|draft|compose|complete)|say|tell us|confirm)\b/.test(s))) return "authorship";
@@ -401,6 +406,7 @@ function requiresRoute(s: string) {
   if (/\b(?:before|prior to) (?:you (?:apply|SEND)|applying|submitting)\b/.test(s) &&
       /\b(?:call|ring|(?:tele)?phone|contact|attend|visit|complete|register|tick|select|arrange|book|enquiries must)\b/.test(s)) return true;
   if (/\b(?:use|follow|click) (?:the |our )?registration link\b/.test(s)) return true;
+  if (/\b(?:written applications? to|text ["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
   if (/\bhard cop(?:y|ies)\b/.test(s) && (restriction.test(s) || duty.test(s))) return true;
   if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?(?:at|via|through)|e-?mail (?:your |all )?applications? to|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|contact|ring|go|visit) .{0,40}to apply\b/.test(s)

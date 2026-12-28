@@ -152,6 +152,14 @@ test("URL import separates the guest form's standard terms from additional instr
   });
   assert.ok(!(await importFromUrl(url)).descriptionTruncated);
   for (extra of ["<span>CVs will not be accepted.</span>", "<strong>How to apply?</strong><p>Call the manager.</p>",
+    "<p>Include the</p><dl><dt>Job reference</dt><dd>123456</dd></dl>",
+    "<p>Job reference 123456</p><p>must be quoted on your application.</p>",
+    "<p>Mark your CV with job reference 123456</p>",
+    "<p>Job reference</p><p>123456</p><p>on all correspondence.</p>",
+    "<p>Mention the</p><p>job reference 123456</p>",
+    "<p>Salary</p><p>Not disclosed</p><p>Please state your salary expectations.</p>",
+    "<p>If you have any questions, please contact us before applying.</p>",
+    "<p>Auto-generated applications will be binned.</p>", "<p>Written applications to The Manager.</p>", "<p>Text 'JOB' to 12345.</p>",
     "<p>Please attach a portfolio.</p>", "<details><summary>Applicants</summary>Do not use AI.</details>",
     "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
     "<label>I confirm that I wrote this application myself.</label>",
@@ -172,6 +180,8 @@ test("URL import separates the guest form's standard terms from additional instr
     assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
   }
   for (extra of ["<p>We use AI to forecast demand.</p>", "<p>We don't use AI to shortlist applicants.</p>",
+    "<dl><dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd></dl>",
+    "<p>Job reference: 123456</p>", "<footer>If you have any questions, please contact us.</footer>",
     "<h2>How to apply your skills</h2>", "<label for='coverLetter'>Covering letter (required)</label>"]) {
     assert.ok(!(await importFromUrl(url)).descriptionTruncated, extra);
   }

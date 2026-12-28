@@ -306,6 +306,10 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     };
     const spec = (await visit()).spec;
     expect(spec).toEqual({ field: "required", letter: "text", cv: "pdf", replaceCv: false });
+    const facts = "<dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd>";
+    const listing = base.replace("</dl>", facts + "</dl>") + "<footer>If you have any questions, please contact us.</footer>";
+    expect((await visit(listing)).spec).toEqual(spec);
+    expect((await visit(listing.replace(facts, "<dt>Please quote</dt>" + facts))).reason).toBe("advert");
     await visit("<p>Thank you</p>");
     expect((await run("receipt")).confirmed).toBe(false);
     for (const role of ["status", "alert"]) {

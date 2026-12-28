@@ -16,7 +16,7 @@ export function advertNotices(lines, labels = []) {
     if (/\b(?:(?:re)?(?:writ(?:es?|ing|ten)|wrote)|draft(?:s|ed|ing)?|(?:compos|prepar|complet|produc|creat)(?:es?|ed|ing))\b/.test(s) &&
         /\b(?:on (?:your|their) behalf|myself|yourself|yourselves|themselves|by (?:you|them|the applicants?)|(?:no one|nobody|anyone|someone) else|another person|a (?:friend|relative)|must be the (?:person|one) who)\b/.test(s)) return true;
     if (/\b(?:no|without) automated (?:drafting|writing|assistance|help)\b/.test(s)) return true;
-    if (/\b(?:generated (?:answers?|responses?|content)|tool to (?:generate|draft|write))\b/.test(s)) return true;
+    if (/\b(?:generated (?:answers?|responses?|content)|(?:auto|machine)[- ]generated applications?|tool to (?:generate|draft|write))\b/.test(s)) return true;
     if (!tool.test(s)) return false;
     const use = s.replace(/\bwe (?:do not |don't )?use (?:(?:generative )?ai|automated tools) to (?:screen|sift|assess|shortlist) (?:applicants|applications|candidates)\b/g, "")
       .replace(/\bno (?:prior |previous )?ai experience (?:is )?(?:necessary|required)\b/g, "");
@@ -28,8 +28,10 @@ export function advertNotices(lines, labels = []) {
     if (/\b(?:signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
     if ((previousTool || tool.test(s)) && /\b(?:(?:not|don't|cannot) use (?:it|them)|(?:declare|disclose|acknowledge) (?:it|this|any use))\b/.test(s)) return true;
     if (authorship(s) || (documentName.test(s) && direction.test(s))) return true;
+    if (/\breference #?\d+\b/.test(s) && /\b(?:write|mark|mention|put|quoted|quoting|reference #?\d+ (?:on|in|with))\b/.test(s)) return true;
     if (material.test(s) && (direction.test(s) || /\b(?:add|return|state|specify|tell us|remove|complete|indicate|respond to|use|address|give|share)\b/.test(s))) return true;
     if (/\b(?:apply|applications?(?: submitted| made)?) (?:only )?(?:by|via|through|at|using|in writing|in person)\b/.test(s)) return true;
+    if (/\b(?:written applications? to|text ["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
     if (/\b(?:application packs?|before (?:you apply|applying)|prior to applying|e-?mail (?:us|your application)|register on|only accept applications)\b/.test(s)) return true;
     if (/\b(?:applications? [^.!?;]{0,60}(?:only|not accepted|must|on our|via|through|emailed|in person)|(?:not|don't|cannot) accept applications?)\b/.test(s)) return true;
     if (s.includes("@") && /\b(?:send|apply|e-?mail|submit|forward)\b/.test(s)) return true;
@@ -41,12 +43,15 @@ export function advertNotices(lines, labels = []) {
 
   function check(blocks, control = false) {
     let pending = "";
+    let label = "";
     let previousTool = false;
     for (const raw of blocks) {
       const s = raw.normalize("NFKD").replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
         .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
       if (!s) continue;
       if (heading.test(s)) return true;
+      const row = label ? label + " " + s : s;
+      label = /^(?:job reference|salary):?$/.test(s) ? s : "";
       if (control && /^(?:(?:upload )?your cv|(?:add a )?cover(?:ing)? (?:letter|message))(?: \*| required| \((?:required|optional)\))?$/.test(s)) continue;
       // These controls have separate label and state checks in the live
       // form. Never extend a heading or file name into the next widget.
@@ -58,10 +63,16 @@ export function advertNotices(lines, labels = []) {
         previousTool = false;
         continue;
       }
+      if (!control && /^if you have (?:any )?questions,? (?:please )?contact us[.!]?$/.test(s)) continue;
       // Treat wrapping, including one word per block, like normal spaces.
-      // Keep a bounded overlap through unusually long runs without stops.
-      const text = pending ? pending + " " + s : s;
+      let text = pending ? pending + " " + s : s;
+      // A completed fact row can span a label and a separate value.
+      // Keep the noun so "Include the" or "must be quoted" still binds.
+      const reference = /^job reference:? (#?\d+)$/.exec(row);
+      if (!control && reference) text = text.slice(0, -row.length) + "reference " + reference[1];
+      if (!control && /^salary:? not disclosed$/.test(row)) text = text.slice(0, -row.length) + "salary";
       if (pending && heading.test(text)) return true;
+      // Keep a bounded overlap through unusually long runs without stops.
       const end = /[.!?;]$/.test(s) && !/\b[ac]\.$/.test(s);
       if (end || text.length >= 480) {
         if (extra(text, previousTool)) return true;

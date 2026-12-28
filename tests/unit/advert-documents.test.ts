@@ -153,7 +153,7 @@ test("authorship controls also apply without naming a particular technology", ()
     "Do not ask someone else to complete the form.", "You must confirm that you wrote this yourself.",
     "The application must be entirely your own.", "Help from a third party is prohibited.",
     "Use of a tool to generate your answers is forbidden.", "Generated answers are not accepted.",
-    "We prohibit AI.", "We ban the use of chatbots.",
+    "We prohibit AI.", "We ban the use of chatbots.", "Auto-generated applications will be binned.",
   ]) {
     for (const text of [rule, "Only a CV is required. " + rule]) {
       const plan = advertDocuments(text);
@@ -164,10 +164,13 @@ test("authorship controls also apply without naming a particular technology", ()
 });
 
 test("a restriction can refer back to tools in a permission or a screening notice", () => {
-  for (const first of ["We don't use AI to screen applicants.", "You may use AI to polish your CV."]) {
+  for (const first of ["We don't use AI to screen applicants.", "You may use AI to polish your CV.",
+    "You may use AI to help prepare your application."]) {
+    assert.equal(advertDocuments(first).packets, "either", first);
     for (const next of [
       "You must not use it either.", "You must declare it.", "Any use must be disclosed.",
       "Please tell us whether you have used it.", "If you do so, say how.",
+      "Only for spelling.", "For grammar only.", "But not to write it for you.", "But the actual text must be your own.",
     ]) {
       const plan = advertDocuments(first + " " + next);
       assert.equal(plan.packets === "review" && plan.reason, "authorship", next);
@@ -762,11 +765,16 @@ test("an authorship restriction takes priority even beside a qualification or an
   }
 });
 
-test("an employer's screening policy does not say who may draft a CV", () => {
+test("employer screening and work requirements do not say who may draft a CV", () => {
   for (const notice of [
     "We do not use AI to screen candidates",
     "Our editors do not use AI to assess submissions",
     "We use AI to help sort incoming applications by department",
+    "AI is not used to make hiring decisions",
+    "Applications are reviewed by people, not AI",
+    "You must be able to work without assistance",
+    "We may use artificial intelligence (AI) tools to support parts of the hiring process, such as reviewing applications",
+    "We may use artificial intelligence (AI) tools to support parts of the hiring process, such as reviewing applications, analyzing resumes, or assessing responses",
     "No decisions about you will be made solely through automated processing",
   ]) {
     assert.equal(advertDocuments(notice).packets, "either", notice);
@@ -833,6 +841,7 @@ test("privacy and careers advice carry no authority over a separate request", ()
 test("conditions on the application survive separate sentences and either order", () => {
   for (const instruction of [
     "Before applying, you must telephone the scheme manager.", "Tick the shifts you can cover before applying.",
+    "Written applications to The Manager.", "Text 'JOB' to 12345.",
     "Only hard copies will be accepted.", "You must use our template.", "Do not identify yourself in your answers.",
     "Leave your home address off it.", "All personal information must be removed.", "You must sign it.",
     "Start with your salary expectations.", "Quote ADM/34.", "Provide a written example against each criterion.",

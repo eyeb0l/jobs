@@ -715,6 +715,20 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
   assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "incomplete");
 });
 
+test("employer screening and ordinary duties leave bulk writing available", async () => {
+  const jobs = ["AI is not used to make hiring decisions.", "Applications are reviewed by people, not AI.",
+    "You must be able to work without assistance.",
+    "We may use artificial intelligence (AI) tools to support parts of the hiring process, such as reviewing applications…",
+  ].map((description, i) => {
+    const id = addJob("Assistant " + i);
+    updateJobDetails(id, { description });
+    return id;
+  });
+  const batch = createBulkBatch(jobs);
+  await runBulkQueue();
+  assert.deepEqual(statuses(batch), jobs.map(() => "ready"));
+});
+
 test("bulk writing and quick exports check current authorship rules, including on a retry", async () => {
   const normal = addJob("General assistant");
   const restricted = addJob("Editorial assistant");
