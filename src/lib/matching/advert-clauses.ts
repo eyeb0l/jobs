@@ -15,6 +15,9 @@ export function advertText(description: string) {
 
 export function documentsIn(text: string) {
   const sentence = text.trim()
+    // Keep “and cannot” and descriptions of what we supply attached to
+    // their subject before different verbs collapse into DONOT SEND.
+    .replace(/, (?=and (?:cannot|can't|(?:do not|don't) (?:provide|supply))\b)/g, " ")
     .replace(/\b(?:do not|don't|must not|mustn't|should not|shouldn't|cannot|can't)\b/g, "DONOT");
   if (!/\b(?:CV|cv|curricul|resum|cover|letter|statement)/.test(sentence)) return sentence;
   return sentence
@@ -223,6 +226,7 @@ function beforePlease(s: string) {
   if (/^(?:applicants|candidates) from (?:all|many) backgrounds are (?:welcome|encouraged)(?: to apply)?$/.test(s)) return true;
   if (/^we respond to all (?:applicants|candidates)(?: within .+)?$/.test(s)) return true;
   if (/^we are an? (?:small |local )?(?:company|charity|business|team|organisation)$/.test(s)) return true;
+  if (/^(?:we are an equal opportunit(?:y|ies) employer|knowledge of \w+)$/.test(s)) return true;
   if (applying.test(s) || restriction.test(s) || /\b(?:if|when|because|ask\w*|request\w*|you|your|to|SEND|CV|LETTER)\b|, for\b/.test(s)) return false;
   return /^(?:we (?:are (?:an? .+ (?:that|which|whose|where)|looking for|seeking)|want (?:candidates|applicants)|value|welcome|interview|offer training)|our clients)\b/.test(s);
 }
@@ -231,15 +235,16 @@ function beforePlease(s: string) {
 // These exceptions are only for the tracker while the form stays on hold.
 export function precedesInstruction(s: string, please: boolean) {
   if (processedByEmployer(s)) return true;
-  if (/\b(?:internal|external|already|currently|employed|working here|unless|except|in case|in the event)\b/.test(s)) return false;
+  if (/\b(?:internal|external|existing|returning|already|currently|employed|working here|unless|except|in case|in the event)\b/.test(s)) return false;
   if (/^(?:we welcome applications from all sections of the community|due to (?:the |a )?(?:high )?volume of applications .+ feedback)$/.test(s)) return true;
   if (/^(?:because we shortlist from CV|we assess all (?:applicants|candidates) on CV|we only (?:read|consider|accept) CV|to save you time)$/.test(s)) return true;
   if (please && beforePlease(s)) return true;
   // Advice and duties can introduce a condition or observation rather
   // than a new instruction, e.g. “you will find students do not ...”.
-  if (/\b(?:who|whose|where|which|that|why|because|when|as|since|while|whereas|many|most|some)\b| or$/.test(s)) return false;
-  if (/^you(?: will|'ll) (?:also )?(?:find|notice|observe|see|hear|learn|discover)\b/.test(s)) return false;
-  if (/^please let us know if /.test(s)) return / (?:adjustments?|accommodations?)$/.test(s);
+  if (/\b(?:who|whose|where|which|that|why|because|when)\b| or$|\b(?:and|or|but|if) you$/.test(s)) return false;
+  if (!please && /\b(?:as|since|while|whereas|many|most|some)\b/.test(s)) return false;
+  if (!please && /^you(?: will|'ll) (?:also )?(?:find|notice|observe|see|hear|learn|discover)\b/.test(s)) return false;
+  if (/^please let us know if /.test(s)) return / (?:adjustments?|accommodations?|support)$/.test(s);
   if (/\bif\b/.test(s) && !/^if | if we offer you the (?:job|post)$/.test(s)) return false;
   if (/^(?:essential |desirable )?(?:experience|knowledge|ability to)\b/.test(s)) {
     return / (?:essential|desirable|required)$|^(?:essential|desirable) |^experience \w+ing \w+$/.test(s);

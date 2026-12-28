@@ -87,9 +87,12 @@ function read(description: string) {
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
       const { rule, writing, suggested, refused } = instruction(sentence, action);
-      // A CV-only instruction can contradict an old assessment even when
-      // the surrounding text prevents us from choosing documents.
-      overridesAssessment ||= writing || /\bplease SEND CV (?:only|alone)$/.test(action);
+      // A heading can run into a CV-only instruction. A condition or
+      // addressee can leave a genuine request for other applicants.
+      overridesAssessment ||= writing || (
+        parts.length === 1 && /^(?:location|job title): [a-z -]+ please SEND CV (?:only|alone)$/.test(action)
+        && !/\b(?:if|unless|for|internal|external|current|existing|returning|staff|applicants?|candidates?)\b/.test(action)
+      );
       if (suggested) record("writing");
       if (refused) record("refused");
       record(rule);

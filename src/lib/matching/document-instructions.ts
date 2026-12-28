@@ -169,14 +169,19 @@ function directRefusal(raw: string, lead: string) {
   if (/^(?:DONOT SEND LETTER|ASK CV only)\b/.test(raw)) return true;
   const before = lead.replace(/(?:^| )please$/, "");
   const notice = before.replace(connector, "");
-  if (excludesOtherRoute(notice) || precedesInstruction(notice, before !== lead)) return true;
+  if (excludesOtherRoute(notice)) return true;
   // Removing a general addressee leaves qualifiers like “many”,
   // “internal” and “in case” intact. They cannot stand on their own.
   const context = before.replace(recipient, "").replace(connector, "");
-  if (!context || completeIntroduction(context)) return true;
+  if (!context) return true;
   if (/^(?:we (?:kindly )?(?:ask|request) that|(?:please )?(?:be aware|ensure) that|however)$/.test(context)) return true;
   if (/^(?:(?:in|with) your application|as part of the application(?: process)?|at this stage of the process)$/.test(context)) return true;
-  return /^(?:ASK CV(?: online| by e-?mail| but they)?|apply online|CV must be in (?:word|pdf) format)$/.test(instructionText(context));
+  if (/^(?:ASK CV(?: online| by e-?mail| but they)?|apply online|CV must be in (?:word|pdf) format)$/.test(instructionText(context))) return true;
+  // Without a fresh addressee, “we offer advice but do not provide ...”
+  // and “if you need help and cannot provide ...” keep their subject.
+  const please = before !== lead;
+  if (!please && /\b(?:and|but|or)$/.test(before) && !before.endsWith(", and")) return false;
+  return completeIntroduction(context) || precedesInstruction(notice, please);
 }
 
 function separateRefusal(action: string, raw: string) {

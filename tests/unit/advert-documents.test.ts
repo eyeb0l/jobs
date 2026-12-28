@@ -32,6 +32,18 @@ test("the advert and the inspected field must agree on every attachment", () => 
   for (const text of ["Do not send a CV only.", "Please send your CV only to the address given."]) {
     assert.equal(advertDocuments(text, true).requested, true, text);
   }
+  for (const text of [
+    "Internal candidates, please send your CV only. External candidates should also send a one-page letter saying why they want the job.",
+    "If you already work for us, please send your CV only. Everyone else must also send a letter saying why they want the job.",
+    "If you have applied before, please send your CV only. New applicants should also send a letter to the manager.",
+    "Job title: Analyst\nReturning applicants, please send your CV only.",
+    "Job title: Analyst\nGraduates please send your CV only. Others should also send a letter to the manager.",
+  ]) {
+    const plan = advertDocuments(text, true);
+    assert.equal(plan.requested, true, text);
+    assert.equal(plan.packets, "review", text);
+    assert.equal(plan.letterRefused, false, text);
+  }
 });
 
 test("a separate instruction can rule out an otherwise valid application", () => {
