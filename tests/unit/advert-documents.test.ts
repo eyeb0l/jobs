@@ -36,6 +36,10 @@ test("a separate instruction can rule out an otherwise valid application", () =>
     ["Do not send a letter of application.", "Other candidates must."],
     ["CV only.", "Use the QR code to apply."],
     ["A cover letter is required.", "Except for internal candidates."],
+    ["No cover letter needed.", "Mandatory for external applicants."],
+    ["Send your CV.", "Nothing else will be accepted."],
+    ["Apply online.", "All responses must be your own."],
+    ["Send your CV.", "Please share a link to your work."],
     ["Please send your CV.", "AI-generated applications are forbidden."],
   ]) {
     for (const text of [rule + " " + other, other + " " + rule]) {
@@ -108,6 +112,11 @@ test("a direct request for a written answer cannot be satisfied by standard atta
     "Applicants must answer the two screening questions in the space provided.",
     "Candidates are asked to explain why they want the post.",
     "A written response is mandatory.",
+    "A short note on why you want this post is mandatory.",
+    "We provide training and require a portfolio.",
+    "You will provide two references.",
+    "We provide a good salary and ask you to give your current salary.",
+    "You will write letters of application for clients and must include a short statement.",
     "Answer the following questions.",
     "Answer the questions below.",
     "Tell us why you want to work here.",
@@ -131,6 +140,8 @@ test("ordinary work and recruitment information do not change the document choic
     "We provide video training. Experience of document control is essential.",
     "We welcome applications from people who do not have a degree.",
     "References will only be requested after an offer is made.",
+    "Bring two references to the interview.",
+    "You will provide client references for audits.",
   ]) {
     for (const request of ["Send your CV.", "CV only.", "Include a covering letter."]) {
       assert.deepEqual(advertDocuments(background + " " + request), advertDocuments(request), background);

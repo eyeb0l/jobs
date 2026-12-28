@@ -49,14 +49,14 @@ type Signal = ReturnType<typeof instruction> | Constraint;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
 // names changes string lengths and would highlight the wrong words.
-const boundary = /[!;！；]+|(?<![.．])(?<!\bc)(?<!\bc\.v)[.．]+(?=[\s•▪●]|$)|$/giu;
+const boundary = /[!;！；]+|[.．](?<!\bc\.)(?<!\bc\.v\.)(?=[\s•▪●]|$)|$/giu;
 function clauses(description: string) {
   const result = [];
   let start = 0;
   for (const end of description.matchAll(boundary)) {
     const raw = advertText(description.slice(start, end.index));
     const after = end.index + end[0].length;
-    if (raw.trim()) result.push({ start, end: after, raw, sentence: documentsIn(raw) });
+    if (raw) result.push({ start, end: after, raw, sentence: documentsIn(raw) });
     start = after;
   }
   return result;
@@ -71,10 +71,10 @@ function read(description: string) {
   let named = false;
   let suggestion = false;
   for (const [index, part] of parts.entries()) {
-    const sentence = listInstruction(part.raw, part.sentence);
+    const sentence = hasDocument ? listInstruction(part.raw, part.sentence) : part.sentence;
     if (!sentence) continue;
     const action = sentence.replace(submissionVerbs, "SEND");
-    if (excludesOtherRoute(action)) continue;
+    if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
     const record = (signal: Signal | undefined) => {
       if (signal && !rules.has(signal)) rules.set(signal, index);
@@ -93,7 +93,7 @@ function read(description: string) {
     }
     // A bullet can introduce a restriction. It cannot detach a condition
     // or a refusal from its object and grant permission on its own.
-    if (part.raw.includes("•")) {
+    if (part.raw.includes("•") && /[^ •] *•.*[^ •]/.test(part.raw)) {
       for (const fragment of part.raw.split("•")) {
         if (!fragment.trim()) continue;
         const bullet = documentsIn(fragment);
@@ -111,9 +111,12 @@ export function advertDocuments(description: string, assessment: boolean | null 
   const { rules, named, suggestion } = read(description);
   const required = rules.has("required");
   const refused = rules.has("refused");
-  if (required && (refused || rules.has("optional"))) return { requested: true, packets: "review", reason: "conflict" };
   const requested = required || suggestion || (!named && !refused && assessment === true);
-  for (const reason of ["authorship", "delivery", "format", "response", "unclear"] as const) {
+  // Bulk writing needs to see authorship restrictions even if the employer
+  // also gives conflicting instructions about which files to attach.
+  if (rules.has("authorship")) return { requested, packets: "review", reason: "authorship" };
+  if (required && (refused || rules.has("optional"))) return { requested, packets: "review", reason: "conflict" };
+  for (const reason of ["delivery", "format", "response", "unclear"] as const) {
     if (rules.has(reason)) return { requested, packets: "review", reason };
   }
   if (required) return { requested: true, packets: "both" };
