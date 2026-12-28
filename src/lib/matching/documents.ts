@@ -161,7 +161,8 @@ function writingHint(sentence: string) {
   return text.split(/\b(?:but|however)\b|, (?=not |no )/).some(part => {
     if (!/\bLETTER\b/.test(part)) return false;
     if (instruction(part.trim()) === "required") return true;
-    if (/\b(?:DONOT|no|not|isn't|aren't|may|can|instead|rather|unable|without|if|unless|optional)\b/.test(part)) return false;
+    if (/\b(?:DONOT|no|not|isn't|aren't|may|can|instead|rather|unable|without|if|unless)\b/.test(part)) return false;
+    if (/\b(?:optional LETTER|LETTER (?:is |are )?\(?optional|for (?:the |an )?optional)\b/.test(part)) return false;
     return /\b(?:SEND|e-?mail|require|need|apply with|ask for|accompanied by) (?:both )?(?:CV (?:and|with) )?LETTER\b/.test(part)
       || /\bLETTER (?:is |are )?(?:required|mandatory|essential)\b/.test(part);
   });

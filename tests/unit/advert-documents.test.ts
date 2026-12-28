@@ -82,6 +82,8 @@ test("a request to address a topic or write a statement is visible without autho
     ["Applications with no supporting statement will be rejected.", true],
     ["We require a supporting statement, not a cover letter.", true],
     ["Please attach a cover letter explaining your interest.", true],
+    ["Apply with a covering letter for this post with optional overtime.", true],
+    ["Include a covering letter for the optional scheme.", false],
     ["Applications without a cover letter will not be considered for the optional scheme.", false],
     ["No CVs or letters of application will be accepted.", false],
   ] as const) {
