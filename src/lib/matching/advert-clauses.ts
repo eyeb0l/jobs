@@ -150,7 +150,7 @@ function limitedToInterviewOrTest(s: string) {
 // A candidate can have permission to research with a tool and still have
 // to write the application in person. Check who produces the words.
 const composition = /\b(?:(?:re)?(?:writ(?:es?|ing|ten)|wrote)|draft(?:s|ed|ing)?|(?:compos|prepar|complet|produc|creat)(?:es?|ed|ing))\b/;
-const proxy = /\b(?:(?:nobody|no one|anyone|someone) else|another person|a (?:friend|relative|consultant)|for you by|third part(?:y|ies))\b/;
+const proxy = /\b(?:(?:nobody|no one|anyone|someone) else|another person|other people(?= (?:DONOT|may not))|a (?:friend|relative|consultant)|for you by|third part(?:y|ies))\b/;
 const editing = /\b(?:check|edit|proofread)(?:s|ed|ing)?\b/;
 function personalWork(s: string) {
   if (/\b(?:CV|LETTER|application)[ -]writing services?\b/.test(s) &&

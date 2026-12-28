@@ -151,6 +151,7 @@ test("authorship controls also apply without naming a particular technology", ()
   for (const rule of [
     "No outside assistance is permitted.", "Applicants must complete this form unaided.",
     "Do not ask someone else to complete the form.", "You must confirm that you wrote this yourself.",
+    "Other people must not write your application for you.",
     "The application must be entirely your own.", "Help from a third party is prohibited.",
     "Use of a tool to generate your answers is forbidden.", "Generated answers are not accepted.",
     "We prohibit AI.", "We ban the use of chatbots.", "Auto-generated applications will be binned.",

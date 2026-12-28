@@ -14,7 +14,7 @@ export function advertNotices(lines, labels = []) {
   function authorship(s) {
     if (/\b(?:own (?:words|work)|(?:entirely|wholly|solely) (?:my|your|their) own|sole author|unaided|unassisted|ghostwriters?|human authorship|must be yours|(?:without|no) (?:outside |external |third[- ]party )?(?:assistance|help)|(?:assistance|help) from (?:a )?third part\w*)\b/.test(s)) return true;
     if (/\b(?:(?:re)?(?:writ(?:es?|ing|ten)|wrote)|draft(?:s|ed|ing)?|(?:compos|prepar|complet|produc|creat)(?:es?|ed|ing))\b/.test(s) &&
-        /\b(?:on (?:your|their) behalf|myself|yourself|yourselves|themselves|by (?:you|them|the applicants?)|(?:no one|nobody|anyone|someone) else|another person|a (?:friend|relative)|must be the (?:person|one) who)\b/.test(s)) return true;
+        /\b(?:on (?:your|their) behalf|myself|yourself|yourselves|themselves|by (?:you|them|the applicants?)|(?:no one|nobody|anyone|someone) else|another person|other people(?= (?:must not|cannot|may not|should not|can't|mustn't))|a (?:friend|relative)|must be the (?:person|one) who)\b/.test(s)) return true;
     if (/\b(?:no|without) automated (?:drafting|writing|assistance|help)\b/.test(s)) return true;
     if (/\b(?:generated (?:answers?|responses?|content)|(?:auto|machine)[- ]generated applications?|tool to (?:generate|draft|write))\b/.test(s)) return true;
     if (!tool.test(s)) return false;
@@ -108,7 +108,7 @@ export function advertNotices(lines, labels = []) {
         widgets.add(label);
         continue;
       }
-      const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,form,main,label");
+      const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,footer,form,main,label");
       if (parent !== block) {
         if (content.length) yield content;
         block = parent;

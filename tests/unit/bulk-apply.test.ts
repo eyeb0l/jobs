@@ -717,7 +717,7 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
 
 test("employer screening and ordinary duties leave bulk writing available", async () => {
   const jobs = ["AI is not used to make hiring decisions.", "Applications are reviewed by people, not AI.",
-    "You must be able to work without assistance.",
+    "You must be able to work without assistance.", "You will help other people write CVs.",
     "We may use artificial intelligence (AI) tools to support parts of the hiring process, such as reviewing applications…",
   ].map((description, i) => {
     const id = addJob("Assistant " + i);

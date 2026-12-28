@@ -174,6 +174,7 @@ test("URL import separates the guest form's standard terms from additional instr
     "<p>Applicants must confirm their answers were written by them alone.</p>",
     "<p>We cannot accept answers prepared by a consultant on your behalf.</p>",
     "<p>No one else may compose your application for you.</p>",
+    "<p>Other people must not write your application for you.</p>",
     "<p>Any use of AI needs to be flagged.</p>", "<p>No automated drafting.</p>",
     "<p>You must be the sole author of every answer.</p>",
     "<p>Explain why you want the role.</p>", "<p>Call us before applying.</p>"]) {

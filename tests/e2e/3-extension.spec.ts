@@ -75,7 +75,12 @@ test("board capture catches instructions outside the job description", async ({ 
       body: '<section id="job-description"><div class="mds-prose">' + ADVERT + '</div></section>' }));
     await page.goto(url);
     expect((await capturePage(page)).incomplete).toBe(false);
+    await page.locator("section").evaluate(el => el.insertAdjacentHTML("afterend",
+      "<footer>If you have any questions, please contact us.</footer><a href='#apply'>Apply now</a>"));
+    expect((await capturePage(page)).incomplete).toBe(false);
+    await page.reload();
     for (const html of [
+      "<footer>Please quote the job reference on your CV.</footer>",
       "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
       "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
       "<p>Do not</p><p>use</p><p>AI.</p>", "<p>Resist the temptation to get a bot to draft it.</p>",
