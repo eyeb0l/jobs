@@ -147,6 +147,21 @@ test("a separate instruction can rule out an otherwise valid application", () =>
   }
 });
 
+test("authorship controls also apply without naming a particular technology", () => {
+  for (const rule of [
+    "No outside assistance is permitted.", "Applicants must complete this form unaided.",
+    "Do not ask someone else to complete the form.", "You must confirm that you wrote this yourself.",
+    "The application must be entirely your own.", "Help from a third party is prohibited.",
+    "Use of a tool to generate your answers is forbidden.", "Generated answers are not accepted.",
+  ]) {
+    for (const text of [rule, "Only a CV is required. " + rule]) {
+      const plan = advertDocuments(text);
+      assert.equal(plan.packets === "review" && plan.reason, "authorship", text);
+    }
+  }
+  assert.equal(advertDocuments("No prior AI experience is necessary.").packets, "either");
+});
+
 test("the object of a refusal matters as much as the verb", () => {
   for (const [text, expected] of [
     ["We require a CV and a covering letter.", "both"],

@@ -99,7 +99,6 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 const screening = /^(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) (?:to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)|(?:when|for) (?:screening|shortlisting|sifting)(?: and every application will be read by (?:\w+ ){0,4}(?:team|panel|staff))?)$/;
 const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?))\b/g;
 const toolMentions = new RegExp(automated, "g");
-const ownWork = /\b(?:human[- ]written|work must be (?:your|their) own|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant)|write (?:it|this) yourself)\b/;
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
 const drafting = /\b(?:compos(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|prepar(?:e|ing)|generat(?:e|ing)) (?:the )?(?:it|them|either|yours|former|latter|both|text|content|documents?)\b/;
 const allowedHelp = /^you (?:can|may|are welcome to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:edit|improve|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|your application)(?: if that's helpful)?$/;
@@ -122,15 +121,22 @@ function limitedToInterviewOrTest(s: string) {
   return /^(?:please |you )?(?:DONOT use|(?:won't|will not) be allowed to use|no) (?:generative )?ai(?: tools?)?(?: (?:is|are) permitted)?$/.test(rest);
 }
 
+// A personal declaration, ban on delegation or originality requirement
+// can apply to generated drafts even if it never names a tool.
+function personalWork(s: string) {
+  if (/\b(?:human[- ]written|human authorship|sole author|original work by the applicant|(?:your|their|my|applicant's) own (?:work|words)|(?:work(?: submitted)?|wording) must be (?:your|their) own)\b/.test(s)) return true;
+  if (/\b(?:written|drafted|prepared|completed|produced) (?:entirely |solely )?(?:by (?:you|the applicant)|on your behalf)\b/.test(s)
+    || /\b(?:write|wrote|written|drafted|prepared|completed) .{0,55}\b(?:myself|yourself)\b/.test(s)) return true;
+  if (/\b(?:without assistance|no (?:help|assistance) from (?:others|third parties)|received no (?:assistance|help))\b/.test(s)) return true;
+  if (restriction.test(s) && /\b(?:(?:outside|external|third[- ]party) (?:help|assistance)|(?:help|assistance) from (?:a )?third party|(?:someone else|another person) (?:to )?(?:complete|write|draft|prepare)|ghostwriters?|(?:written|drafted|prepared) for you by)\b/.test(s)) return true;
+  if (!submissionText.test(s) && !/\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s)) return false;
+  return /\b(?:unaided|unassisted|without (?:any )?(?:assistance|help)|(?:outside|external|third[- ]party|no) (?:assistance|help)|must be (?:yours|(?:entirely )?(?:your|their) own)|entirely my own|(?:write|draft|prepare) .{1,50} yourself)\b/.test(s)
+    || /\b(?:machine[- ]generated|automatically generated|generated (?:responses?|answers?|content)|tools? to (?:generate|write|draft|prepare))\b/.test(s);
+}
+
 export function writingRule(s: string, previous = ""): Constraint | undefined {
   if (coaching.test(s)) return;
-  if (ownWork.test(s)) return "authorship";
-  if (/\b(?:wrote|written|prepared|drafted) .{0,55}\bmyself\b|\b(?:written|prepared|produced|drafted) on your behalf\b/.test(s)) return "authorship";
-  if (/\b(?:sole author|(?:wording|work(?: submitted)?) must be (?:your|their) own|original work by the applicant|no (?:help|assistance) from (?:others|third parties))\b/.test(s)) return "authorship";
-  if (/\b(?:unaided|unassisted|without (?:any |outside |external )?(?:assistance|help)|machine[- ]generated|automatically generated)\b/.test(s)
-    && (submissionText.test(s) || /\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s))) return "authorship";
-  if (submissionText.test(s) && /\b(?:must be (?:yours|(?:your|their) own)|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external|no) (?:assistance|help))\b/.test(s)) return "authorship";
-  if (/\b(?:written|drafted|prepared) for you by\b/.test(s) && restriction.test(s)) return "authorship";
+  if (personalWork(s)) return "authorship";
   const refersBack = /\buse (?:it|them|these) to (?:apply|prepare|write|draft|compose|complete)\b/.test(s) && automated.test(previous);
   if ((!automated.test(s) && !refersBack) || limitedToInterviewOrTest(s) || allowedHelp.test(s)) return;
   if (/^our (?:editorial|company) (?:code|policy) (?:does not allow|prohibits) (?:the use of )?(?:generative )?ai to (?:write|produce) (?:articles|news stories|reports)$/.test(s)) return;
@@ -143,7 +149,7 @@ export function writingRule(s: string, previous = ""): Constraint | undefined {
   if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|(?:tell|inform|notify) us|must be (?:acknowledged|reported)|not permitted|disallow\w*|unacceptable|discarded|exclusion|withdrawn|breach|against (?:our|the) (?:recruitment )?(?:rules?|policy))\b/.test(s)) return "authorship";
   if (/\b(?:acknowledge|identify|state|specify|report|say|indicate|explain|describe|list|confirm)\b/.test(s) &&
       /\b(?:use[ds]?|using|generated|assistance|help)\b/.test(s)) return "authorship";
-  const context = s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, "");
+  const context = s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) (?:ai )?experience)\b/g, "");
   if (!restriction.test(context)) return;
   if (unaidedTask.test(context)) return;
   const remaining = context.replace(employerUse, "");
