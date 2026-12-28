@@ -3,7 +3,7 @@ import { applicantPrefix, background, boardRoute, completeIntroduction, deadline
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
 const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|(?:(?:applying|applications) )?for (?:this|the) (?:job|role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
-const requestVerb = /^(?:SEND(?: us| in| through)?|drop us|(?:apply(?: here| below| now| online)?|applications are welcome)(?: directly)?(?: HERE)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|you(?:'ll| will) need|(?:the )?documents we (?:need|require) are|(?:apply(?: here)?|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
+const requestVerb = /^(?:SEND(?: us| in| through)?|drop us|(?:apply(?: here| below| now| online)?(?: today)?|applications are welcome)(?: directly)?(?: HERE)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|we(?:'d| would) like|you(?:'ll| will) need|(?:the )?documents we (?:need|require) are|(?:apply(?: here)?|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
 
 function instructionText(action: string) {
   return boardRoute(action).replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
@@ -19,7 +19,7 @@ function instructionText(action: string) {
     .replace(/^applications (?:should|must) comprise /, "SEND ")
     .replace(applicantPrefix, "").replace(/^(?:please |simply |also (?=SEND ))/, "")
     .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
-    .replace(/^DONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage| or a letter with it)?$/, "DONOT SEND LETTER")
+    .replace(/\bDONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage| or a letter with it| or LETTER)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
     .replace(requestVerb, "ASK ")
@@ -112,12 +112,13 @@ function direction(raw: string) {
 
   // A complete CV demand can precede an independent letter instruction.
   // A bare "CV and ..." can share a predicate, so it must stay intact.
-  const letter = s.replace(/^(?:ASK CV|CV (?:is )?required) (?:and |but |- )?(?:please )?/, "");
+  const letter = s.replace(/^(?:ASK CV|CV (?:is )?required|CV only) (?:and |but |- )?(?:please |ask that you )?/, "");
   if (letter !== s && /^(?:we )?(?:will not|DONOT) /.test(letter) && rejectedObject(letter) === "LETTER") return "refused";
   if (/^if you see (?:a )?(?:box|field) for LETTER (?:please )?leave it (?:blank|empty)$/.test(letter)
     || /^(?:no LETTER|(?:omit|skip|leave out|DONOT SEND) LETTER(?: with CV| section)?|refrain from (?:including|sending|attaching) LETTER|leave LETTER(?: section| box)? (?:blank|empty))$/.test(letter)
     || /^LETTER (?:is |are )?not permitted$/.test(letter)
     || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application| to applications)?$/.test(letter)) return "refused";
+  if (s.startsWith("CV only ")) return "unclear";
   if (/^(?:we (?:can )?accept )?CV with or without LETTER(?: (?:is|are) accepted)?$/.test(s)
     || /^(?:(?:there is|there's) no need for LETTER|we (?:also )?accept LETTER (?:if|should) you wish(?: to SEND one)?|we DONOT require LETTER(?: or references)? at this (?:point|stage))$/.test(s)
     || /^(?:you )?can apply with CV alone or SEND LETTER$/.test(s)
@@ -144,6 +145,10 @@ function writingHint(sentence: string, raw: string) {
   // the preceding list does not make the application statement optional.
   const prompt = raw.split(/\bhow to apply /).at(-1)!;
   const text = prompt.replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
+  if (/\beither LETTER or (?!LETTER\b)/.test(text) || /^you(?:'re| are) welcome to SEND LETTER\b/.test(text)) return false;
+  // A closing date ends the list. A later "no calls" concerns the
+  // contact method, even when the page has lost every line break.
+  if ((prompt !== raw || /^how to apply\b/.test(sentence)) && /^(?:CV and LETTER|LETTER and CV)(?: closing date\b|$)/.test(text)) return true;
   // Rejecting applicants who omit the pair is evidence of a writing
   // request in either order. Keep the full instruction for manual review.
   const letter = text.replace(/\b(?:CV and LETTER|LETTER and CV)\b/, "LETTER");
@@ -217,6 +222,11 @@ function directRefusal(raw: string, lead: string) {
   const before = lead.replace(/(?:^| )please$/, "");
   const notice = before.replace(connector, "");
   if (excludesOtherRoute(notice)) return true;
+  // A title may precede the first demand on a flattened page. Do not
+  // generalise a CV request for a group to everyone who sees the advert.
+  const title = notice.replace(/ (?:applications CV only|SEND(?: us)? CV)$/, "");
+  if (before !== lead && title !== notice && title.length <= 100 &&
+    !/\b(?:if|for|unless|when|only|from|internal|external|existing|returning|new|staff|applicants?|agencies|candidates?|applications?|CV|LETTER|SEND|DONOT)\b/.test(title)) return true;
   // Removing a general addressee leaves qualifiers like “many”,
   // “internal” and “in case” intact. They cannot stand on their own.
   const context = before.replace(recipient, "").replace(connector, "");
@@ -233,6 +243,7 @@ function directRefusal(raw: string, lead: string) {
 
 function separateRefusal(action: string, raw: string, source: string) {
   if (/^we (?:only accept|accept only) CV$/.test(action)) return true;
+  if (/^(?:a note for applicants - )?we (?:DONOT|will not) accept (?:CV or LETTER|LETTER or CV)(?: in place of (?:our|the) (?:application )?form)?$/.test(raw)) return true;
   if (/^DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(raw)) return true;
   const list = raw.replace(/\b(?:a |the )?(?:portfolios?|references?|(?:writing )?samples?|(?:write )?STATEMENT)\b/g, "OTHER");
   if (/^DONOT SEND (?:LETTER or OTHER|OTHER or LETTER)$/.test(list)) return true;
@@ -255,7 +266,7 @@ function separateRefusal(action: string, raw: string, source: string) {
   if (/^CV (?:only|alone)(?: please)?$/.test(next)) return true;
   const rest = next.replace(/^and /, "");
   if (/^CV\b/.test(rest)) return background(rest) || /^CV (?:is|are|must|should|will)\b/.test(rest);
-  if (ban[0].startsWith("DONOT") && (/^(?:to (?:your|this|the) application|at this stage|(?:or )?references)$/.test(rest)
+  if (ban[0].startsWith("DONOT") && (/^(?:to (?:your|this|the) application|at this stage|(?:or )?references|or LETTER)$/.test(rest)
     || /^(?:as|because) we (?:DONOT|will not|won't) (?:read|consider|accept|review) (?:it|them)$/.test(rest))) return true;
   return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will|can expect)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
 }

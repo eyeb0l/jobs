@@ -178,6 +178,23 @@ test("the object of a refusal matters as much as the verb", () => {
   }
 });
 
+test("an explicit application heading retains evidence on a flattened page without granting a submission", () => {
+  for (const [text, request, refusal] of [
+    ["Kitchen porter | Full time HOW TO APPLY CV and covering letter Closing date Monday No calls please", true, false],
+    ["Kitchen porter | Full time APPLICATIONS CV only Please do not send a covering letter No calls please", false, true],
+    ["Temporary driver £14.60 an hour Send your CV but please don’t include a cover note or cover letter", false, true],
+    ["A note for applicants – we cannot accept a CV or covering letter in place of the application form", false, true],
+    ["Internal applications: CV only, please do not send a covering letter", false, false],
+    ["A note for agencies – we cannot accept a CV or covering letter", false, false],
+    ["How to apply: CV and cover letter only if you are a returning employee", false, false],
+  ] as const) {
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, "review", text);
+    assert.equal(plan.requested, request, text);
+    assert.equal(plan.letterRefused, refusal, text);
+  }
+});
+
 test("a statement and a letter retain separate evidence when the board loses punctuation", () => {
   for (const separator of [". ", ", but ", " and ", "\n• ", " "]) {
     for (const ban of ["Do not attach a cover letter", "We do not accept covering letters"]) {
@@ -312,6 +329,10 @@ test("a request to address a topic or write a statement is visible without autho
     ["Use the form to write a statement in support of your application.", true],
     ["Attach a CV and write a short letter to the selection panel.", true],
     ["No covering letters will be accepted. Complete a supporting statement in the box instead.", true],
+    ["Please send either a cover letter or a video introduction.", false],
+    ["You’re welcome to include a cover note if there’s anything else you’d like us to know.", false],
+    ["We’d like your CV and a few lines about your availability.", true],
+    ["Instead attach a separate statement of no more than 200 words.", true],
     ["CVs, cover letters and portfolios will not be considered.", false],
     ["Apply with a covering letter for this post with optional overtime.", true],
     ["Include a covering letter for the optional scheme.", false],
@@ -810,6 +831,10 @@ test("an invitation, a refusal and a reminder have different effects on a named 
     ["The only document we accept is your CV.", "cv"],
     ["Cover letters must be omitted from all applications.", "cv"],
     ["No covering letters will be accepted.", "cv"],
+    ["Please send a CV but do not attach a cover letter or covering note.", "cv"],
+    ["We need your CV and ask that you don’t send us a covering letter.", "cv"],
+    ["CV only, please omit the covering letter.", "cv"],
+    ["We would like your CV and a covering letter.", "both"],
     ["There is no need for a cover letter.", "either"],
     ["CVs with or without a covering letter are accepted.", "either"],
     ["No covering letters will be accepted by email.", "review"],
