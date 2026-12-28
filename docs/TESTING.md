@@ -61,6 +61,8 @@ E2E_PORT=3279 E2E_ARTIFACT_DIR=artifacts/selection-capture pnpm test:e2e --proje
 
 Playwright starts the server, waits for `/api/health`, and stops its own server after the run. Artifacts for that command go to `artifacts/selection-capture/`, with popup screenshots in its `screens/` subdirectory. The capture-only regression can also run independently with `--grep 'selection identity'`.
 
+Check saved selections in the visible **The advert** region. The collapsed CV evidence panel and edit form can contain copies of the same text.
+
 ### NIJobs and NIJobFinder auto-apply (no spend)
 
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
