@@ -241,10 +241,16 @@ export function precedesInstruction(s: string, please: boolean) {
   if (please && beforePlease(s)) return true;
   // Advice and duties can introduce a condition or observation rather
   // than a new instruction, e.g. “you will find students do not ...”.
-  if (/\b(?:who|whose|where|which|that|why|because|when)\b| or$|\b(?:and|or|but|if) you$/.test(s)) return false;
+  if (/\b(?:who|whose|where|which|that|why|because|when)\b| or$|\bif you$/.test(s)) return false;
   if (!please && /\b(?:as|since|while|whereas|many|most|some)\b/.test(s)) return false;
   if (!please && /^you(?: will|'ll) (?:also )?(?:find|notice|observe|see|hear|learn|discover)\b/.test(s)) return false;
   if (/^please let us know if /.test(s)) return / (?:adjustments?|accommodations?|support)$/.test(s);
+  // Until the notice says whom to contact, “cannot provide a letter”
+  // can still be part of the applicant's condition.
+  if (/^if you need this advert\b/.test(s)) {
+    const condition = s.split(/\bif\b/).at(-1)!;
+    return /\b(?:(?:contact|call|phone|ring|e-?mail|ask) (?:us|the|hr|ADDRESS|\d+)|let us know)\b/.test(condition);
+  }
   if (/\bif\b/.test(s) && !/^if | if we offer you the (?:job|post)$/.test(s)) return false;
   if (/^(?:essential |desirable )?(?:experience|knowledge|ability to)\b/.test(s)) {
     return / (?:essential|desirable|required)$|^(?:essential|desirable) |^experience \w+ing \w+$/.test(s);

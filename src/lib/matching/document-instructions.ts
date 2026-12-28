@@ -148,6 +148,18 @@ function writingHint(sentence: string, raw: string) {
   });
 }
 
+// A rule for one group may leave another applicant's plain “letter”
+// unaccounted for. Only use this to retain an existing assessment.
+export function possibleLetter(action: string) {
+  if (!action.includes("letter")) return false;
+  return action.split(/\b(?:LETTER|STATEMENT|EMAIL)\b/).some(part => {
+    const text = part.replace(/\b(?:an?|your|their) (?:(?:brief|short|tailored|introductory|supporting|\w+[ -]page) )?letter\b(?! (?:of|from)\b)/, "LETTER");
+    if (text === part || /\b(?:we(?:'ll| will)?|you will|be able to) (?:SEND|write) LETTER\b/.test(text)) return false;
+    return writingHint(part, instructionText(text))
+      || /\b(?:must|should) (?:also )?write LETTER\b|\bLETTER (?:to [^,]+ )?is (?:also )?(?:needed|required)$/.test(text);
+  });
+}
+
 // A job can involve forwarding other people's CVs or sending letters to
 // clients. Limit this distinction to hints on an already unresolved clause.
 // It must never remove a hold or grant permission to attach a document.
@@ -184,12 +196,16 @@ function directRefusal(raw: string, lead: string) {
   return completeIntroduction(context) || precedesInstruction(notice, please);
 }
 
-function separateRefusal(action: string, raw: string) {
+function separateRefusal(action: string, raw: string, source: string) {
   if (/^(?:please )?DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(action)) return true;
   if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
   const ban = /(?:^|(?<=\bplease ))SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
-  if (!directRefusal(raw, action.slice(0, ban.index).trimEnd())) return false;
+  const lead = action.slice(0, ban.index).trimEnd();
+  // “We … so cannot supply” and “we … so do not send” both become
+  // DONOT SEND. Only the former describes the employer's inability.
+  if (lead.startsWith("we ") && lead.endsWith(" so") && /\bso (?:cannot|can't)\b/.test(source)) return false;
+  if (!directRefusal(raw, lead)) return false;
   // "Letter, CV only" excludes a letter. "Letter and CV only" limits the
   // pair, unless the CV starts a new instruction with its own predicate.
   const next = action.slice(ban.index + ban[0].length).replace(/^,? /, "");
@@ -201,12 +217,12 @@ function separateRefusal(action: string, raw: string) {
   return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will|can expect)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
 }
 
-export function instruction(sentence: string, action: string) {
+export function instruction(sentence: string, action: string, source: string) {
   const raw = instructionText(action);
   const rule = direction(raw);
   const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
   const unresolved = rule === "unclear" && !workLetter(action);
   const suggested = unresolved && writing && writingHint(sentence, raw);
-  const refused = unresolved && separateRefusal(action, raw);
+  const refused = unresolved && separateRefusal(action, raw, source);
   return { rule, writing, suggested, refused };
 }

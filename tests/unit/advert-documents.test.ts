@@ -21,7 +21,20 @@ test("the advert and the inspected field must agree on every attachment", () => 
     assert.deepEqual(fields.map(field => chooseDocuments(plan, field)), choices, text);
   }
   assert.deepEqual(advertDocuments("Do not attach a cover letter.", true), { requested: false, letterRefused: true, packets: "cv" });
+  assert.equal(advertDocuments("Applicants must upload a CV so cannot attach a cover letter.").packets, "review");
   assert.deepEqual(advertDocuments("See instructions.", true), { requested: true, letterRefused: false, packets: "review", reason: "assessment" });
+  for (const notice of [
+    "You must be able to draft letters and emails to clients.",
+    "Please attach two reference letters.",
+    "We require a letter from your referee.",
+    "We will send a letter if your application is successful.",
+    "Do not attach a letter.",
+    "A letter is not required.",
+    "You will send a letter to the client.",
+    "You may submit a letter.",
+  ]) {
+    assert.equal(advertDocuments("A cover letter is optional. " + notice, true).requested, false, notice);
+  }
   for (const heading of ["Location: Belfast", "Job title: Data Analyst"]) {
     const text = heading + "\nPlease send your CV only.";
     const plan = advertDocuments(text, true);
@@ -38,11 +51,30 @@ test("the advert and the inspected field must agree on every attachment", () => 
     "If you have applied before, please send your CV only. New applicants should also send a letter to the manager.",
     "Job title: Analyst\nReturning applicants, please send your CV only.",
     "Job title: Analyst\nGraduates please send your CV only. Others should also send a letter to the manager.",
+    "Internal candidates should not send a cover letter. External candidates should also send a one-page letter saying why they want the job.",
+    "If you already work for us, please do not send a cover letter. Everyone else must also send a letter saying why they want the job.",
+    "Existing staff do not need a cover letter. New applicants should also send a letter to the manager.",
+    "Existing staff do not need a cover letter. Others should submit an introductory letter.",
+    "Internal applicants do not need a cover letter. New applicants must provide a supporting letter.",
+    "Please submit a tailored letter, not a generic cover letter.",
   ]) {
     const plan = advertDocuments(text, true);
     assert.equal(plan.requested, true, text);
     assert.equal(plan.packets, "review", text);
     assert.equal(plan.letterRefused, false, text);
+  }
+});
+
+test("a separate upload changes the scope of a CV content rule but cannot cancel a general ban", () => {
+  const cv = "Your CV should not include a cover letter.";
+  const upload = "Upload the cover letter separately.";
+  assert.equal(advertDocuments(cv).letterRefused, true);
+  for (const text of [cv + " " + upload, upload + " " + cv]) {
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, "review", text);
+    assert.equal(plan.requested, true, text);
+    assert.equal(plan.letterRefused, false, text);
+    assert.equal(advertDocuments(text + " Do not send a cover letter.").letterRefused, true, text);
   }
 });
 
@@ -378,6 +410,7 @@ test("an authorship restriction takes priority even beside a qualification or an
   for (const sentence of [
     "No prior experience required but AI-generated answers are not permitted.",
     "Use of AI will invalidate your application.",
+    "AI can introduce errors so cannot be used to prepare a CV.",
     "Do not use AI when applying or during the interview.",
     "Do not use AI during the interview or when drafting your message.",
     "Do not use AI during the test or for any written materials.",

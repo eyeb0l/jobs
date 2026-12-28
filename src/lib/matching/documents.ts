@@ -1,4 +1,4 @@
-import { excludesOtherRoute, instruction } from "./document-instructions";
+import { excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
 import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
@@ -58,7 +58,7 @@ function clauses(description: string) {
   for (const end of description.matchAll(boundary)) {
     const raw = advertText(description.slice(start, end.index));
     const after = end.index + end[0].length;
-    if (raw) result.push({ start, end: after, sentence: documentsIn(raw) });
+    if (raw) result.push({ start, end: after, source: raw, sentence: documentsIn(raw) });
     start = after;
   }
   return result;
@@ -69,8 +69,11 @@ function clauses(description: string) {
 function read(description: string) {
   const parts = clauses(description);
   const hasDocument = parts.some(part => namedDocument.test(part.sentence));
+  const separateUpload = parts.some(({ sentence }) =>
+    /^(?:please |you (?:must|should) )?(?:send|submit|attach|upload) LETTER (?:separately|as a separate (?:file|attachment|document))$/.test(sentence));
   const rules = new Map<Signal, number>();
   let overridesAssessment = false;
+  let unclassifiedLetter = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence || processedByEmployer(sentence)) continue;
@@ -86,7 +89,7 @@ function read(description: string) {
     // A background mention explains the document, not every other action
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
-      const { rule, writing, suggested, refused } = instruction(sentence, action);
+      const { rule, writing, suggested, refused } = instruction(sentence, action, part.source);
       // A heading can run into a CV-only instruction. A condition or
       // addressee can leave a genuine request for other applicants.
       overridesAssessment ||= writing || (
@@ -94,13 +97,17 @@ function read(description: string) {
         && !/\b(?:if|unless|for|internal|external|current|existing|returning|staff|applicants?|candidates?)\b/.test(action)
       );
       if (suggested) record("writing");
-      if (refused) record("refused");
+      // A separate upload explains a restriction inside the CV. A ban
+      // on the whole application still takes precedence.
+      if (refused && !(separateUpload && sentence === "CV DONOT include LETTER")) record("refused");
       record(rule);
       if (rule !== "unclear") continue;
     }
-    record(otherConstraint(sentence, hasDocument, action));
+    const constraint = otherConstraint(sentence, hasDocument, action);
+    if (constraint && possibleLetter(action)) unclassifiedLetter = true;
+    record(constraint);
   }
-  return { rules, overridesAssessment, parts };
+  return { rules, overridesAssessment: overridesAssessment && !unclassifiedLetter, parts };
 }
 
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {
