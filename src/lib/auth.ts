@@ -94,7 +94,7 @@ export async function hasValidSession(): Promise<boolean> {
   return true;
 }
 
-/** Call at the top of every protected page, server action and route handler. */
+/** Call at the top of every protected page and Server Action. */
 export async function requireAuth() {
   if (!(await hasValidSession())) redirect(isSetUp() ? "/login" : "/setup");
 }

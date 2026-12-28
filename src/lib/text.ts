@@ -48,10 +48,6 @@ export function tokens(s: string): string[] {
   return (s.toLowerCase().match(/[a-z0-9][a-z0-9+#.\-/]*[a-z0-9+#]|[a-z0-9]/g) ?? []).filter((t) => !STOP.has(t));
 }
 
-export function truncate(s: string, n: number): string {
-  return s.length <= n ? s : s.slice(0, n - 1).trimEnd() + "…";
-}
-
 /** Empty amounts are optional. Invalid entries must not silently clear a saved preference. */
 export function parseSalary(value: string): number | null {
   if (!value.trim()) return null;

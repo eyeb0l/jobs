@@ -30,7 +30,7 @@ export function jobSearch(params: SearchParams) {
 
 export type JobSearch = ReturnType<typeof jobSearch>;
 
-export function jobsHref(search: Partial<JobSearch> = {}) {
+export function jobsHref(search: Partial<JobSearch>) {
   const query = new URLSearchParams();
   if (search.view && search.view !== "new") query.set("view", search.view);
   if (search.q) query.set("q", search.q);

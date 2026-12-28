@@ -311,7 +311,3 @@ export function cleanupStaleRuns() {
   run(`UPDATE bulk_apply_items SET status = 'interrupted', error = 'Jobs restarted before this CV was written.', finished_at = ?
     WHERE status IN ('queued', 'running')`, now());
 }
-
-export function hasAnyRun(): boolean {
-  return !!get("SELECT 1 AS x FROM fetch_runs LIMIT 1");
-}

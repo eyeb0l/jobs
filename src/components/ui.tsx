@@ -93,7 +93,7 @@ export function Badge({ tone = "neutral", children, className, title }: { tone?:
   );
 }
 
-export function scoreTone(score: number | null): Tone {
+function scoreTone(score: number | null): Tone {
   if (score === null) return "outline";
   if (score >= 70) return "good";
   if (score >= 50) return "accent";

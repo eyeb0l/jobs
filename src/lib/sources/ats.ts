@@ -46,7 +46,7 @@ interface LeverJob {
   text: string;
   hostedUrl: string;
   applyUrl?: string;
-  categories?: { location?: string; commitment?: string; team?: string; allLocations?: string[] };
+  categories?: { location?: string; commitment?: string; allLocations?: string[] };
   workplaceType?: string;
   country?: string;
   descriptionPlain?: string;

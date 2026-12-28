@@ -12,7 +12,6 @@ const MAX_BYTES = 2 * 1024 * 1024;
 
 export const OPTIONS = preflight;
 
-/** Saves the job advert captured from the page you're viewing. */
 export async function POST(req: Request) {
   const token = requireToken(req);
   if (token instanceof Response) return token;
