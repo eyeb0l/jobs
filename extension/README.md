@@ -27,7 +27,9 @@ Equal-opportunities and monitoring questions, date and place of birth, convictio
 
 ## Auto-apply
 
-Auto-apply needs extension 1.5.2 or later with the matching Jobs app. Older versions pause until you update. The extension checks the visible advert against the saved text on both sites. A missing description, disagreement with the structured listing or a change to the cover letter field stops the attempt. Submission has been tested on simulated forms only.
+Auto-apply needs extension 1.5.2 or later with the matching Jobs app. If you update only one of the two, checks pause until the other is updated. The extension checks the visible advert against the saved text on both sites. A missing description, disagreement with the structured listing or a change to the cover letter field stops the attempt. Submission has been tested on simulated forms only.
+
+If Jobs reports incomplete text, open **Edit details**, replace it with the full advert and confirm it is complete. Reassess after saving. Adverts longer than 40,000 characters need manual review. Check any highlighted instructions before writing, especially restrictions on outside help. A separate statement, a ban on letters on a form that requires one, or other conflicting requirements can also stop an application.
 
 1. Download the updated extension in **Settings → Browser extension**. If you already use it, replace the files in your unpacked folder and press **Reload** on its card in `chrome://extensions`. Connect a browser with form filling enabled.
 2. Save the full advert to Jobs. Get a full fit assessment, reassessing older jobs if prompted. Jobs looks at saved vacancies only and skips jobs already in your tracker.

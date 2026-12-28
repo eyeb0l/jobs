@@ -65,15 +65,17 @@ Check saved selections in the visible **The advert** region. The collapsed CV ev
 
 ### NIJobs and NIJobFinder auto-apply (no spend)
 
-Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/advert-documents.test.ts`. Run the queue and bulk-pack tests below for saved assessments, incomplete descriptions, attachment changes and final permission. The browser flow checks the manual-review warning on the job and in the bulk pack.
+Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/advert-documents.test.ts`. When adding a rule, pair it with a similar advert that needs a different decision. Try both orders of conflicting instructions and check that folding bullets into spaces leaves the result unchanged. Check the writing hint separately from the files allowed on the form.
 
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
 
 ```sh
-node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts tests/unit/bulk-apply.test.ts
+node --conditions=react-server --import tsx --test tests/unit/{advert-documents,auto-apply,bulk-apply,capture,preparation}.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
-E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review'
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --workers=1 --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review|a clipped advert|bulk apply:'
 ```
+
+Check the job and pack warnings in `artifacts/nijobs/screens` and the browser health files. The tests cover replacing a clipped advert, following highlighted instructions, holding restricted drafts, stale application forms, a change during ZIP rendering and both sites’ final document checks. Run the full mock suite for changes spanning capture, drafting and submission.
 
 For just the duplicate review after the build, leave auto-apply off and run
 
