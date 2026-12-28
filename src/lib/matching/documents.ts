@@ -34,16 +34,10 @@ export function documentWarning(plan: AdvertDocuments) {
     : "Check the advert’s document instructions before applying.";
 }
 
-// A list of pay and working conditions may end with the application step.
-// Discard only whole, independent items. A trailing or leading condition
-// remains joined to the instruction so it cannot grant permission.
-const roleItem = /^(?:requirements|benefits|about the role|(?:full|paid|on-the-job) training|(?:part|full)[ -]time|(?:flexible|weekend|evening|shift) (?:hours|work|shifts)|\d+ hours(?: per week)?)$/;
-function listInstruction(raw: string, sentence: string) {
-  if (!raw.includes("•")) return sentence;
-  const items = raw.split("•").map(t => t.trim()).filter(Boolean);
-  if (items.length < 2 || !items.slice(0, -1).every(t => roleItem.test(t))) return sentence;
-  return documentsIn(items.at(-1)!);
-}
+// Structured and visible pages can express the same list with bullets,
+// line breaks or spaces. Discard only recognised job attributes at the
+// start of a sentence. Keep any condition attached to its object.
+const rolePrefix = /^(?:(?:requirements|benefits|about the role|(?:full|paid|on-the-job) training|(?:part|full)[ -]time|(?:flexible|weekend|evening|shift) (?:hours|work|shifts)|\d+ hours(?: per week)?) )+/;
 
 type Signal = ReturnType<typeof instruction>["rule"] | Constraint;
 const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
@@ -57,7 +51,7 @@ function clauses(description: string) {
   for (const end of description.matchAll(boundary)) {
     const raw = advertText(description.slice(start, end.index));
     const after = end.index + end[0].length;
-    if (raw) result.push({ start, end: after, raw, sentence: documentsIn(raw) });
+    if (raw) result.push({ start, end: after, sentence: documentsIn(raw) });
     start = after;
   }
   return result;
@@ -72,7 +66,7 @@ function read(description: string) {
   let named = false;
   let suggestion = false;
   for (const [index, part] of parts.entries()) {
-    const sentence = hasDocument ? listInstruction(part.raw, part.sentence) : part.sentence;
+    const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence) continue;
     const action = sentence.replace(submissionVerbs, "SEND");
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
@@ -92,17 +86,6 @@ function read(description: string) {
       if (rule !== "unclear") continue;
     }
     record(otherConstraint(sentence, hasDocument, action));
-    // A break or heading can introduce a separate demand. Read the whole
-    // sentence first. Fragments may add restrictions but never permission.
-    if (part.raw.includes("•") || part.raw.includes(": ") || part.raw.includes(" - ")) {
-      for (const fragment of part.raw.split(/•|: | - /)) {
-        if (!/\S \S/.test(fragment)) continue;
-        const item = documentsIn(fragment);
-        if (item !== sentence && !namedDocument.test(item)) {
-          record(otherConstraint(item, hasDocument));
-        }
-      }
-    }
   }
   return { rules, named, suggestion, parts };
 }

@@ -1,3 +1,5 @@
+import { advertWords } from "../text";
+
 // Whitespace wraps inside instructions. Keep conditions, subjects and
 // negations attached to their objects until the full clause is understood.
 export function advertText(description: string) {
@@ -6,13 +8,13 @@ export function advertText(description: string) {
     s = s.normalize("NFKD").replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
       .replace(/[’‘]/g, "'").replace(/[‐‑–—]/g, "-").replace(/[▪●]/g, "•");
   }
-  s = s.toLowerCase().replace(/\n\s*/g, "•").replace(/\s{2,}|[^\S ]/g, " ").trim();
+  s = advertWords(s);
   if (s.includes("@")) s = s.replace(/\b[\w.%+-]{1,64}@[\w.-]{1,250}\.[a-z]{2,63}\b/g, "ADDRESS");
   return s.replace(/\bc\.v\.(?:'s|s)?(?=\W|$)/g, "CV");
 }
 
 export function documentsIn(text: string) {
-  const sentence = (text.includes("•") ? text.replace(/[ •]+/g, " ") : text).trim()
+  const sentence = text.trim()
     .replace(/\b(?:do not|don't|must not|mustn't|should not|shouldn't|cannot|can't)\b/g, "DONOT");
   if (!/\b(?:CV|cv|curricul|resum|cover|letter|statement)/.test(sentence)) return sentence;
   return sentence
@@ -39,8 +41,9 @@ export const deadline = / (?:by|before) (?:(?:(?:12 )?noon|midday|\d{1,2}(?::\d\
 
 // These instructions matter even in a sentence with no document name.
 const response = /\b(?:write|answer|say|explain|describe|outline|tell us|set out|state|specify|indicate|detail|list|confirm|let us know|give us|give details|mention)\b/;
+const responseObject = new RegExp(response.source + " (?:how|why|when|which|whether|your|details of|the earliest|the names?)\\b");
 const subject = /\b(?:us|your|their|details of|a (?:paragraph|note|letter|summary)|(?:why|how|what|whether|when|date) (?:you|they)|criteria|suitability|salary|availability|notice period|(?:brief|short|written) (?:account|summary|answer|response)|(?:the|these|our|following|screening|application) questions?)\b/;
-const material = /\b(?:documents?|files?|attachments?|forms?(?! of\b)|application packs?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of|(?:written|signed) (?:permission|consent|confirmation|declarations?)|(?:copies|a (?:scan|copy)) of|(?:written|personal|short|brief) (?:answers?|responses?|introductions?|notes?|summar(?:y|ies))|(?:following|screening) questions?|salary expectations?)\b/;
+const material = /\b(?:documents?|files?|attachments?|forms?(?! of\b)|application packs?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of|(?:written|signed) (?:permission|consent|confirmation)|declarations?|(?:copies|a (?:scan|copy)) of|(?:written|personal|short|brief) (?:answers?|responses?|introductions?|notes?|summar(?:y|ies))|(?:following|screening) questions?|salary expectations?)\b/;
 const delivery = /\b(?:e-?mail|by (?:post|phone)|in person|address|portal|web ?site|link|directly|via|through|elsewhere|(?:careers|recruitment) (?:site|page|platform|system)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
 const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ignor\w*|instead|never|won't|refus\w*|only|forbidden|prohibited|banned|avoid|barred|discourag\w*)\b/;
@@ -52,7 +55,7 @@ const automated = /\b(?:ai|artificial intelligence|chatgpt|chatbots?|automated|l
 // Pronouns can carry a condition into the next sentence. "One" as a
 // determiner (one Saturday, one year) does not refer back to a document.
 function followUp(s: string, obligation: boolean) {
-  if (/^(?:unless|except|only if|only for|(?:but )?(?:mandatory|required|compulsory|optional|prohibited|not accepted) (?:if|for|unless|when)|nothing else)\b|\b(?:it|one|them) (?:if|unless)\b/.test(s)) return true;
+  if (/\b(?:unless you|except|only if you are)\b|^(?:unless|only if|only for|(?:but )?(?:mandatory|required|compulsory|optional|prohibited|not accepted) (?:if|for|unless|when)|nothing else)\b|\b(?:it|one|them) (?:if|unless)\b/.test(s)) return true;
   if (/^(?:start|begin|end|finish|sign|date|write|limit|keep|put|mark|label|address|combine) (?:yours|both|them|it|this)\b/.test(s)) return true;
   if (!obligation) return false;
   return /\b(?:one(?![- ](?:of|other|full|years?|months?|weeks?|days?|weekends?|hours?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b)|them|theirs|others (?:must|should|have to)|other (?:applicants|candidates)|do so|everyone else)\b/.test(s.replace(/\b(?:at least|more than|less than|around|every) one (?:scheme|funding|year|day|hour|project|programme|department)\b/g, ""))
@@ -64,13 +67,18 @@ function followUp(s: string, obligation: boolean) {
 export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "response";
 
 function authorship(s: string) {
-  if (/\b(?:human[- ]written|drafted by the applicant|without assistance|(?:your|their) own (?:work|words)|(?:responses?|answers?|applications?) must be (?:your|their) own|write (?:it|this) yourself)\b/.test(s)) return true;
+  if (/\b(?:human[- ]written|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant))\b/.test(s)) return true;
+  if (/\b(?:responses?|answers?|applications?|LETTER|STATEMENT|CV|information supplied)\b/.test(s)
+    && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own)\b/.test(s)) return true;
+  if (/\bwrite (?:it|this) yourself\b/.test(s)) return true;
   if (!automated.test(s)) return false;
   if (/\bduring (?:the |your )?(?:\w+ )?(?:test|interview|assessment)\b/.test(s)
-    && !/\b(?:only|apply|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return false;
-  if (/^(?:experience (?:with|of|using)|working with|familiarity with)\b/.test(s)
-    && !/\b(?:apply|applicants?|applications?|CV|LETTER|STATEMENT|draft|written|submissions?|permitted|allowed|prohibited)\b/.test(s)) return false;
-  return restriction.test(s) || /\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|applicants? must)\b/.test(s);
+    && !/\b(?:only|apply|applying|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return false;
+  if (/^(?:experience (?:with|of|using)|working with|familiarity with) (?:generative )?(?:ai|chatgpt)(?: tools?)? (?:is )?(?:not required|optional|desirable)$/.test(s)) return false;
+  if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|must be (?:acknowledged|reported)|not permitted)\b/.test(s)) return true;
+  // A missing qualification and a ban on using a writing tool have
+  // different objects. Keep any second prohibition in the same clause.
+  return restriction.test(s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, ""));
 }
 
 const consent = /\b(?:agree|acknowledge|confirm|consent|certify|acceptance|declare|accept (?:the|our) terms)\b/;
@@ -88,7 +96,7 @@ function specificResponse(s: string, hasDocument: boolean) {
   if (hasDocument && (fieldRequest.test(s) || /\b(?:in it|it needs to|it should|it must)\b/.test(s))) return true;
   if (/\b(?:when you apply|on applying|at the point of applying)\b/.test(s)) return true;
   if (/^(?:please )?(?:put|enter|write|type|state|list|tell|quote|indicate|specify)\b/.test(s)
-    && (/\b(?:name|ref|job number|subject|details|reference)\b/.test(s) ||
+    && (/\b(?:names?|ref|job number|subject|details|reference)\b/.test(s) ||
         (/\bcode\b/.test(s) && !/^write (?:\w+ )?code (?:that|to|using|for|and)\b/.test(s)))) return true;
   if (detail.test(s) && /\b(?:state[ds]?|supply|give|mention|SEND|must|ask|note|require[ds]?)\b/.test(s)) return true;
   const addressed = s.replace(applicantPrefix, "");
@@ -108,20 +116,23 @@ const role = /^(?:experience (?:with|of|in)|knowledge of|customers|clients|your 
 const later = /^(?:if you (?:are|have been) invited to interview|(?:at|during) (?:the |your )?interview|after (?:an? )?(?:offer|interview)|the (?:successful (?:applicant|candidate)|person appointed)|once we have made (?:an? )?(?:conditional )?offer)\b/;
 const directed = /\b(?:your application|to apply|when applying|to be considered|to us|for (?:this|the) (?:post|position|vacancy)|applying|upload|submit|attach|enclose|accompany|alongside)\b/;
 
-function outsideSubmission(sentence: string) {
+function outsideSubmission(sentence: string, independent: boolean) {
   if (directed.test(sentence)) return false;
   if (/\b(?:invoice|customer|client|month-end|billing|expenses?)\b/.test(sentence)
     && /^(?:send|complete|coordinate|manage|prepare|process)\b/.test(sentence)
     && !/\b(?:you|your|us|must|applicants?|applications?|apply|candidates?)\b/.test(sentence)) return true;
   if (/^if we invite you (?:to (?:meet|attend)|for (?:an? )?interview)\b.{0,60}\bbring\b/.test(sentence)) return true;
-  if (later.test(sentence) && /\b(?:at interview|before (?:starting|teaching)|bring|present|show|interview|prior to)\b/.test(sentence)) return true;
+  if (later.test(sentence) && /\b(?:before (?:starting|teaching)|interview|prior to)\b/.test(sentence)) return true;
   if (/\b(?:present|bring|show) .{1,40} (?:at|to) (?:the )?interview$/.test(sentence)) return true;
   if (/^we(?:'ll| will) (?:ask for|request|check|take up) (?:your |two )?references (?:if we offer you the (?:job|post)|after (?:an )?offer)$/.test(sentence)) return true;
   if (/^references (?:will|are) (?:only )?(?:be )?(?:requested|taken up|checked) (?:after|following) (?:an? )?(?:offer|interview)(?: is made)?$/.test(sentence)) return true;
   // A job duty can share a sentence with a separate applicant request.
+  if (independent) return false;
   if (/\b(?:please|us|now|applicants?|candidates?|must|should|need to|ask you to|require)\b/.test(sentence)) return false;
-  if (/^(?:we|you|our|the team)\b/.test(sentence) && /\b(?:required|mandatory|compulsory|requested|include|ask for)\b/.test(sentence)
-    && material.test(sentence)) return false;
+  if (/\b(?:applications? (?:without|with|from|by|through|on)|no (?:extra |other )?attachments?|only applications|start the letter|in it)\b/.test(sentence)) return false;
+  if (/\b(?:we (?:also )?(?:need|ask for|only consider|DONOT accept)|the panel|no attachments|documents? only)\b/.test(sentence)) return false;
+  if (/\b(?:mandatory|compulsory|requested|requires)\b/.test(sentence) && material.test(sentence)) return false;
+  if (/^(?:we|you|our|the team)\b/.test(sentence) && /\b(?:required|include|ask for)\b/.test(sentence) && material.test(sentence)) return false;
   if (/^you(?: will|'ll) (?:also )?(?:provide|supply|send(?! out\b)|give|include)\b/.test(sentence)) {
     if (/\b(?:(?:to|for) (?:our )?(?:customers?|clients?|patients?)|(?:client|customer) references for|letters (?:setting out|explaining|about) our)\b/.test(sentence)
       && !/\b(?:your|applications?|applying)\b/.test(sentence)) return true;
@@ -134,11 +145,11 @@ function outsideSubmission(sentence: string) {
 }
 
 function requiresRoute(s: string) {
-  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT apply|apply (?:online )?at|redirected to)\b/.test(s)) return true;
+  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?at|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|ring|go|visit) .{0,40}to apply\b/.test(s)) return true;
   if (/^(?:please )?(?:hand|drop|bring|take|post|deliver|e-?mail) (?:this|it|these|them|both|your application)\b/.test(s)) return true;
   if (/\b(?:must|should|required to|need to|please) (?:also )?(?:register|sign up|create an? account|log in|visit|go to)\b/.test(s)) return true;
-  if (/\bADDRESS\b/.test(s) && /\b(?:SEND|apply|application|must|need|should|submission|forward|directly)\b/.test(s)) return true;
+  if (/\bADDRESS\b/.test(s) && /\b(?:SEND|apply|application|must|need|should|submission|forward|directly|e-?mail your)\b/.test(s)) return true;
   return /^(?:please )?e-?mail\b/.test(s) && !/\b(?:questions?|queries|information|enquir(?:y|ies)|informal|discussion)\b/.test(s);
 }
 
@@ -148,7 +159,7 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
   const application = applying.test(s);
   const explicit = /\b(?:must|should|have to|need to|required to|asked to|please|kindly|also) SEND\b/.test(s);
   if (application && /^(?:(?:we(?:'ll)? (?:particularly |also )?(?:welcome|consider) applications|applications are (?:encouraged|welcomed?)) from |due to (?:the|a) (?:high )?(?:number|volume) of applications )/.test(s)
-    && !delivery.test(s) && !material.test(s) && !/\b(?:SEND|must|only)\b/.test(s)) return;
+    && !delivery.test(s) && !material.test(s) && !/\b(?:SEND|must|only|please|your application|apply button|submissions?|DONOT accept|no (?:online|other))\b/.test(s)) return;
   if (explicit || /\bbe (?:included|submitted|attached|uploaded|supplied)\b/.test(s)
     || /\b(?:attach|enclose|upload|submit) (?:a|an|any|the|your|our|their|all|two)\b/.test(sentence)) return "unclear";
 
@@ -158,7 +169,12 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
   if (delivery.test(s) && (route || submission || /^please (?:use|follow|visit)\b/.test(s))) return "delivery";
   if (/^(?:if you (?:require|need|have)\b.*|please let us know if you (?:require|need|have) .*)(?:adjustment|accommodation)s?\b/.test(s) && !material.test(s) && !explicit) return;
   if (application) {
-    if (/\b(?:(?:to apply(?! for\b)|when applying)(?!$)|with (?:your|the) application|apply (?:on|via|using|at|by|in|with|through)|(?:your|the) application (?:needs?|must|should|requires?)|SEND (?:your |the )?application)\b/.test(s)) return "unclear";
+    // General encouragement and a limit on individual feedback do not
+    // specify what applicants must submit.
+    if (/^(?:due to|given) (?:the )?(?:high )?volume of applications\b/.test(s)
+      && /\b(?:unable to|DONOT) SEND (?:individual )?feedback\b/.test(s)
+      && !/\b(?:must|should|please|only|apply|your|via)\b/.test(s) && !material.test(s)) return;
+    if (/\b(?:(?:to apply(?! for\b| even if\b)|when applying)(?!$)|with (?:your|the) application|apply (?:on|via|using|at|by|in|with|through)|(?:your|the) application (?:needs?|must|should|requires?)|SEND (?:your |the )?application)\b/.test(s)) return "unclear";
     if (/\b(?:applications?|submissions?|apply button)\b/.test(s) && !/\b(?:we welcome your application|applications from .{0,40} (?:are )?(?:welcome|encouraged)|all sections of the community|late applications DONOT be accepted)\b/.test(s) && (obligation || material.test(s) || /\bSEND\b/.test(s))) return "unclear";
   }
   if (/^(?:to be considered|(?:please )?(?:follow|read) (?:the |our )?(?:instructions|guidance))\b/.test(s)) return "unclear";
@@ -179,8 +195,19 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s = sent
   // to a different group may change who needs an attachment at all.
   const obligation = restriction.test(s) || duty.test(s);
   if (hasDocument && followUp(s, obligation || /\bSEND\b/.test(s))) return "unclear";
-  const rule = submissionConstraint(sentence, s, hasDocument, obligation);
-  return rule && !outsideSubmission(sentence) ? rule : undefined;
+  const extra = independentRequest(s);
+  const rule = extra ?? submissionConstraint(sentence, s, hasDocument, obligation);
+  return rule && !outsideSubmission(sentence, !!extra) ? rule : undefined;
+}
+
+function independentRequest(s: string): Constraint | undefined {
+  // Some boards collapse lists into a single line. Read independent
+  // imperatives even after ordinary job text. Never infer permission here.
+  if (/\b(?:please (?:follow|fill)|applications (?:are |must )?(?:via|made|by)|only the (?:official|application) form)\b/.test(s)) return "unclear";
+  if (/\b(?:quote (?:job |the )?ref(?:erence)?|give details of|SEND your (?:current |expected )?(?:salary|notice period|availability))\b/.test(s) || responseObject.test(s)) return "response";
+  if (/\b(?:return|bring|complete|download|SEND) (?:and |the |a |our |your |proof |details |two )/.test(s)
+    && (material.test(s) || /\b(?:proof|link to your|details of)\b/.test(s))
+    && !/^(?:you will|you'll|we|our \w+) SEND (?!.*\b(?:SEND|return|bring|download|complete)\b)/.test(s)) return "unclear";
 }
 
 // Advice about preparing a CV, or a list of personal data an employer

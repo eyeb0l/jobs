@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { advertDocuments, chooseDocuments, documentPassages } from "../../src/lib/matching/documents";
+import { advertWords } from "../../src/lib/text";
 
 test("the advert and the inspected field must agree on every attachment", () => {
   const fields = ["absent", "optional", "required"] as const;
@@ -234,14 +235,33 @@ test("a bullet can introduce a new restriction but cannot remove a qualification
     assert.equal(advertDocuments("Cover letter optional. We provide training\n• " + restriction).packets, "review", restriction);
   }
   assert.equal(advertDocuments("Do not send\n• a CV and covering letter.").packets, "review");
-  for (const divider of [": ", "\n", "\n\n", " — ", "\n• "]) {
-    for (const demand of ["A portfolio is compulsory.", "State your notice period.", "Return the signed form."]) {
+  for (const divider of [": ", "\n", "\n\n", " — ", "\n• ", " "]) {
+    for (const demand of ["A portfolio is compulsory.", "State your notice period.", "Return the signed form.", "Describe how you fit this role."]) {
       const text = "A cover letter is optional. We provide training" + divider + demand;
       assert.equal(advertDocuments(text).packets, "review", text);
+      assert.deepEqual(advertDocuments(advertWords(text)), advertDocuments(text), text);
     }
   }
   assert.equal(advertDocuments("Send a CV and cover letter\n• only if you are external.").packets, "review");
   assert.equal(advertDocuments("Experience using email is essential. No cover letters.").packets, "cv");
+});
+
+test("an authorship restriction takes priority even beside a qualification or an interview rule", () => {
+  for (const sentence of [
+    "No prior experience required but AI-generated answers are not permitted.",
+    "Use of AI will invalidate your application.",
+    "Do not use AI when applying or during the interview.",
+    "I confirm that this response is my own work.",
+    "All answers must be the applicant’s own work.",
+    "Your cover letter must be drafted entirely by you.",
+    "You must write your application yourself.",
+  ]) {
+    const plan = advertDocuments("Send a CV. " + sentence);
+    assert.equal(plan.packets === "review" && plan.reason, "authorship", sentence);
+  }
+  for (const sentence of ["Experience with AI is not essential.", "No prior experience in AI required.", "Do not use AI during the interview."]) {
+    assert.equal(advertDocuments("Send a CV. " + sentence).packets, "either", sentence);
+  }
 });
 
 test("privacy and careers advice carry no authority over a separate request", () => {
