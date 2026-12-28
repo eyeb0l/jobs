@@ -43,7 +43,7 @@ export function processedByEmployer(sentence: string) {
   return /^(?:removes?|takes?) (?:your )?names?(?: and contact details)?(?: (?:from|out of) CV)?$/.test(operation)
     || /^anonymi[sz]es? (?:CV|applications?)$/.test(operation)
     || /^converts? (?:CV|both documents) to pdf$/.test(operation)
-    || /^adds? the job reference to (?:each file ?name|the first page of CV)$/.test(operation);
+    || /^(?:adds?|SEND) the job reference to (?:each file ?name|the first page of CV)$/.test(operation);
 }
 
 export const applicantPrefix = /^(?:you|your application|(?:(?:all|interested|direct|suitable) )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/;
@@ -203,11 +203,40 @@ function outsideSubmission(sentence: string, action: string, independent: boolea
 // A separate task or an accessibility notice can have its own condition.
 // Don't extend that condition across a joined document instruction.
 export function separateNotice(s: string) {
-  // Employer descriptions can run into a fresh "please do not..." when
-  // the board collapses paragraphs. Keep any actual application condition.
-  if (/^(?:we|our)\b.* please$/.test(s) && !applying.test(s) && !restriction.test(s)
-    && !/\b(?:if|unless|when|except|in the event|you|your|CV|LETTER|SEND)\b/.test(s)) return true;
   return outsideSubmission(s, s, false) || /^(?:if you need this advert|please let us know if you (?:need|require))\b/.test(s);
+}
+
+// Only consume fields whose complete value we can recognise. A job title
+// or a location can run straight into a restriction on one group.
+export function advertField(s: string) {
+  const date = /^(?:closing date|deadline|start date): (.+?)(?: \d{4})?$/.exec(s);
+  if (date) return (" by " + date[1]).replace(deadline, "") === "";
+  return /^(?:(?:salary|pay):? £[\d,]+(?: per (?:annum|hour|week))?|hours: \d+(?: per week)?|reference: [a-z-]*\d+|(?:job type|contract): (?:permanent|temporary|full-time|part-time))$/.test(s);
+}
+
+// “Shortlisted candidates will be contacted, please don't ...” can start
+// a new instruction. “... will be contacted and should not ...” still
+// refers to the same people.
+function beforePlease(s: string) {
+  if (/^(?:only )?(?:shortlisted (?:applicants|candidates)|(?:applicants|candidates) shortlisted for interview) will be contacted(?: by e-?mail)?$/.test(s)) return true;
+  if (/^(?:applicants|candidates) from (?:all|many) backgrounds are (?:welcome|encouraged)(?: to apply)?$/.test(s)) return true;
+  if (/^we respond to all (?:applicants|candidates)(?: within .+)?$/.test(s)) return true;
+  if (applying.test(s) || restriction.test(s) || /\b(?:if|when|because|ask\w*|request\w*|you|your|to|SEND|CV|LETTER)\b|, for\b/.test(s)) return false;
+  return /^(?:we (?:are (?:an?|looking for|seeking)|want (?:candidates|applicants)|value|welcome|interview|offer training)|our clients)\b/.test(s);
+}
+
+// On a flattened board page a notice can precede a separate refusal.
+// These exceptions are only for the tracker while the form stays on hold.
+export function precedesInstruction(s: string, please: boolean) {
+  if (processedByEmployer(s) || background(s)) return true;
+  if (/\b(?:internal|external|already|currently|employed|working here|unless|except|in case|in the event)\b/.test(s)) return false;
+  if (/^(?:we welcome applications from all sections of the community|due to (?:the |a )?(?:high )?volume of applications .+ feedback|because we shortlist from CV|we assess all (?:applicants|candidates) on CV)$/.test(s)) return true;
+  if (please && beforePlease(s)) return true;
+  if (/\b(?:who|whose|where|which|that|why|because|when)\b/.test(s)) return false;
+  if (/\bif\b/.test(s) && !/^(?:if |please let us know )| if we offer you the (?:job|post)$/.test(s)) return false;
+  if (separateNotice(s) || /^need .+ at interview\? please contact [^?]+ ADDRESS$/.test(s)) return true;
+  if (applying.test(s) || /\b(?:applicants?|candidates?|employees?|your|if)\b/.test(s)) return false;
+  return /^(?:we (?:SEND|offer) (?:full |ongoing )?(?:training|coaching)|SEND .+ to clients$|(?:essential |desirable )?(?:experience|knowledge|ability to)|you (?:must|should) be (?:able|available))\b/.test(s);
 }
 
 function requiresRoute(s: string) {

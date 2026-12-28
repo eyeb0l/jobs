@@ -1,4 +1,4 @@
-import { applicantPrefix, background, deadline, separateNotice } from "./advert-clauses";
+import { advertField, applicantPrefix, background, deadline, precedesInstruction, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -160,20 +160,31 @@ function workLetter(action: string) {
     && /^(?:with each (?:\w+ ){1,3}you SEND|when sending (?:an? |the )?\w+) to an? \w+$/.test(target);
 }
 
-// A board can join a refusal to another sentence. Only carry the refusal
-// into the tracker when the instruction stands on its own. In particular,
-// "do not send a CV only" and limits on a letter still allow a letter.
-function separateRefusal(action: string) {
+const connector = /,?(?: (?:and|but|so))?$/;
+const recipient = /(?:^| )(?:you(?: also| therefore)?|everyone|(?:all )?(?:applicants|candidates)(?: for (?:the|this) (?:role|post|job|position|vacancy))?|(?:your |the |application )?(?:applications?|submissions?|forms?|emails?|CV))$/;
+
+// An embedded "do not include" might describe a mistake, or apply to
+// just one group. Require a direct instruction or a separate notice.
+function directRefusal(raw: string, lead: string) {
+  if (/^(?:DONOT SEND LETTER|ASK CV only)\b/.test(raw)) return true;
+  const before = lead.replace(/(?:^| )please$/, "");
+  const notice = before.replace(connector, "");
+  if (excludesOtherRoute(notice) || precedesInstruction(notice, before !== lead)) return true;
+  // Removing a general addressee leaves qualifiers like “many”,
+  // “internal” and “in case” intact. They cannot stand on their own.
+  const context = before.replace(recipient, "").replace(connector, "");
+  if (!context || advertField(context)) return true;
+  if (/^(?:we (?:kindly )?(?:ask|request) that|(?:please )?(?:be aware|ensure) that|however)$/.test(context)) return true;
+  if (/^(?:(?:in|with) your application|as part of the application(?: process)?|at this stage of the process)$/.test(context)) return true;
+  return /^(?:ASK CV(?: online| by e-?mail| but they)?|apply online|CV must be in (?:word|pdf) format)$/.test(instructionText(context));
+}
+
+function separateRefusal(action: string, raw: string) {
   if (/^(?:please )?DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(action)) return true;
   if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
-  const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
+  const ban = /(?:^|(?<=\bplease ))SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
-  const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
-  // The subject of "do not include" can be an incomplete application,
-  // even several words into a condition. Only discard introductory wording.
-  const lead = before.replace(/^(?:please )?(?:note|ensure) that\b/, "");
-  if (/\b(?:if|unless|who|when|except|that|which|where|whose|because|in the event)\b/.test(lead)
-    && !separateNotice(before)) return false;
+  if (!directRefusal(raw, action.slice(0, ban.index).trimEnd())) return false;
   // "Letter, CV only" excludes a letter. "Letter and CV only" limits the
   // pair, unless the CV starts a new instruction with its own predicate.
   const next = action.slice(ban.index + ban[0].length).replace(/^,? /, "");
@@ -191,6 +202,6 @@ export function instruction(sentence: string, action: string) {
   const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
   const unresolved = rule === "unclear" && !workLetter(action);
   const suggested = unresolved && writing && writingHint(sentence, raw);
-  const refused = unresolved && separateRefusal(action);
+  const refused = unresolved && separateRefusal(action, raw);
   return { rule, writing, suggested, refused };
 }

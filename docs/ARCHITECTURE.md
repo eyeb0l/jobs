@@ -177,7 +177,7 @@ Both workers attach a CV. `matching/advert-clauses.ts` recognises document names
 
 Recognised conflicts, separate delivery or formatting instructions, unsupported documents, requests for specific answers and unresolved references require review. A supporting statement can be worth preparing manually even when the employer prohibits a letter. The tracker keeps an explicit refusal separate from the primary warning, so it skips that letter when inferring what was sent. Explicit choices and previously recorded submissions take precedence.
 
-Boards can join an employer description to “do not send a letter” without punctuation. The same words can describe an incomplete application. When Jobs cannot tell which reading applies, auto-apply stops and the tracker can still suggest a drafted letter. Check **Submitted documents** on the job before recording what you sent.
+For an unclear instruction, auto-apply stops. The tracker looks for a direct ban before leaving a draft out of the inferred record. “Many applicants do not include a letter” describes behaviour, and a rule for internal candidates may apply to only one group. A long sentence or a board joining paragraphs without punctuation can still lead the tracker to include or omit a letter incorrectly. Check **Submitted documents** on the job before recording what you sent.
 
 The actor and timing matter. A panel converting files after receipt imposes no format requirement on the applicant. A question reserved for interview needs no written answer today. Jobs only makes those exceptions when it recognises the action and its scope. A job duty and an instruction to applicants can share a line, so a heading or a sentence beginning “You will” cannot exempt the rest of the text.
 
