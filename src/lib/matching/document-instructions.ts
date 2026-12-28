@@ -169,11 +169,11 @@ function separateRefusal(action: string) {
   const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
   const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
-  // A relative clause can describe a group of applicants or an omission.
-  // An earlier "that" in a description of the employer has neither effect.
-  const group = /\b(?:applicants?|candidates?|applications?|submissions?|anyone|those) (?:that|which|where|whose)\b/.test(before);
-  const condition = /\b(?:if|unless|who|when|except)\b|\b(?:that|which|(?:where|whose)(?: \w+){1,2})$/.test(before);
-  if ((group || condition) && !separateNotice(before)) return false;
+  // The subject of "do not include" can be an incomplete application,
+  // even several words into a condition. Only discard introductory wording.
+  const lead = before.replace(/^(?:please )?(?:note|ensure) that\b/, "");
+  if (/\b(?:if|unless|who|when|except|that|which|where|whose|because|in the event)\b/.test(lead)
+    && !separateNotice(before)) return false;
   // "Letter, CV only" excludes a letter. "Letter and CV only" limits the
   // pair, unless the CV starts a new instruction with its own predicate.
   const next = action.slice(ban.index + ban[0].length).replace(/^,? /, "");

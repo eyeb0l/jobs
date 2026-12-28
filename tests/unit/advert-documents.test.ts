@@ -73,6 +73,7 @@ test("the object of a refusal matters as much as the verb", () => {
     ["Applications must not include a cover letter.", "cv"],
     ["Send a CV instead of a cover letter.", "cv"],
     ["Applications with a covering letter will not be considered.", "cv"],
+    ["We are a place where people thrive\nDo not send a cover letter", "review"],
     ["Only CVs from recruitment agencies are accepted.", "review"],
     ["CVs and covering letters will not be considered.", "review"],
     ["We do not accept CVs or covering letters.", "review"],

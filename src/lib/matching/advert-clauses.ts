@@ -203,6 +203,10 @@ function outsideSubmission(sentence: string, action: string, independent: boolea
 // A separate task or an accessibility notice can have its own condition.
 // Don't extend that condition across a joined document instruction.
 export function separateNotice(s: string) {
+  // Employer descriptions can run into a fresh "please do not..." when
+  // the board collapses paragraphs. Keep any actual application condition.
+  if (/^(?:we|our)\b.* please$/.test(s) && !applying.test(s) && !restriction.test(s)
+    && !/\b(?:if|unless|when|except|in the event|you|your|CV|LETTER|SEND)\b/.test(s)) return true;
   return outsideSubmission(s, s, false) || /^(?:if you need this advert|please let us know if you (?:need|require))\b/.test(s);
 }
 
