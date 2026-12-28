@@ -131,7 +131,7 @@ export async function screenJob(jobId: string, snapshot?: ScreenBatchSnapshot): 
 }
 
 /** Screen jobs with limited concurrency. Stops early on configuration problems. */
-export async function screenMany(ids: string[], concurrency = 4, snapshot?: ScreenBatchSnapshot): Promise<{ screened: number; failed: number; errors: string[] }> {
+export async function screenMany(ids: string[], concurrency = 4, snapshot?: ScreenBatchSnapshot, eligible?: (id: string) => boolean): Promise<{ screened: number; failed: number; errors: string[] }> {
   let screened = 0;
   let failed = 0;
   const errors: string[] = [];
@@ -139,7 +139,9 @@ export async function screenMany(ids: string[], concurrency = 4, snapshot?: Scre
   await Promise.all(
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
       while (queue.length) {
-        const r = await screenJob(queue.shift()!, snapshot);
+        const id = queue.shift()!;
+        if (eligible && !eligible(id)) continue;
+        const r = await screenJob(id, snapshot);
         if (r.ok) screened++;
         else {
           failed++;

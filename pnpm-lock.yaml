@@ -172,6 +172,9 @@ importers:
       cheerio:
         specifier: 1.2.0
         version: 1.2.0
+      counterparts-model-potion:
+        specifier: 0.1.0
+        version: 0.1.0
       docx:
         specifier: 9.15.1
         version: 9.15.1
@@ -913,6 +916,9 @@ packages:
 
   core-util-is@1.0.3:
     resolution: {integrity: sha512-ZQBvi1DcpJ4GDqanjucZ2Hj3wEO5pZDS89BWbkcrvdxksJorwUDDZamX9ldFkp9aw2lmBDLgkObEA4DWNJ9FYQ==}
+
+  counterparts-model-potion@0.1.0:
+    resolution: {integrity: sha512-6J3VEh1sV02rXF4uEkybDt3h9FZ/moMznzboGckjA8Z1GJn+47qTF5v3YWvpLFuOpmXi0m/6JQvXTbIP1QV2aQ==}
 
   css-select@5.2.2:
     resolution: {integrity: sha512-TizTzUddG/xYLA3NXodFM0fSbNizXjOKhqiQQwvhlspadZokn1KDy0NZFS0wuEubIYAV5/c1/lAr0TaaFXEXzw==}
@@ -1779,6 +1785,8 @@ snapshots:
   client-only@0.0.1: {}
 
   core-util-is@1.0.3: {}
+
+  counterparts-model-potion@0.1.0: {}
 
   css-select@5.2.2:
     dependencies:

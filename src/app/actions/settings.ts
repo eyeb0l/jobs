@@ -9,6 +9,9 @@ import { changeRule, confirmSubmission, retryCheck, stopForBrowser } from "@/lib
 import { TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
 import { isMockAI } from "@/lib/env";
 import { AutoApplySchema, getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
+import { getCv } from "@/lib/profile";
+import { approveTransfers, discoveryMatcher, suggestTransfers } from "@/lib/matching/transfer";
+import { cvTerms } from "@/lib/sources/cv-terms";
 import { cleanSlug } from "@/lib/sources/ats";
 import type { ActionResult } from "@/components/forms";
 
@@ -111,12 +114,48 @@ export async function testKeysAction(_: ActionResult): Promise<ActionResult> {
   return r(ok, results.join(" · "));
 }
 
+export async function suggestTransfersAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  if (fd.get("confirm") !== "on") return r(false, "Confirm the AI request first.");
+  try {
+    const count = await suggestTransfers(String(fd.get("quote")));
+    revalidatePath("/settings");
+    return r(true, count ? "Review the suggestions below. Your saved choices are unchanged." : "No new phrases found.");
+  } catch (err) {
+    return r(false, err instanceof Error ? err.message : "Could not generate suggestions.");
+  }
+}
+
+export async function approveTransfersAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+  await requireAuth();
+  try {
+    approveTransfers(String(fd.get("revision")), fd.getAll("phrase").map(String));
+    revalidatePath("/", "layout");
+    return r(true, "Transferable skills saved.");
+  } catch (err) {
+    return r(false, err instanceof Error ? err.message : "Could not save the selected phrases.");
+  }
+}
+
 export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const keywords = [...new Set(list(fd.get("keywords")))];
   if (keywords.length > 8) return r(false, "Enter up to 8 search keywords. Only the first 6 are used per fetch.");
+  const cvDiscovery = fd.get("cvDiscovery") === "on";
+  const broadDiscovery = cvDiscovery && fd.get("broadDiscovery") === "on";
+  const cvTermIds = [...new Set(fd.getAll("cvTerm").map(String))];
+  if (cvDiscovery) {
+    const { cv } = getCv();
+    if (!discoveryMatcher(cv).ready) return r(false, "Add skills or experience to your CV before using CV discovery.");
+    if (cvTermIds.length > 6) return r(false, "Choose up to 6 CV skills for board searches.");
+    const available = new Set(cvTerms(cv).map(t => t.id));
+    if (cvTermIds.some(id => !available.has(id))) return r(false, "Your CV skills changed. Reload and check your choices.");
+  }
   try {
     saveConfig((c) => {
+      c.search.cvDiscovery = cvDiscovery;
+      c.search.broadDiscovery = broadDiscovery;
+      if (cvDiscovery && !broadDiscovery) c.search.cvTermIds = cvTermIds;
       c.search.keywords = keywords;
       c.search.location = String(fd.get("location") ?? "").trim() || "Belfast";
       c.search.radiusMiles = num(fd, "radiusMiles");
@@ -142,6 +181,7 @@ export async function saveSourcesAction(_: ActionResult, fd: FormData): Promise<
     return r(false, "Check the search radius, age of listings and schedule interval.");
   }
   revalidatePath("/settings");
+  revalidatePath("/jobs");
   return r(true, "Sources saved.");
 }
 

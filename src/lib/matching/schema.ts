@@ -7,13 +7,13 @@ export const MatchSchema = z.object({
   headline: z.string().describe("One plain sentence summarising the fit, addressed to the candidate as 'you'"),
   strengths: z
     .array(z.object({ point: z.string(), evidence: z.string().describe("Which CV/profile facts show this") }))
-    .describe("Where the candidate clearly matches what the employer wants"),
+    .describe("Demonstrated skills only. Name the task and cite concrete CV evidence"),
   gaps: z.array(
     z.object({
       requirement: z.string(),
       importance: z.enum(["essential", "desirable", "unspecified"]),
-      status: z.enum(["partial", "transferable", "not_evidenced"]),
-      note: z.string().describe("Honest, practical note: transferable experience, or how to address it if true"),
+      status: z.enum(["partial", "transferable", "attainable", "not_evidenced"]),
+      note: z.string().describe("Cite the related work for transferable skills. For attainable skills give a realistic learning step and timescale before starting."),
     }),
   ),
   hardBlockers: z

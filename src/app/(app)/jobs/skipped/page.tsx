@@ -45,7 +45,7 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
         <Section>
           <p className="mb-4 text-[0.9rem] text-muted">{candidates}{candidates === MAX_BACKLOG_BATCH ? "+" : ""} unscreened {candidates === 1 ? "job" : "jobs"} without a past closing date {candidates === 1 ? "is" : "are"} ready to review.</p>
           <details className="mb-4 max-w-3xl text-[0.9rem] text-muted"><summary className="cursor-pointer">Which jobs are included?</summary><p className="mt-2">
-            Uses stored keyword scores below today’s gate ({config.ai.minPrescoreForAI}). Historical gate settings were not recorded, so this identifies likely skips.
+            Uses stored local scores below today’s gate ({config.ai.minPrescoreForAI}). Historical gate settings were not recorded, so this identifies likely skips.
             Only fetched jobs still marked new, within the stored location filter, without an assessment or application are included.
             Failed screens can be retried with a new estimate. Listings discarded before being stored cannot be recovered here.
           </p></details>
@@ -113,7 +113,7 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
                     <Badge tone={job.screenScore === null ? "outline" : "accent"}>{job.screenScore === null ? "Not screened" : `AI screen estimate ${job.screenScore}/100`}</Badge>
                   </div>
                   <p className="mt-2 text-[0.82rem] text-muted">
-                    {SOURCE_LABELS[job.source] ?? job.source} · keyword score {job.prescore ?? "unknown"} · posted {job.postedAt ? formatDate(job.postedAt) : "date unknown"} · added {formatDate(job.createdAt)}
+                    {SOURCE_LABELS[job.source] ?? job.source} · local score {job.prescore ?? "unknown"} · posted {job.postedAt ? formatDate(job.postedAt) : "date unknown"} · added {formatDate(job.createdAt)}
                     {" · "}{job.closingDate ? `Closing date: ${formatDate(job.closingDate)}` : "Closing date unknown"}
                   </p>
                   <p className="mt-2 text-[0.86rem] text-muted">

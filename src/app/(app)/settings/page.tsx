@@ -14,7 +14,10 @@ import { listApiTokens } from "@/lib/api-tokens";
 import { all } from "@/lib/db";
 import { dataDir, isMockAI, keyFile } from "@/lib/env";
 import { isAnywhere, isNI, ukSearchCities } from "@/lib/places";
-import { getProfile } from "@/lib/profile";
+import { TransferableSkills } from "@/components/transferable-skills";
+import { DiscoverySettings } from "@/components/cv-discovery";
+import { cvTerms } from "@/lib/sources/cv-terms";
+import { getCv, getProfile } from "@/lib/profile";
 import { getConfig, secretHint } from "@/lib/settings";
 import { recentRuns, searchKeywords, SOURCE_LABELS } from "@/lib/sources";
 import { MAX_RELOCATION_SEARCHES, boardPlan } from "@/lib/sources/plan";
@@ -25,7 +28,7 @@ export const metadata = { title: "Settings" };
 
 const sections: Record<string, [string, string][]> = {
   ai: [["keys", "API keys"], ["models", "Models by task"], ["limits", "Automation and budget"], ["spend", "Spend this month"]],
-  sources: [["search", "What to search for"], ["ni", "Northern Ireland"], ["uk", "UK job boards"], ["company", "Company career boards"], ["remote", "Remote job boards"], ["schedule", "Schedule"], ["board-keys", "Board API keys"], ["fetches", "Recent fetches"]],
+  sources: [["search", "What to search for"], ["ni", "Northern Ireland"], ["uk", "UK job boards"], ["company", "Company career boards"], ["remote", "Remote job boards"], ["schedule", "Schedule"], ["transferable", "Transferable skills"], ["board-keys", "Board API keys"], ["fetches", "Recent fetches"]],
   extension: [["install", "Save jobs from any site"], ["connect", "Connect a browser"], ["browsers", "Connected browsers"]],
   "auto-apply": [["rules", "Direct applications"], ["activity", "Recent activity"], ["saved", "Saved listings"]],
   security: [["privacy", "How your data is protected"], ["passphrase", "Change passphrase"], ["data", "Your data"]],
@@ -177,7 +180,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                       <Field label="Max auto-assessments per fetch" htmlFor="maxAutoScorePerRun" hint="0–200">
                         <Input id="maxAutoScorePerRun" name="maxAutoScorePerRun" type="number" required min={0} max={200} step="1" inputMode="numeric" defaultValue={c.ai.maxAutoScorePerRun} />
                       </Field>
-                      <Field label="Min keyword score to auto-assess" htmlFor="minPrescoreForAI" hint="0–100">
+                      <Field label="Min local score to auto-assess" htmlFor="minPrescoreForAI" hint="0–100. Collecting all vacancies uses CV points for screening and assessment.">
                         <Input id="minPrescoreForAI" name="minPrescoreForAI" type="number" required min={0} max={100} step="any" inputMode="decimal" defaultValue={c.ai.minPrescoreForAI} />
                       </Field>
                       <Field label="Monthly budget (USD)" htmlFor="monthlyBudgetUsd" hint="AI calls stop once reached. Enter 0 for no limit.">
@@ -187,7 +190,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                     <Toggle
                       name="screenEnabled"
                       label="Screen every new job first with OpenAI Decisions"
-                      hint={`Uses your OpenAI key for a quick fit estimate with ${DECISIONS_MODEL.id} (about $${DECISIONS_MODEL.inputPerM.toFixed(2)} per million tokens). The screen score replaces the keyword score for automatic selection. Full assessments explain the match.`}
+                      hint={`Uses your OpenAI key for a quick fit estimate with ${DECISIONS_MODEL.id} (about $${DECISIONS_MODEL.inputPerM.toFixed(2)} per million tokens). When collecting all vacancies, only promising CV matches enter the screen. Elsewhere the screen replaces the keyword score. Full assessments explain the match.`}
                       defaultChecked={c.ai.screen.enabled}
                     />
                     <div className="grid gap-5 sm:grid-cols-3">
@@ -250,10 +253,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <>
               <ActionForm saveLabel="Save sources" action={saveSourcesAction} className="flex flex-col">
                 <Section id="search" title="What to search for">
+                  <DiscoverySettings enabled={c.search.cvDiscovery} broad={c.search.broadDiscovery} salary={profile.salaryMin}
+                    aiMinimum={c.ai.minPrescoreForAI} aiLimit={c.ai.autoScore ? c.ai.maxAutoScorePerRun : 0} terms={cvTerms(getCv().cv)} approved={c.search.cvTermIds}
+                    keywords={c.search.keywords} current={effectiveKeywords} />
                   <div className="grid gap-5 sm:grid-cols-2">
-                    <Field label="Search keywords" htmlFor="keywords" hint={`Up to 8, one per line. Searches use the first 6. Leave blank to use your target roles or CV.${effectiveKeywords.length ? ` Current search includes ${effectiveKeywords.join(", ")}.` : ""}`} className="sm:col-span-2">
-                      <Textarea id="keywords" name="keywords" rows={3} defaultValue={c.search.keywords.join("\n")} />
-                    </Field>
                     <Field label="Search around" htmlFor="location" hint="Your home area. Used by Adzuna and Reed.">
                       <Input id="location" name="location" defaultValue={c.search.location} />
                     </Field>
@@ -274,13 +277,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
                 <Section id="ni" title="Northern Ireland" description={`No API keys needed. These sources cover the whole region, regardless of your search radius.${beyondNI ? " For your relocation places outside Northern Ireland, use the UK job boards and company career boards below." : ""}`} className="border-t border-line">
                   <div className="grid gap-4">
-                    <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Sends your search keywords to JobApplyNI. Checks the first page for each term and opens up to 12 new adverts per fetch." defaultChecked={c.sources.jobapplyni.enabled} />
+                    <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Checks each search term or works through all sectors when collecting all vacancies. Opens up to 12 new adverts per fetch." defaultChecked={c.sources.jobapplyni.enabled} />
                     <Toggle name="nics" label={SOURCE_LABELS.nics} hint="Matches vacancies locally. Open the advert for the candidate information booklet." defaultChecked={c.sources.nics.enabled} />
                     <Toggle name="hscni" label={SOURCE_LABELS.hscni} hint="Matches Health and Social Care vacancy summaries locally. Open the advert for the full job description." defaultChecked={c.sources.hscni.enabled} />
                   </div>
                 </Section>
 
-                <Section id="uk" title="UK job boards" description="Search by keyword and location with free developer keys." className="border-t border-line">
+                <Section id="uk" title="UK job boards" description="Search by location and optional keywords with free developer keys." className="border-t border-line">
                   <div className="grid gap-4">
                     <Card className="grid gap-4 p-5">
                       <Toggle name="adzuna" label="Adzuna" hint={<>Aggregates most UK boards. Get an app ID and key at <a className="underline" href="https://developer.adzuna.com/signup" target="_blank" rel="noreferrer">developer.adzuna.com</a>. Descriptions are snippets.</>} defaultChecked={c.sources.adzuna.enabled} />
@@ -324,6 +327,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 </Section>
               </ActionForm>
 
+              <TransferableSkills />
+
               <Section id="board-keys" title="Board API keys" className="mt-6 border-t border-line">
                 <ActionForm action={saveKeysAction} protectEdits className="grid gap-5">
                   <div className="grid gap-5 sm:grid-cols-2">
@@ -347,6 +352,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                           <span className="font-medium">{formatDate(run.started_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
                           <Badge tone={run.status === "ok" ? "good" : run.status === "running" ? "accent" : "bad"}>{run.status}</Badge>
                           <span className="text-muted">{run.trigger}</span>
+                          {run.summary?.cvDiscovery && <Badge tone="accent">{run.summary.broadDiscovery ? "All vacancies" : "CV discovery"}</Badge>}
                           {run.summary && <span className="text-muted">· {run.summary.added} added · {run.summary.scored} assessed</span>}
                         </div>
                         {run.error && <p className="mt-1 text-bad">{run.error}</p>}
@@ -355,7 +361,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                             {run.summary.sources.map((s) => (
                               <li key={s.source}>
                                 <span className="text-ink-2">{SOURCE_LABELS[s.source] ?? s.source}</span>:{" "}
-                                {s.skipped ? `skipped (${s.skipped})` : s.error ? <span className="text-bad">{s.error}</span> : `${s.fetched} found, ${s.added} new, ${s.duplicates} already seen, ${s.outOfArea} outside your area, ${s.irrelevant} not relevant${s.excluded ? `, ${s.excluded} excluded` : ""}${s.tooOld ? `, ${s.tooOld} too old` : ""}`}
+                                {s.skipped ? `skipped (${s.skipped})` : s.error ? <span className="text-bad">{s.error}</span> : `${s.fetched} found, ${s.added} new, ${s.duplicates} already seen, ${s.outOfArea} outside your area, ${s.irrelevant} not relevant${s.belowMinimum ? `, ${s.belowMinimum} below minimum pay` : ""}${s.closed ? `, ${s.closed} closed` : ""}${s.excluded ? `, ${s.excluded} excluded` : ""}${s.tooOld ? `, ${s.tooOld} too old` : ""}`}
                                 {s.warning && <span className="text-bad"> · {s.warning}</span>}
                               </li>
                             ))}

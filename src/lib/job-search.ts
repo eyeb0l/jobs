@@ -15,7 +15,7 @@ export function pageNumber(value: string | string[] | undefined) {
   return Number.isSafeInteger(page) && page > 0 ? page : 1;
 }
 
-export function jobSearch(params: SearchParams) {
+export function jobSearch(params: SearchParams, cvDefault = false) {
   const min = Number(param(params.min));
   return {
     view: views.find(view => view === params.view) ?? "new",
@@ -23,7 +23,9 @@ export function jobSearch(params: SearchParams) {
     location: locations.find(location => location === params.location),
     source: param(params.source),
     minScore: min > 0 && min <= 100 ? min : undefined,
-    sort: params.sort === "adaptive" ? "adaptive" : params.sort === "recent" ? "recent" : "score",
+    sort: params.sort === "adaptive" || params.sort === "recent" || params.sort === "cv" || params.sort === "score"
+      ? params.sort : cvDefault ? "cv" : "score",
+    cvDefault,
     page: pageNumber(params.page),
   } as const;
 }
@@ -37,14 +39,14 @@ export function jobsHref(search: Partial<JobSearch>) {
   if (search.location) query.set("location", search.location);
   if (search.source) query.set("source", search.source);
   if (search.minScore) query.set("min", String(search.minScore));
-  if (search.sort && search.sort !== "score") query.set("sort", search.sort);
+  if (search.sort && (search.sort !== "score" || search.cvDefault)) query.set("sort", search.sort);
   if (search.page && search.page > 1) query.set("page", String(search.page));
   return query.size ? `/jobs?${query}` : "/jobs";
 }
 
 export function searchFilter(search: JobSearch): JobFilter {
   const { view, q, location, source, minScore, sort } = search;
-  return { view, q, location, source, minScore, sort: sort === "recent" ? "recent" : "score" };
+  return { view, q, location, source, minScore, sort: sort === "adaptive" ? "score" : sort };
 }
 
 export const VIEW_LABELS: Record<JobView, string> = { new: "To review", saved: "Saved", dismissed: "Dismissed", all: "All" };

@@ -33,7 +33,7 @@ function record(c: Counts, weight: number) {
   if (weight >= stageWeights.interviewing) c.interviews++;
 }
 
-export function adaptiveEvidence() {
+export function adaptiveEvidence(mode: "adaptive" | "cv" = "adaptive") {
   // Older applications can have just a current status. Keep their strongest recorded
   // stage, counting repeated transitions and later rejections only once.
   // Recruiter introductions can progress to interview without the person applying.
@@ -56,6 +56,7 @@ export function adaptiveEvidence() {
     if (row.weight === null) continue;
     record(overall, row.weight);
     for (const dimension of dimensions) {
+      if (mode === "cv" && (dimension === "title" || dimension === "fitBand")) continue;
       const label = row[dimension]?.trim();
       if (!label) continue;
       record(totals[dimension], row.weight);

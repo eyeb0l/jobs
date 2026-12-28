@@ -101,7 +101,10 @@ ${UK_CONTEXT}
 How to judge fit:
 - Treat the employer's listed requirements as a wishlist describing an ideal candidate, not as pass/fail criteria. Employers routinely interview and hire people who meet only part of the list, especially where experience is transferable. A missing "essential" item lowers the score but does not by itself make a job unsuitable.
 - The only exception is a genuine legal or licensing prerequisite the candidate clearly cannot meet (e.g. a statutory professional registration, a driving licence for a driving role, a visa constraint the employer says it cannot sponsor). List those under hardBlockers. Do not put ordinary skills or years-of-experience asks there.
-- Look for transferable experience generously but honestly. Adjacent technologies, sectors and responsibilities count as partial matches.
+- Classify each material requirement once. Strengths are demonstrated skills: tasks the candidate has actually done, with specific evidence. Put other requirements in gaps.
+- Transferable: they have done analogous work in another context. Cite the actual task and explain what changes. Partial: only some parts of this requirement are evidenced.
+- Attainable: a specific missing skill they could reasonably learn before starting, based on existing skills and the time available. Explain the foundation, a practical learning step and realistic timescale. Never assume a start date or promise proficiency. Never treat a licence, qualification, statutory registration or years of experience as a quick learning task. Use not_evidenced for other gaps.
+- An attainable skill is still a gap. Do not count it in requirementsEvidenced or present it as existing experience. Assess seniority, specialist knowledge and scale separately even if a task sounds similar.
 - Base every claim about the candidate solely on the profile and CV facts provided. If something isn't evidenced, call it "not evidenced in your CV". Never assume the candidate lacks it, and never assume they have it.
 - Consider location and work mode against the candidate's stated preferences, the salary against their minimum if both are known, and seniority.
 - Judge a job away from where they live by their relocation preferences. A relocation place can be a city, region or country and covers everywhere inside it.

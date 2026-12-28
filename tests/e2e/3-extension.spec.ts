@@ -230,7 +230,9 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await page.getByRole("link", { name: "Reporting Analyst" }).first().click();
     await expect(page.getByRole("heading", { level: 1, name: "Reporting Analyst" })).toBeVisible();
     await expect(page.getByText("Belfast (hybrid)").first()).toBeVisible();
-    await expect(page.getByText("own our weekly KPI pack").first()).toBeVisible();
+    // The collapsed CV evidence and edit form can repeat the captured text.
+    const advert = page.getByRole("region", { name: "The advert", exact: true });
+    await expect(advert.getByText(SELECTION).filter({ visible: true })).toBeVisible();
     await expect(page.getByText("Recommended for you")).toHaveCount(0);
     await expect(page.getByText("Other job: Barista")).toHaveCount(0);
 
@@ -254,7 +256,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(page.getByRole("heading", { level: 1, name: "Research Engineer" })).toBeVisible();
     await expect(page.getByText("Harbour Labs").first()).toBeVisible();
     await expect(page.getByText("Derry").first()).toBeVisible();
-    await expect(page.getByText("develop research prototypes").first()).toBeVisible();
+    await expect(advert.getByText("develop research prototypes").filter({ visible: true })).toBeVisible();
     await expect(page.getByText("Acme Analytics")).toHaveCount(0);
 
     // 4. Fill the advert's application form. The saved job is found from the /apply URL; contact

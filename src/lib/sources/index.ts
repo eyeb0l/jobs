@@ -2,18 +2,22 @@ import "server-only";
 import { aiAvailable, decisionsAvailable } from "../ai/client";
 import { newId } from "../crypto";
 import { all, get, now, run } from "../db";
-import { findDuplicate, insertJob, unscoredCandidates, unscreenedCandidates } from "../jobs";
+import { broadCandidates, findDuplicate, insertJob, unscoredCandidates, unscreenedCandidates } from "../jobs";
 import { assessLocation } from "../location";
 import { assessMany } from "../matching/assess";
-import { detectsCoverLetterRequest, prescore } from "../matching/heuristic";
+import { belowSalary } from "../matching/salary";
+import { dateInput, ukDate } from "../text";
+import { discoveryMatcher } from "../matching/transfer";
+import { detectsCoverLetterRequest, keywordExclusion, prescore } from "../matching/heuristic";
 import { screenMany } from "../matching/screen";
 import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, getSecret, setMeta } from "../settings";
 import type { NormalisedJob } from "../types";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./ats";
+import { cvTerms } from "./cv-terms";
 import { fetchHscni, fetchJobApplyNI, fetchNics } from "./ni";
 import { boardPlan } from "./plan";
-import { fetchHimalayas, fetchRemotive } from "./remote";
+import { himalayasPages, fetchRemotive } from "./remote";
 import { fetchAdzuna, fetchReed } from "./uk";
 
 export const SOURCE_LABELS: Record<string, string> = {
@@ -40,6 +44,8 @@ export interface SourceSummary {
   added: number;
   duplicates: number;
   outOfArea: number;
+  belowMinimum?: number;
+  closed?: number;
   irrelevant: number;
   excluded: number;
   tooOld: number;
@@ -59,12 +65,16 @@ export interface RunSummary {
   scoreFailed: number;
   scoreErrors: string[];
   keywords: string[];
+  cvDiscovery?: boolean;
+  broadDiscovery?: boolean;
 }
 
-export function searchKeywords(): string[] {
-  const config = getConfig();
-  const profile = getProfile();
-  const { cv } = getCv();
+export function searchKeywords(config = getConfig(), profile = getProfile(), cv = getCv().cv): string[] {
+  if (config.search.cvDiscovery) {
+    if (config.search.broadDiscovery) return [];
+    const terms = new Map(cvTerms(cv).map(({ id, term }) => [id, term]));
+    return config.search.cvTermIds.flatMap(id => terms.get(id) ?? []);
+  }
   const kws = config.search.keywords.length
     ? config.search.keywords
     : profile.targetTitles.length
@@ -103,18 +113,30 @@ async function doFetch(): Promise<RunSummary> {
   const config = getConfig();
   const profile = getProfile();
   const { cv } = getCv();
-  const keywords = searchKeywords();
+  const keywords = searchKeywords(config, profile, cv);
+  const matcher = config.search.cvDiscovery ? discoveryMatcher(cv) : null;
   const s = config.sources;
   const search = config.search;
+  const broad = search.cvDiscovery && search.broadDiscovery;
   type Batch = { jobs: NormalisedJob[]; duplicates: number; warning?: string };
   const tasks: { source: string; run: () => Promise<NormalisedJob[] | Batch>; skip?: string }[] = [];
 
+  // One fetch can take several minutes. Re-resolve consent before sending
+  // each CV term, including repeated requests for relocation places.
+  function termGuard(board: "jobapplyni" | "adzuna" | "reed" | "himalayas") {
+    if (!search.cvDiscovery || broad) return;
+    return (term: string) => {
+      const current = getConfig();
+      return current.search.cvDiscovery && current.sources[board].enabled &&
+        (board !== "himalayas" || current.search.includeRemote) && searchKeywords(current).includes(term);
+    };
+  }
   const known = (source: string) => (id: string) =>
     !!get("SELECT 1 FROM jobs WHERE dedupe_key = ?", `${source}:${id}`);
   if (s.jobapplyni.enabled) {
     tasks.push({
       source: "jobapplyni",
-      skip: !keywords.length ? "No search keywords" : undefined,
+      skip: !broad && !keywords.length ? "No search keywords" : undefined,
       run: () => {
         // A cross-post keeps its JobApplyNI URL but uses the Civil Service dedupe key.
         const saved = new Set(all<{ url: string }>(
@@ -122,7 +144,7 @@ async function doFetch(): Promise<RunSummary> {
         ).map((row) => row.url));
         const byId = known("jobapplyni");
         const byCompetition = known("nics");
-        return fetchJobApplyNI(keywords, (id, url, ref) => byId(id) || saved.has(url) || (!!ref && byCompetition(ref)));
+        return fetchJobApplyNI(keywords, (id, url, ref) => byId(id) || saved.has(url) || (!!ref && byCompetition(ref)), broad, termGuard("jobapplyni"));
       },
     });
   }
@@ -134,16 +156,16 @@ async function doFetch(): Promise<RunSummary> {
     const appKey = getSecret("adzuna_app_key");
     tasks.push({
       source: "adzuna",
-      skip: !s.adzuna.appId || !appKey ? "Missing Adzuna app ID/key" : !keywords.length ? "No search keywords" : undefined,
-      run: () => fetchAdzuna({ appId: s.adzuna.appId, appKey: appKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays }),
+      skip: !s.adzuna.appId || !appKey ? "Missing Adzuna app ID/key" : !broad && !keywords.length ? "No search keywords" : undefined,
+      run: () => fetchAdzuna({ appId: s.adzuna.appId, appKey: appKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, broad, allowTerm: termGuard("adzuna") }),
     });
   }
   if (s.reed.enabled) {
     const apiKey = getSecret("reed_api_key");
     tasks.push({
       source: "reed",
-      skip: !apiKey ? "Missing Reed API key" : !keywords.length ? "No search keywords" : undefined,
-      run: () => fetchReed({ apiKey: apiKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, known: known("reed") }),
+      skip: !apiKey ? "Missing Reed API key" : !broad && !keywords.length ? "No search keywords" : undefined,
+      run: () => fetchReed({ apiKey: apiKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, broad, known: known("reed"), allowTerm: termGuard("reed") }),
     });
   }
   for (const [name, fn] of [
@@ -181,11 +203,11 @@ async function doFetch(): Promise<RunSummary> {
     });
   }
   if (search.includeRemote && s.himalayas.enabled) {
-    tasks.push({ source: "himalayas", skip: !keywords.length ? "No search keywords" : undefined, run: () => fetchHimalayas(keywords) });
+    tasks.push({ source: "himalayas", skip: !broad && !keywords.length ? "No search keywords" : undefined, run: () => himalayasPages(broad ? undefined : keywords, termGuard("himalayas")) });
   }
 
   const cutoff = Date.now() - search.maxAgeDays * 86400_000;
-  const titleSearches = keywords.map((term) => new RegExp(`(?:^|[^a-z0-9])${RegExp.escape(term)}(?:$|[^a-z0-9])`, "i"));
+  const titleSearches = matcher ? [] : keywords.map((term) => new RegExp(`(?:^|[^a-z0-9])${RegExp.escape(term)}(?:$|[^a-z0-9])`, "i"));
   const summaries: SourceSummary[] = [];
   const results = await Promise.all(
     tasks.map(async (t) => {
@@ -199,6 +221,7 @@ async function doFetch(): Promise<RunSummary> {
     }),
   );
 
+  const today = ukDate();
   for (const r of results) {
     const sum: SourceSummary = { source: r.t.source, fetched: r.jobs.length, added: 0, duplicates: 0, outOfArea: 0, irrelevant: 0, excluded: 0, tooOld: 0 };
     if ("duplicates" in r && r.duplicates) {
@@ -214,27 +237,45 @@ async function doFetch(): Promise<RunSummary> {
         sum.tooOld++;
         continue;
       }
+      const closing = dateInput(job.closingDate);
+      if (broad && closing && closing < today) {
+        sum.closed = (sum.closed ?? 0) + 1;
+        continue;
+      }
+      if (broad && belowSalary(job, profile.salaryMin)) {
+        sum.belowMinimum = (sum.belowMinimum ?? 0) + 1;
+        continue;
+      }
       if (findDuplicate(job)) {
         sum.duplicates++;
         continue;
       }
       const loc = assessLocation(job, profile, { includeROI: search.includeROI });
-      if (!loc.ok) {
+      if (!loc.ok || (broad && job.remote === "remote" && !search.includeRemote)) {
         sum.outOfArea++;
         continue;
       }
-      const p = prescore(job, profile, cv);
+      const p = matcher
+        ? { score: matcher.score(job.description), excluded: keywordExclusion(job, profile) }
+        : prescore(job, profile, cv);
       if (p.excluded) {
         sum.excluded++;
         continue;
       }
-      // The public NI boards publish full lists. Honour explicit title searches
-      // locally even if they differ from the profile used to compute the score.
-      const localMatch = (job.source === "nics" || job.source === "hscni") &&
-        titleSearches.some((pattern) => pattern.test(job.title));
-      if (!TARGETED.has(job.source) && !localMatch && p.titleScore < 0.2 && p.skillHits.length < 3) {
-        sum.irrelevant++;
-        continue;
+      if (!("titleScore" in p)) {
+        // Search results can be snippets without the queried skill. Broad
+        // feeds need evidence in the advert itself before we keep them.
+        if (!broad && !TARGETED.has(job.source) && job.source !== "himalayas" && p.score < 20) {
+          sum.irrelevant++;
+          continue;
+        }
+      } else {
+        const localMatch = (job.source === "nics" || job.source === "hscni") &&
+          titleSearches.some((pattern) => pattern.test(job.title));
+        if (!TARGETED.has(job.source) && !localMatch && p.titleScore < 0.2 && p.skillHits.length < 3) {
+          sum.irrelevant++;
+          continue;
+        }
       }
       insertJob(job, {
         locationOk: true,
@@ -249,22 +290,33 @@ async function doFetch(): Promise<RunSummary> {
 
   // Optional quick screen of every new job, which then replaces the keyword prescore as the gate below.
   const screening = config.ai.screen.enabled && decisionsAvailable();
+  // Fetches and AI queues span multiple requests. A changed search or AI
+  // configuration takes effect before the next request, never mid-batch
+  // with the old limits. Broad matches must still qualify when dispatched.
+  const initial = JSON.stringify([search, config.ai]);
+  const eligible = (stage: "screen" | "assess") => (id: string) => {
+    const current = getConfig();
+    return initial === JSON.stringify([current.search, current.ai]) &&
+      (!broad || broadCandidates(1, stage, screening, id).length > 0);
+  };
   let screen = { screened: 0, failed: 0, errors: [] as string[] };
   if (screening && config.ai.screen.maxPerRun > 0) {
-    screen = await screenMany(unscreenedCandidates(config.ai.screen.maxPerRun).map((j) => j.id));
+    const limit = config.ai.screen.maxPerRun;
+    const pending = broad ? broadCandidates(limit, "screen", screening) : unscreenedCandidates(limit);
+    screen = await screenMany(pending.map(j => j.id), undefined, undefined, eligible("screen"));
   }
 
   let scored = 0;
   let scoreFailed = 0;
   let scoreErrors: string[] = [];
   if (config.ai.autoScore && config.ai.maxAutoScorePerRun > 0 && aiAvailable("job_match")) {
-    const ids = unscoredCandidates(
+    const pending = broad ? broadCandidates(config.ai.maxAutoScorePerRun, "assess", screening) : unscoredCandidates(
       config.ai.minPrescoreForAI,
       config.ai.maxAutoScorePerRun,
       screening ? config.ai.screen.minScore : null,
       true,
-    ).map((j) => j.id);
-    const res = await assessMany(ids);
+    );
+    const res = await assessMany(pending.map(j => j.id), undefined, eligible("assess"));
     scored = res.scored;
     scoreFailed = res.failed;
     scoreErrors = res.errors;
@@ -279,7 +331,10 @@ async function doFetch(): Promise<RunSummary> {
     scored,
     scoreFailed,
     scoreErrors,
-    keywords,
+    // Fetch history is plain JSON. Don't copy CV skills into it.
+    keywords: matcher ? [] : keywords,
+    cvDiscovery: !!matcher,
+    broadDiscovery: broad,
   };
 }
 

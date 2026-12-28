@@ -8,10 +8,16 @@ export async function getJSON<T>(url: string, init: RequestInit & { timeoutMs?: 
     cache: "no-store",
   });
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`HTTP ${res.status} from ${new URL(url).host}${body ? `: ${body.slice(0, 160)}` : ""}`);
+    // Fetch history is plaintext. Error bodies can echo API keys and CV queries.
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
   }
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    // JSON syntax errors can also include a snippet of the response.
+    throw new Error(`Could not read JSON from ${new URL(url).host}`);
+  }
 }
 
 export function inferRemote(...texts: (string | null | undefined)[]): "remote" | "hybrid" | "onsite" | "unknown" {
