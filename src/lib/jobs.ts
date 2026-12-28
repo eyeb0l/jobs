@@ -151,10 +151,10 @@ export function documentPolicyFor(r: Pick<JobRow, "description" | "description_t
   const policy = advertDocuments(r.description, r.cover_letter_requested === 1);
   if (policy.packets === "review" && policy.reason === "authorship") return policy;
   if (r.description_truncated || r.description.length >= DESCRIPTION_LIMIT) {
-    return { requested: policy.requested, packets: "review", reason: "incomplete" };
+    return { ...policy, packets: "review", reason: "incomplete" };
   }
   if (r.description.length > JOB_TEXT_LIMIT && policy.packets !== "review") {
-    return { requested: policy.requested, packets: "review", reason: "length" };
+    return { ...policy, packets: "review", reason: "length" };
   }
   return policy;
 }

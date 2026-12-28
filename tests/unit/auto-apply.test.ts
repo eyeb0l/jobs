@@ -1010,7 +1010,7 @@ test("an assessment missing the end of a long advert cannot qualify for automati
   configure();
   const id = await save(url, advert.padEnd(40_001, " "));
   assert.equal(getJob(id)!.descriptionTruncated, false);
-  assert.deepEqual(getJob(id)!.documentPolicy, { packets: "review", requested: false, reason: "length" });
+  assert.deepEqual(getJob(id)!.documentPolicy, { packets: "review", requested: false, letterRefused: false, reason: "length" });
   assert.ok(!nextTask(browser)?.task);
 });
 
@@ -1019,7 +1019,7 @@ test("a separate application channel can block both boards without a document me
   await save(url, advert + " Applications by email only.");
   await save(finder, advert + " Please apply using our company portal.");
   assert.deepEqual([...queuePreview(inputs())].map(row => row.documents),
-    Array(2).fill({ requested: false, packets: "review", reason: "delivery" }));
+    Array(2).fill({ requested: false, letterRefused: false, packets: "review", reason: "delivery" }));
   assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
   assert.equal(usedToday(), 0);
 });

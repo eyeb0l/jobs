@@ -66,7 +66,7 @@ export function recordSubmittedDocuments(jobId: string, selection: SubmissionSel
       // Another tab may already have saved a copy or explicitly opted out.
       if (automatic && (!firstApplication || get("SELECT 1 FROM submitted_documents WHERE job_id = ? AND kind = ?", jobId, kind))) continue;
       // The advert can change after the form suggested a letter. Explicit choices still record what was sent.
-      if (automatic && kind === "cover_letter" && getJob(jobId)?.documentPolicy.packets === "cv") continue;
+      if (automatic && kind === "cover_letter" && getJob(jobId)?.documentPolicy.letterRefused) continue;
       const [id, version] = (automatic ? selected.choice.slice(5) : selected.choice).split("|");
       const doc = getDocument(id);
       if (!doc || doc.jobId !== jobId || doc.kind !== kind || doc.updatedAt !== version)

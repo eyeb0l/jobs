@@ -20,8 +20,8 @@ test("the advert and the inspected field must agree on every attachment", () => 
     assert.equal(plan.requested, hint, text);
     assert.deepEqual(fields.map(field => chooseDocuments(plan, field)), choices, text);
   }
-  assert.deepEqual(advertDocuments("Do not attach a cover letter.", true), { requested: false, packets: "cv" });
-  assert.deepEqual(advertDocuments("See instructions.", true), { requested: true, packets: "review", reason: "assessment" });
+  assert.deepEqual(advertDocuments("Do not attach a cover letter.", true), { requested: false, letterRefused: true, packets: "cv" });
+  assert.deepEqual(advertDocuments("See instructions.", true), { requested: true, letterRefused: false, packets: "review", reason: "assessment" });
 });
 
 test("a separate instruction can rule out an otherwise valid application", () => {

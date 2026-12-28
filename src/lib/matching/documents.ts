@@ -1,12 +1,13 @@
 import { excludesOtherRoute, instruction } from "./document-instructions";
 import { advertText, documentsIn, background, otherConstraint, submissionVerbs, type Constraint } from "./advert-clauses";
 
-/** Both workers always attach a CV. A writing hint alone cannot settle what
- * the advert permits, or whether the form can take that combination. */
+/** Both workers always attach a CV. Preserve a ban on letters separately
+ * so the tracker cannot infer one even if a different rule stops the form. */
 export type AdvertDocuments =
-  | { requested: true; packets: "both" }
-  | { requested: false; packets: "cv" | "either" }
-  | { requested: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" | "incomplete" | "length" };
+  | { requested: true; letterRefused: false; packets: "both" }
+  | { requested: false; letterRefused: true; packets: "cv" }
+  | { requested: false; letterRefused: false; packets: "either" }
+  | { requested: boolean; letterRefused: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" | "incomplete" | "length" };
 
 export type LetterField = "absent" | "optional" | "required";
 const choices = {
@@ -93,18 +94,20 @@ function read(description: string) {
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {
   const { rules, named, suggestion } = read(description);
   const required = rules.has("required");
-  const refused = rules.has("refused");
-  const requested = required || suggestion || (!named && !refused && assessment === true);
+  const letterRefused = rules.has("refused");
+  const requested = required || suggestion || (!named && !letterRefused && assessment === true);
+  const review = { requested, letterRefused, packets: "review" } as const;
   // Bulk writing needs to see authorship restrictions even if the employer
   // also gives conflicting instructions about which files to attach.
-  if (rules.has("authorship")) return { requested, packets: "review", reason: "authorship" };
-  if (required && (refused || rules.has("optional"))) return { requested, packets: "review", reason: "conflict" };
+  if (rules.has("authorship")) return { ...review, reason: "authorship" };
+  if (required && (letterRefused || rules.has("optional"))) return { ...review, reason: "conflict" };
   for (const reason of ["delivery", "format", "response", "unclear"] as const) {
-    if (rules.has(reason)) return { requested, packets: "review", reason };
+    if (rules.has(reason)) return { ...review, reason };
   }
-  if (required) return { requested: true, packets: "both" };
-  if (requested) return { requested: true, packets: "review", reason: "assessment" };
-  return { requested: false, packets: refused ? "cv" : "either" };
+  if (required) return { requested: true, letterRefused: false, packets: "both" };
+  if (requested) return { ...review, reason: "assessment" };
+  if (letterRefused) return { requested: false, letterRefused, packets: "cv" };
+  return { requested: false, letterRefused, packets: "either" };
 }
 
 /** Only the details page needs the original wording. Never invent textual

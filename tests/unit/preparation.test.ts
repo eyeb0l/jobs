@@ -79,16 +79,26 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
   }
   const cvOnly = (job: string) => updateJobDetails(job, { description: "Send your CV only." });
 
-  for (const flow of ["board", "stale form", "bulk pack"]) {
+  // A separate reason to pause the application must not hide the refusal
+  // when we infer what was sent. Bulk actions also check writing restrictions.
+  for (const [flow, extra] of [
+    ["board", ""],
+    ["stale form", ""],
+    ["bulk pack", ""],
+    ["board", "Do not use AI to write your application."],
+    ["stale form", "A signed application form is also required."],
+    ["board", "x".repeat(60_000)],
+    ["bulk pack", "x".repeat(40_001)],
+  ]) {
     const { job, id, defaults } = await drafts();
-    cvOnly(job);
+    updateJobDetails(job, { description: "Send your CV only. " + extra });
     if (flow === "bulk pack") {
       const pack = createBulkBatch([job], true);
       markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!.version);
     } else if (flow === "stale form") setStatus(job, "applied", { submissions: defaults });
     else setStatus(job, "applied");
     const copies = submissionRecords(job);
-    assert.equal(copies.length, 1, flow);
+    assert.equal(copies.length, 1, flow + " " + extra.slice(0, 60));
     assert.ok(copies[0].source === "document" && copies[0].id === id, flow);
   }
 
