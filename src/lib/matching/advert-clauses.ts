@@ -71,7 +71,7 @@ const subject = /\b(?:us|you|your|their|details of|a (?:paragraph|note|letter|su
 const material = /\b(?:documents?|files?|attachments?|forms?(?! of\b)|application packs?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of|(?:written|signed) (?:permission|consent|confirmation)|declarations?|(?:copies|a (?:scan|copy)) of|(?:written|personal|short|brief) (?:answers?|responses?|introductions?|notes?|summar(?:y|ies))|(?:following|screening) questions?|salary expectations?)\b/;
 const delivery = /\b(?:e-?mail|by (?:post|(?:tele)?phone)|in person|address|portal|web ?site|link|directly|via|through|elsewhere|(?:careers|recruitment) (?:site|page|platform|system)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
-const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ignor\w*|instead|never|won't|refus\w*|only|forbidden|prohibited|banned|avoid|barred|discourag\w*)\b/;
+const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ignor\w*|instead|never|won't|refus\w*|only|forbid(?:s|den)?|prohibit(?:s|ed)?|ban(?:s|ned)?|avoid|barred|discourag\w*)\b/;
 const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|needs?|needed|expect|bring|complete|essential|ask for|asked to|compulsory|have to)\b/;
 const format = /\b(?:pdfs?|docx?|file size|word format|(?:word|page|character) (?:limit|count)|maximum length|subject line|file ?name|(?:one|single|combined) (?:document|file)|handwritten)\b|\b(?:\d+|one|two|a|single)[ -](?:a4 )?(?:words?|pages?|characters?|sides?|[mk]b)\b/;
 const anonymity = /\b(?:anonymi[sz]e|anonymous|without (?:disclosing|identifying|revealing)|(?:omit|remove|leave out|DONOT (?:give|SEND)) (?:any |your |all )?(?:identifying|personal|contact|name|photograph))\b/;
@@ -175,6 +175,8 @@ const prompt = new RegExp("\\b(?:please|kindly) (?:also |briefly )?" + response.
 // A standard covering letter cannot guarantee a particular answer. This
 // also applies to follow-up sentences with no document name.
 function specificResponse(s: string, hasDocument: boolean) {
+  if (/\b(?:respond|reply) to (?:the following|these|all|our|the (?:questions?|prompts?))\b/.test(s) ||
+    (duty.test(s) && /\b(?:(?:written|your|a) (?:reply|response)|replies from|responses? from)\b/.test(s))) return true;
   if (/\b(?:(?:screening|application) questions?|share (?:your|a|the) (?:link|work|portfolio|example))\b/.test(s) || (/\b(?:applying|apply|application|submitting|you SEND)\b/.test(s) && consent.test(s))) return true;
 
   if (/\b(?:adjustments?|accommodations?)\b/.test(s) && /\bif you (?:require|need|have)\b/.test(s) && !detail.test(s) && !prompt.test(s.replace("please let us know", ""))) return false;
@@ -218,7 +220,9 @@ const task = new RegExp(response.source + "|\\b(?:SEND|ask for|bring|show|presen
 function laterTask(sentence: string, action: string) {
   if (applying.test(action)) return false;
   if (/^(?:an? (?:enhanced )?(?:dbs|accessni) check and )?(?:(?:two )?(?:satisfactory )?references|(?:original )?(?:qualification )?certificates) will be required before (?:taking up (?:the )?post|starting work)$/.test(action)) return true;
-  const stage = later.exec(action) ?? /^the (?:successful (?:applicant|candidate)|person appointed)\b(?=.+\b(?:before (?:starting|teaching)|prior to)\b)/.exec(action);
+  const stage = later.exec(action)
+    ?? /^(?:(?:the )?(?:successful (?:applicants?|candidates?)|person appointed)|we (?:may|will) ask successful (?:candidates|interviewees|applicants) to)\b(?=.+\b(?:before (?:starting|teaching)|prior to|at (?:induction|interview)|to (?:their|your) appointment with hr)\b)/.exec(action)
+    ?? /^if (?:you are )?shortlisted\b(?=.+\b(?:at|to) (?:your |the )?interview$)/.exec(action);
   if (!stage && !/\b(?:present|bring|show|ask for) .{1,50} (?:at|to) (?:the |your )?interview$/.test(sentence)) return false;
   const body = action.slice(stage?.[0].length ?? 0).replace(/^[:, -]+/, "")
     .replace(/^(?:(?:we|you) (?:will |can |must |should )?|you'll |we'll |will |must )/, "")
@@ -336,6 +340,7 @@ export function precedesInstruction(s: string, please: boolean) {
 
 function requiresRoute(s: string) {
   if (/^(?:if you wish,? you (?:can|may) arrange a visit|(?:please )?contact us if you have (?:any )?questions) before applying$/.test(s)) return false;
+  if (/^for an? (?:confidential|informal) (?:chat|discussion) before (?:you apply|applying) you can (?:call|ring|contact) (?:us|the (?:\w+ )?office)$/.test(s)) return false;
   if (/\b(?:before|prior to) (?:you (?:apply|SEND)|applying|submitting)\b/.test(s) &&
       /\b(?:call|ring|(?:tele)?phone|contact|attend|visit|complete|register|tick|select|arrange|book|enquiries must)\b/.test(s)) return true;
   if (/\b(?:use|follow|click) (?:the |our )?registration link\b/.test(s)) return true;

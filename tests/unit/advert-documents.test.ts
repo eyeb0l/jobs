@@ -153,6 +153,7 @@ test("authorship controls also apply without naming a particular technology", ()
     "Do not ask someone else to complete the form.", "You must confirm that you wrote this yourself.",
     "The application must be entirely your own.", "Help from a third party is prohibited.",
     "Use of a tool to generate your answers is forbidden.", "Generated answers are not accepted.",
+    "We prohibit AI.", "We ban the use of chatbots.",
   ]) {
     for (const text of [rule, "Only a CV is required. " + rule]) {
       const plan = advertDocuments(text);
@@ -201,6 +202,8 @@ test("a task with an implied document is binding even on a page without a file l
     "Give the reason you are applying.", "We need to know your availability.",
     "Address each essential criterion.", "Address the person specification.",
     "We require a link to your work.", "Use the registration link first.",
+    "A written reply is mandatory.", "Respond to the following.",
+    "We need a response from internal applicants.",
   ]) {
     for (const framing of ["", "Send a CV only. ", "Please attach your CV and covering letter. "]) {
       assert.equal(advertDocuments(framing + task).packets, "review", framing + task);
@@ -867,6 +870,12 @@ test("an invitation, a refusal and a reminder have different effects on a named 
     ["We need your CV and ask that you don’t send us a covering letter.", "cv"],
     ["CV only, please omit the covering letter.", "cv"],
     ["We would like your CV and a covering letter.", "both"],
+    ["A cover letter is essential and must accompany your CV.", "both"],
+    ["CVs that are accompanied by a covering letter will be rejected.", "cv"],
+    ["You’re welcome to attach a cover letter if you wish.", "either"],
+    ["You’re welcome to attach a cover letter if you meet the criteria.", "review"],
+    ["Leave the cover letter box empty, even if the website suggests adding a letter.", "cv"],
+    ["Leave the cover letter box empty if you are returning to work.", "review"],
     ["There is no need for a cover letter.", "either"],
     ["CVs with or without a covering letter are accepted.", "either"],
     ["No covering letters will be accepted by email.", "review"],
@@ -880,6 +889,21 @@ test("an invitation, a refusal and a reminder have different effects on a named 
     const plan = advertDocuments(text);
     assert.equal(plan.packets, expected, text);
     if (expected !== "review") assert.equal(plan.requested, expected === "both", text);
+  }
+});
+
+test("later checks and acknowledgements end before any separate task", () => {
+  for (const text of [
+    "If shortlisted, you will be asked to bring proof of ID at interview.",
+    "We may ask successful candidates to complete a medical questionnaire before starting work.",
+    "Successful applicants must bring proof of identity to their appointment with HR.",
+    "Submit your CV through this site and you'll receive an acknowledgement by email.",
+  ]) {
+    assert.equal(advertDocuments(text).packets, "either", text);
+    for (const join of [". ", "\n", " and "]) {
+      const combined = text.slice(0, -1) + join + "please send two references when applying.";
+      assert.equal(advertDocuments(combined).packets, "review", combined);
+    }
   }
 });
 

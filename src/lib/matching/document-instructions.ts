@@ -34,7 +34,8 @@ function instructionText(action: string) {
 
 function requestObject(text: string) {
   if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
-  return text.replace(/ (?:for consideration|(?:for|to arrange) a (?:confidential|informal) (?:discussion|chat))$/, "")
+  return text.replace(/ and you(?:'ll| will) receive an? (?:acknowledgement|confirmation)(?: by e-?mail)?$/, "")
+    .replace(/ (?:for consideration|(?:for|to arrange) a (?:confidential|informal) (?:discussion|chat))$/, "")
     .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|(?:(?:to your application|please apply) )?HERE)$/, "");
 }
 
@@ -69,7 +70,7 @@ function applicationDecision(s: string) {
   if (group && /^(?:without|with no|lacking|missing|lack|DONOT SEND|(?:fail|forget) to SEND|(?:are )?unaccompanied by) LETTER$/.test(group)) {
     return refusal ? "required" : "optional";
   }
-  if (refusal && group && /^(?:with|containing|including|accompanied by|SEND) LETTER$/.test(group)) return "refused";
+  if (refusal && group && /^(?:with|containing|including|(?:are )?accompanied by|SEND) LETTER$/.test(group)) return "refused";
 }
 
 // These phrases close the preceding list. They say nothing on their own
@@ -95,6 +96,7 @@ function direction(raw: string) {
   if (/^(?:ASK of the following(?: documents)? LIST|(?:application documents )?LIST both(?: documents)? are required)$/.test(list)) return "required";
   if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
   if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
+  if (/^CV will do(?: for now)?$/.test(s)) return "neutral";
   if (/^ASK CV to be considered(?: for (?:one of )?(?:our|the) (?:roles|vacancies|position))?$/.test(s)) return "neutral";
   if (/^(?:ASK (?:LETTER|PAIR)|ASK PAIR (?:enclosed|or we DONOT consider you)|application documents PAIR|PAIR (?:are )?both required)$/.test(request)
     || request === "ASK CV and complete the required LETTER"
@@ -102,7 +104,7 @@ function direction(raw: string) {
     || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: with CV)?$/.test(request)
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:applications are incomplete without LETTER|only CV with LETTER can be considered|we (?:DONOT accept CV unless LETTER is included|can only accept CV if it comes with LETTER))$/.test(s)
-    || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
+    || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER (?:is required and )?must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
   if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| (?:will be|is|are) accepted)?)$/.test(s)
     || /^(?:CV is the (?:sole|only) document we (?:will )?accept|the (?:sole|only) document we (?:will )?(?:accept|permit)(?: at this stage)? is CV|DONOT SEND(?: us)? anything (?:apart from|except) CV|no other (?:files|documents) or messages will be accepted alongside CV)$/.test(s)
     || /^(?:just CV|CV only(?: please)? no LETTER(?: or other attachments)?|LETTER must be omitted(?: from (?:all )?applications(?: including internal applications)?)?)$/.test(s)
@@ -115,6 +117,7 @@ function direction(raw: string) {
   const letter = s.replace(/^(?:ASK CV|CV (?:is )?required|CV only) (?:and |but |- )?(?:please |ask that you )?/, "");
   if (letter !== s && /^(?:we )?(?:will not|DONOT) /.test(letter) && rejectedObject(letter) === "LETTER") return "refused";
   if (/^if you see (?:a )?(?:box|field) for LETTER (?:please )?leave it (?:blank|empty)$/.test(letter)
+    || /^leave LETTER (?:box|field) (?:blank|empty) even if the (?:website|(?:job )?site|form) (?:suggests adding a letter|offers you one)$/.test(letter)
     || /^(?:no LETTER|(?:omit|skip|leave out|DONOT SEND) LETTER(?: with CV| section)?|refrain from (?:including|sending|attaching) LETTER|leave LETTER(?: section| box| field)? (?:blank|empty))$/.test(letter)
     || /^LETTER (?:is |are )?not permitted$/.test(letter)
     || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application| to applications)?$/.test(letter)) return "refused";
@@ -128,7 +131,7 @@ function direction(raw: string) {
     || /^LETTER can be (?:helpful|useful)(?: when \w+ \w+)? but (?:including|sending|attaching) one is optional$/.test(letter)
     || /^(?:you )?(?:can|may) (?:skip|omit) LETTER(?: section)?(?: if you like)?$/.test(letter)
     || /^LETTER (?:is |are )?welcome$/.test(letter)
-    || /^(?:(?:if you wish )?(?:you )?(?:may|can) SEND|feel free to SEND) LETTER(?: if you wish)?$/.test(letter)
+    || /^(?:(?:if you wish )?(?:you )?(?:may|can) SEND|(?:feel free|you(?:'re| are) welcome) to SEND) LETTER(?: if you wish)?$/.test(letter)
     || /^(?:(?:you )?may leave LETTER blank|optional LETTER|if you wish LETTER|(?:whether you SEND )?LETTER is up to you)$/.test(letter)
     || /^there is no requirement for LETTER$/.test(letter)
     || /^no LETTER (?:is )?(?:required|needed|necessary)$/.test(letter)
