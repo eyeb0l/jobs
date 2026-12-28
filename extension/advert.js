@@ -3,47 +3,70 @@
 // page contents or contact details. A hit can only stop an application.
 export function advertNotices(lines) {
   const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/;
-  const tool = /\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|(?:chat ?)?bots?|text generators?|(?:generative|writing) (?:tools?|assistants?|models?|software))\b/;
+  // This text wasn't used to assess or draft for the vacancy. Flag
+  // evidence of a task here, even if the same instruction would be simple
+  // to fulfil had it appeared inside the verified advert.
+  const tool = /\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|(?:chat ?)?bots?|text generators?|(?:generative|writing|automated) (?:tools?|assistants?|models?|software))\b/;
   const documentName = /\b(?:c\.? ?v\.?s?|resumes?|curriculum vitae|cover(?:ing)?[ -]?(?:letters?|notes?|messages?)|letters? of (?:application|interest|motivation)|(?:personal|supporting|application) statements?|statement of (?:suitability|interest|support))\b/;
-  const direction = /\b(?:no|not|cannot|can't|don't|won't|only|without|leave|omit|skip|reject\w*|refus\w*|accept\w*|must|should|mandatory|please|send|supply|submit|include|attach|provide|enclose|keep|require[ds]?|maximum|pages?|words?|(?<!\w\.)(?:pdf|docx?))\b/;
+  const material = /\b(?:salary|notice period|availability|criteria|criterion|person specification|referees?|references?|portfolios?|samples?|certificates?|documents?|forms?|questions?|declarations?|transcripts?|videos?|examples?|proof of|your (?:name|address|contact details)|registration link|link to your)\b/;
+  const direction = /\b(?:no|not|cannot|can't|don't|won't|only|without|leave|omit|skip|reject\w*|refus\w*|accept\w*|must|should|mandatory|please|need|send|supply|submit|include|attach|provide|enclose|keep|require[ds]?|maximum|pages?|words?|(?<!\w\.)(?:pdf|docx?))\b/;
 
-  function extra(s) {
-    if (heading.test(s)) return true;
-    if (/\b(?:own (?:words|work)|unaided|unassisted|must be yours|(?:without|no) (?:outside )?(?:assistance|help)|(?:written|prepared|produced|drafted) on your behalf|(?:write|complete) (?:it|this) yourself|(?:wrote|drafted|prepared) .{0,55}myself)\b/.test(s)) return true;
-    if (tool.test(s) && /\b(?:no|not|don't|cannot|must|your|using|used|generated|draft\w*|writ\w*|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only)\b/.test(s)) return true;
-    if (documentName.test(s) && direction.test(s)) return true;
-    if (/\b(?:apply|applications?(?: submitted| made)?) (?:only )?(?:by|via|through|at|using|in writing)\b/.test(s)) return true;
-    if (/\b(?:e-?mail (?:us|your application)|(?:call|telephone|phone|contact|visit) .{1,40} (?:before|prior to) applying)\b/.test(s)) return true;
-    if (/\b(?:quote (?:the |job )?ref(?:erence)?|(?:explain|describe|outline|state|tell us) (?:why|how|which|when|what)|address the (?:person specification|criteria)|(?:start|begin) .{1,40} with)\b/.test(s)) return true;
-    if (direction.test(s) || /\b(?:state|specify|tell us|remove|complete)\b/.test(s)) {
-      if (/\b(?:salary|notice period|availability|criteria|referees?|references?|portfolios?|samples?|certificates?|documents?|application forms?|questions?|your (?:name|address|contact details))\b/.test(s)) return true;
-    }
-    return /\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s);
+  function authorship(s) {
+    if (/\b(?:own (?:words|work)|entirely your own|unaided|unassisted|ghostwriters?|human authorship|must be yours|(?:without|no) (?:outside |external |third[- ]party )?(?:assistance|help)|(?:assistance|help) from (?:a )?third part\w*)\b/.test(s)) return true;
+    if (/\b(?:write|wrote|written|drafted|prepared|complete[ds]?|produced) .{0,60}\b(?:on your behalf|myself|yourself|by (?:you|them|the applicant))\b/.test(s)) return true;
+    if (/\b(?:(?:someone else|another person) (?:to )?(?:complete|write|draft|prepare)|generated (?:answers?|responses?|content)|tool to (?:generate|draft|write))\b/.test(s)) return true;
+    if (!tool.test(s)) return false;
+    const use = s.replace(/\bwe (?:do not |don't )?use (?:(?:generative )?ai|automated tools) to (?:screen|sift|assess|shortlist) (?:applicants|applications|candidates)\b/g, "")
+      .replace(/\bno (?:prior |previous )?ai experience (?:is )?(?:necessary|required)\b/g, "");
+    return tool.test(use) && /\b(?:no|not|don't|cannot|must|your|using|used|generated|draft\w*|write|written|permitted|prohibit\w*|forbid\w*|ban\w*|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only|disqualif\w*)\b/.test(use);
+  }
+
+  function extra(s, previousTool) {
+    if (!s) return false;
+    if (heading.test(s) || /\b(?:signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
+    if ((previousTool || tool.test(s)) && /\b(?:(?:not|don't|cannot) use (?:it|them)|(?:declare|disclose|acknowledge) (?:it|this|any use))\b/.test(s)) return true;
+    if (authorship(s) || (documentName.test(s) && direction.test(s))) return true;
+    if (material.test(s) && (direction.test(s) || /\b(?:add|return|state|specify|tell us|remove|complete|indicate|respond to|use|address|give|share)\b/.test(s))) return true;
+    if (/\b(?:apply|applications?(?: submitted| made)?) (?:only )?(?:by|via|through|at|using|in writing|in person)\b/.test(s)) return true;
+    if (/\b(?:application packs?|before (?:you apply|applying)|prior to applying|e-?mail (?:us|your application)|register on|only accept applications)\b/.test(s)) return true;
+    if (/\b(?:applications? [^.!?;]{0,60}(?:only|not accepted|must|on our|via|through|emailed|in person)|(?:not|don't|cannot) accept applications?)\b/.test(s)) return true;
+    if (s.includes("@") && /\b(?:send|apply|e-?mail|submit|forward)\b/.test(s)) return true;
+    if (/\b(?:quote|tell us|let us know|(?:explain|describe|outline|state|say|indicate) (?:why|how|which|when|what)|(?:start|begin) .{1,40} with|(?:please |must )?answer (?:when|the|these|in)|give the reason|list any)\b/.test(s)) return true;
+    if (/\b(?:please confirm|confirm (?:whether|that|you)|(?:attach|provide|send|upload) (?:your |a )?(?:current )?driving licence)\b/.test(s)) return true;
+    if (/\b(?:anonymous|anonymi[sz]e|(?:identifying|personal) (?:information|details)|file ?name|file size|combined size|subject line|(?:role|vacancy|application|job) (?:reference|number)|(?:opening|first) line|name both files|save (?:in|as))\b/.test(s)) return true;
+    return /\b(?:\d+|one|two|single)[ -](?:a4 )?(?:pages?|words?|characters?)\b|\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s);
   }
 
   function check(blocks) {
-    let previous = "";
+    let pending = "";
+    let previousTool = false;
     for (const raw of blocks) {
       const s = raw.normalize("NFKD").replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
         .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
       if (!s) continue;
-      // Field labels are checked against the actual control. A complete
-      // employer screening notice describes the recruiter, not the writer.
+      if (heading.test(s)) return true;
+      // These controls have separate label and state checks in the live
+      // form. Never extend a heading or file name into the next widget.
       if (s === "already uploaded your cv? sign in to apply instantly" ||
-          /^(?:action required|not uploaded)$/.test(s) ||
-          /^please upload your cv file[.!]?$/.test(s) ||
-          /^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) {
-        previous = "";
+          /^(?:ready|additional questions|action required|not uploaded|supporting files|please upload your cv file[.!]?)$/.test(s)) {
+        if (extra(pending, previousTool)) return true;
+        pending = "";
+        previousTool = false;
         continue;
       }
-      if (extra(s) || (previous && extra(previous + " " + s.slice(0, 180)))) return true;
-      // Join neighbours and carry an unfinished phrase across another
-      // wrap. Connecting distant headings turns “Complete your application”
-      // and “Questions” into a task the applicant was never given.
-      const fragment = /\b(?:do|not|use|a|the|to|of|with|your|by|for|an|any)$/.test(s);
-      previous = /[.!?;]$/.test(s) ? "" : fragment ? (previous + " " + s).trim().slice(-180) : s.slice(-180);
+      // Treat wrapping, including one word per block, like normal spaces.
+      // Keep a bounded overlap through unusually long runs without stops.
+      const text = pending ? pending + " " + s : s;
+      const end = /[.!?;]$/.test(s);
+      if (end || text.length >= 480) {
+        if (extra(text, previousTool)) return true;
+        previousTool = tool.test(text);
+        pending = end ? "" : text.slice(-180);
+      } else {
+        pending = text;
+      }
     }
-    return false;
+    return extra(pending, previousTool);
   }
 
   if (lines) return check(lines);

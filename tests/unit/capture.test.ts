@@ -157,6 +157,9 @@ test("URL import separates the guest form's standard terms from additional instr
     "<label>I confirm that I wrote this application myself.</label>",
     "<div>Do not use</div><p>AI.</p>", "<p>Disclose the use of<br>any writing assistant.</p>",
     "<p>We cannot accept</p><p>covering letters.</p>", "<p>Attach a<br>portfolio.</p>",
+    "<p>Only applications signed by hand will be considered.</p>", "<p>Use a maximum of 900 characters.</p>",
+    "<p>We do not use AI to shortlist applicants.</p><p>You must not use it either.</p>",
+    "<p>Applicants must confirm their answers were written by them alone.</p>",
     "<p>Explain why you want the role.</p>", "<p>Call us before applying.</p>"]) {
     assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
   }
