@@ -4,7 +4,7 @@ Node 24 and pnpm (pinned in `package.json`). Playwright is pinned to **1.64.1**,
 
 ```sh
 pnpm install
-pnpm exec playwright install chromium   # no-op on squiggle (browser already present)
+PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm exec playwright install chromium   # retain browsers used by other releases
 ```
 
 ## Unit tests, typecheck, build
@@ -320,10 +320,14 @@ pnpm eval:screening --from ~/.local/share/jobs --key ~/.config/jobs/master.key -
 
 Both are required status checks on `main`, enforced for admins too, so merge through a pull request once they pass. Neither job uses secrets or spends API credits. Third-party actions are pinned to commit SHAs; bump the SHA and its version comment together.
 
+## Release checks
+
+Run `node --import tsx --test tests/unit/deploy.test.ts` for simulated build failures, interruptions and rollback. The test uses a temporary home and stubs the service manager and HTTP requests. Run `pnpm exec node --conditions=react-server --import tsx ops/check-pdf.ts` to verify PDF export with the installed browser. Neither command deploys the app.
+
 ## Production smoke check
 
 ```sh
-curl -s https://squiggle.spaniel-delta.ts.net:4850/api/health          # {"ok":true}
+curl -s https://squiggle.spaniel-delta.ts.net:4850/api/health          # {"ok":true,"release":"build-…"}
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:4850/login   # 403: no Tailscale identity
 ```
 
