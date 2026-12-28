@@ -411,6 +411,12 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     await link("terms and conditions", "/terms-and-conditions");
     await link("contact us", "/contact-us");
     await expect(target.locator(submit)).not.toHaveAttribute("data-clicked", "yes");
+    for (const attribute of ["aria-label", "placeholder"]) {
+      const message = target.locator("#coverLetter");
+      await message.evaluate((el, key) => el.setAttribute(key, "State your salary expectations"), attribute);
+      expect((await run("submit")).reason).toBe("question");
+      await message.evaluate((el, key) => el.removeAttribute(key), attribute);
+    }
     for (const [selector, value, reason] of [
       ["#firstName", "Bob", "attachment"], ["#email", "bob@example.com", "attachment"], ["#coverLetter", "Other", "attachment"],
     ]) {

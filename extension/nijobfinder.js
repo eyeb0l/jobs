@@ -156,6 +156,15 @@ export async function niJobFinderStep(task, step, data) {
       (post.identifier?.value && inputs.get("jobReference")?.value !== String(post.identifier.value))) return fail("mismatch");
   const cv = inputs.get("cv");
   const letter = inputs.get("coverLetter");
+  for (const field of [cv, letter]) {
+    const labels = [field.ariaLabel, field.placeholder, field.title];
+    if (field.hasAttribute("aria-labelledby")) {
+      const nodes = field.getAttribute("aria-labelledby").trim().split(/\s+/).map(id => document.getElementById(id));
+      if (nodes.some(node => !node?.textContent.trim())) return fail("question");
+      labels.push(nodes.map(node => node.textContent).join(" "));
+    }
+    if (labels.some(s => s && normal(s).replace(/\s*(?:required|\*)$/, "") !== fields[field.name][1])) return fail("question");
+  }
   if (letter.matches("[aria-description],[aria-describedby]") || cv.hasAttribute("aria-description") ||
       (cv.hasAttribute("aria-describedby") && cv.getAttribute("aria-describedby") !== "cv-help-text")) return fail("question");
   const formats = cv.accept.toLowerCase().split(",").map(s => s.trim());

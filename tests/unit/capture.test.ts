@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { guest, url as finderUrl } from "../e2e/fixtures/nijobfinder";
 
 process.env.JOBS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-unit-"));
 process.env.JOBS_AI_PROVIDER = "";
@@ -12,6 +14,7 @@ for (const k of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
 const { canonicalJobUrl } = await import("../../src/lib/job-url");
 const { dedupeKeyOf } = await import("../../src/lib/jobs");
 const { CaptureSchema, jobFromCapture, saveImportedJob } = await import("../../src/lib/capture");
+const { importFromUrl } = await import("../../src/lib/import");
 const { createApiToken, listApiTokens, revokeApiToken, tokenFromRequest } = await import("../../src/lib/api-tokens");
 const { zip } = await import("../../src/lib/zip");
 const { db, run } = await import("../../src/lib/db");
@@ -136,6 +139,21 @@ test("a visible instruction missing from the structured board advert marks the c
     assert.ok((await capture(description + " Include a personal statement.")).descriptionTruncated);
     assert.ok((await capture("")).descriptionTruncated);
     assert.ok((await jobFromCapture(CaptureSchema.parse({ url, jsonLd, text: description, incomplete: true }))).descriptionTruncated);
+  }
+});
+
+test("URL import separates the guest form's standard terms from additional instructions", async t => {
+  const url = finderUrl(0);
+  let extra = "";
+  t.mock.method(dns, "lookup", async () => [{ address: "192.0.2.1", family: 4 }]);
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    assert.equal(String(input), url);
+    return new Response(guest(0).replace("</section>", "</section>" + extra));
+  });
+  assert.ok(!(await importFromUrl(url)).descriptionTruncated);
+  for (extra of ["<span>CVs will not be accepted.</span>", "<strong>How to apply?</strong><p>Call the manager.</p>",
+    "<p>Please attach a portfolio.</p>", "<details><summary>Applicants</summary>Do not use AI.</details>"]) {
+    assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
   }
 });
 

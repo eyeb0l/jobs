@@ -267,16 +267,19 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   const $ = load(html);
   const css = target.site === "NIJobFinder" ? "#job-description .mds-prose"
     : "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText";
-  // Match the extension's section headings even when a site uses bold text.
-  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
-  for (const el of $("h1,h2,h3,h4,h5,h6,[role=heading],summary,strong,b,dt,p,li,div,section,aside").toArray()) {
-    const node = $(el);
-    if (node.closest(css).length || node.find(css).length || node.find("form,input,button,textarea,p,div,section").length) continue;
-    const text = advertWords(node.text());
-    if (heading.test(text) || (/\b(?:ai|a\.i|artificial intelligence|chat\s?gpt|own words|own work|cvs?|cover(?:ing)? (?:letters?|messages?)|(?:personal|supporting) statements?)\b/.test(text) &&
-        advertDocuments(text).packets !== "either")) return { ...job, descriptionTruncated: true };
-  }
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
+  // Read the text left outside the advert, including raw text nodes. Form
+  // labels and values are checked against the live controls by the worker.
+  $(css + ",head,script,style,template,noscript,label,button,textarea,select,[hidden]").remove();
+  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
+  const candidate = /\b(?:ai|a\. ?i|genai|llms?|language models?|artificial intelligence|chat ?gpt|own (?:words|work)|unaided|unassisted|cvs?|cover(?:ing)?[ -](?:letters?|messages?)|(?:personal|supporting) statements?|(?:apply|applications?) (?:only )?(?:by|through|at|via|using|in writing)|salary|notice period|criteria|portfolios?|referees?|references?|certificates?|documents?)\b/;
+  for (const line of htmlToText($.html()).split("\n")) {
+    const text = advertWords(line);
+    if (text === "already uploaded your cv? sign in to apply instantly") continue;
+    if (heading.test(text) || (candidate.test(text) && advertDocuments(text).packets !== "either")) {
+      return { ...job, descriptionTruncated: true };
+    }
+  }
   return checkAdvertText(job, bodies);
 }
 

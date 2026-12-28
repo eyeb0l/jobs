@@ -530,6 +530,11 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
     expect((await visit(base + "<strong>How to apply for this role?</strong><p>CVs will not be accepted.</p>")).reason).toBe("advert");
     expect((await visit(base + "<h2>How to apply your skills</h2>")).spec).toBeDefined();
+    for (const html of ["<span>CVs will not be accepted.</span>", "<p>Please attach a portfolio.</p>",
+      "<details><summary>Applicants</summary>Do not use AI to write your application.</details>"]) {
+      expect((await visit(base + html)).reason, html).toBe("advert");
+    }
+    expect((await visit(base + "<p>We do not use AI to shortlist applicants.</p>")).spec).toBeDefined();
     expect((await visit(base.replace("Apply for BI Analyst", "Apply for Legal Adviser"))).reason).toBe("mismatch");
     expect((await visit(base + '<p data-at="metadata-company-name">Different company</p>')).reason).toBe("mismatch");
     // Compare the packaged script against the importer's two decoding steps.
@@ -628,7 +633,7 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await visit(base.replace("<textarea ", "<textarea required "))).reason).toBe("question");
     const upload = base.replace("(optional)", "").replace(".pdf,.docx", ".docx").replace(/<textarea[^>]+><\/textarea>/,
       '<input type="file" name="letter" id="letter" accept=".pdf" required>').replace(/<label>Email .*?<\/label>/, "<span>Signed in as alex@example.com</span>");
-    const checked = (await visit(upload)).spec;
+    const checked = (await visit(upload.replace("<main>", '<main><p data-at="metadata-company-name">Harbour Systems</p>'))).spec;
     expect(checked).toMatchObject({ cv: "docx", letter: "pdf", field: "required" });
     await target.bringToFront();
     expect((await run("edit", { spec: checked, contact })).reason).toBe("interrupted");
@@ -640,11 +645,20 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect(await target.locator("input[type=file]").evaluateAll(els => els.map(el => (el as HTMLInputElement).files?.[0]?.name))).toEqual([cv.name, letter.name]);
     expect((await run("validate")).valid).toBe(true);
     await target.locator("#letter").evaluate(el => el.setAttribute("name", "cv"));
+    expect((await run("submit")).reason).toBe("attachment");
+    await target.locator("#letter").evaluate(el => el.setAttribute("name", "other"));
     expect((await run("submit")).reason).toBe("mismatch");
     await target.locator("#letter").evaluate(el => el.setAttribute("name", "letter"));
     await target.locator("#letter").evaluate(el => el.setAttribute("aria-description", "Do not attach a letter."));
     expect((await run("submit")).reason).toBe("question");
     await target.locator("#letter").evaluate(el => el.removeAttribute("aria-description"));
+    await target.locator("#cv").evaluate(el => el.setAttribute("accept", ".pdf"));
+    expect((await run("submit")).reason).toBe("attachment");
+    await target.locator("#cv").evaluate(el => el.setAttribute("accept", ".docx"));
+    const employer = target.locator('[data-at="metadata-company-name"]');
+    await employer.evaluate(el => el.remove());
+    expect((await run("submit")).reason).toBe("mismatch");
+    await target.locator("main").evaluate(el => el.insertAdjacentHTML("afterbegin", '<p data-at="metadata-company-name">Harbour Systems</p>'));
     await target.locator("#attachment").evaluate(el => {
       const section = document.createElement("fieldset");
       el.before(section);
