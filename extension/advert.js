@@ -29,16 +29,19 @@ export function advertNotices(lines) {
       if (!s) continue;
       // Field labels are checked against the actual control. A complete
       // employer screening notice describes the recruiter, not the writer.
-      if (s === "already uploaded your cv? sign in to apply instantly" || s === "action required" ||
+      if (s === "already uploaded your cv? sign in to apply instantly" ||
+          /^(?:action required|not uploaded)$/.test(s) ||
           /^please upload your cv file[.!]?$/.test(s) ||
           /^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) {
         previous = "";
         continue;
       }
       if (extra(s) || (previous && extra(previous + " " + s.slice(0, 180)))) return true;
-      // A layout break can separate a verb from its object. Bound both
-      // the lookback and the work per block, and stop at sentence ends.
-      previous = /[.!?;]$/.test(s) ? "" : (previous + " " + s.slice(-180)).trim().slice(-180);
+      // Join neighbours and carry an unfinished phrase across another
+      // wrap. Connecting distant headings turns “Complete your application”
+      // and “Questions” into a task the applicant was never given.
+      const fragment = /\b(?:do|not|use|a|the|to|of|with|your|by|for|an|any)$/.test(s);
+      previous = /[.!?;]$/.test(s) ? "" : fragment ? (previous + " " + s).trim().slice(-180) : s.slice(-180);
     }
     return false;
   }

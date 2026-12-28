@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import fs from "node:fs";
+import { advertNotices } from "../../extension/advert.js";
 import { launchExtension } from "./fixtures/extension";
 import type { Capture } from "../../src/lib/capture";
 import { expect, login, shot, test, watch } from "./helpers";
@@ -40,9 +41,11 @@ const MIXED_PAGE = fs.readFileSync(new URL("./fixtures/mixed-job-page.html", imp
 const EMBED_PAGE = `<!doctype html><html><head><title>Apply | Acme Careers</title></head><body><h1>Apply for Senior Data Analyst</h1>
 <iframe src="https://forms.ats.test/acme/123" width="600" height="400" title="Application form"></iframe></body></html>`;
 const APPLY_PAGE = fs.readFileSync(new URL("./fixtures/application-form.html", import.meta.url), "utf8");
-const CAPTURE_SCRIPT = ["advert", "capture"].map(name =>
-  fs.readFileSync(new URL("../../extension/" + name + ".js", import.meta.url), "utf8")).join("\n");
-const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
+const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
+async function capturePage(page: Page) {
+  await page.evaluate(advertNotices);
+  return page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
+}
 
 async function select(page: Page, selector: string) {
   await page.locator(selector).evaluate((el) => {
@@ -75,6 +78,7 @@ test("board capture catches instructions outside the job description", async ({ 
     for (const html of [
       "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
       "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
+      "<p>Do not</p><p>use</p><p>AI.</p>", "<p>Resist the temptation to get a bot to draft it.</p>",
     ]) {
       await page.locator("section").evaluate((el, content) => el.insertAdjacentHTML("afterend", content), html);
       expect((await capturePage(page)).incomplete, html).toBe(true);
