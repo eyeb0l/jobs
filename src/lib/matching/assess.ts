@@ -42,7 +42,10 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
           verdict: verdictFor(score),
           headline: `Mock assessment: your CV overlaps with ${p.skillHits.length} skills mentioned in this advert.`,
           strengths: p.skillHits.slice(0, 4).map((s) => ({ point: `Experience with ${s}`, evidence: "Listed in your skills" })),
-          gaps: [{ requirement: "Example requirement from the advert", importance: "desirable", status: "transferable", note: "Mock note — related experience could transfer." }],
+          gaps: [
+            { requirement: "Example requirement from the advert", importance: "desirable", status: "transferable", note: "Mock note — related experience could transfer." },
+            { requirement: "Example reporting tool", importance: "desirable", status: "attainable", note: "Mock learning plan — practise building a report from sample data over a weekend." },
+          ],
           hardBlockers: [],
           requirementsListed: 8,
           requirementsEvidenced: Math.min(8, p.skillHits.length + 2),
@@ -65,7 +68,7 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
 }
 
 /** Run assessments with limited concurrency. */
-export async function assessMany(ids: string[], concurrency = 3): Promise<{ scored: number; failed: number; errors: string[] }> {
+export async function assessMany(ids: string[], concurrency = 3, eligible?: (id: string) => boolean): Promise<{ scored: number; failed: number; errors: string[] }> {
   let scored = 0;
   let failed = 0;
   const errors: string[] = [];
@@ -74,6 +77,7 @@ export async function assessMany(ids: string[], concurrency = 3): Promise<{ scor
     Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
       while (queue.length) {
         const id = queue.shift()!;
+        if (eligible && !eligible(id)) continue;
         const r = await assessJob(id);
         if (r.ok) scored++;
         else {

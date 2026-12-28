@@ -9,6 +9,7 @@ import { requireAuth } from "@/lib/auth";
 import { jobHref } from "@/lib/job-search";
 import { jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
+import { adaptiveEvidence } from "@/lib/matching/adaptive";
 import { getConfig } from "@/lib/settings";
 import { lastRun } from "@/lib/sources";
 import { formatDate, relativeDays, ukDate, ukDayStart } from "@/lib/text";
@@ -133,12 +134,14 @@ export default async function Dashboard() {
   const { cv } = getCv();
   const counts = jobCounts();
   const stats = applicationStats();
-  const top = listJobs({ view: "new", limit: 5, closingFrom: ukDayStart() });
+  const cfg = getConfig();
+  const byCv = cfg.search.cvDiscovery;
+  const top = listJobs({ view: "new", limit: 5, closingFrom: ukDayStart(), sort: byCv ? "cv" : "score" },
+    byCv ? adaptiveEvidence("cv") : undefined);
   const placeOf = jobPlacer();
   const actions = upcomingActions();
   const events = recentEvents(6);
   const ai = aiStatus();
-  const cfg = getConfig();
   const last = lastRun();
   const firstName = profile.fullName.trim().split(/\s+/)[0];
   const interviewing = (stats.byStatus.screening ?? 0) + (stats.byStatus.interviewing ?? 0);
@@ -162,7 +165,7 @@ export default async function Dashboard() {
       <Setup steps={[
         { done: !cvIsEmpty(cv), label: "Add your CV", href: "/profile?tab=cv" },
         { done: !!profile.fullName && !!profile.email, label: "Add your contact details", href: "/profile?tab=details" },
-        { done: profile.targetTitles.length > 0, label: "Choose target roles", href: "/profile?tab=preferences" },
+        { done: byCv || profile.targetTitles.length > 0, label: "Choose target roles", href: "/profile?tab=preferences" },
         { done: ai.openai || ai.anthropic || ai.mock, label: "Add an AI API key", href: "/settings?tab=ai" },
         { done: anySource && !!last, label: "Check your job sources", href: "/settings?tab=sources" },
       ]} />
@@ -176,7 +179,7 @@ export default async function Dashboard() {
 
       <div className="grid grid-cols-1 gap-x-8 lg:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
         <div className="contents min-w-0 lg:block">
-          <Section title="Best new matches" actions={
+          <Section title={byCv ? "New CV matches" : "Best new matches"} actions={
             <Link href="/jobs" className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-accent hover:underline">
               Review jobs <ArrowRight size={15} aria-hidden />
             </Link>

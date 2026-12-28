@@ -18,7 +18,8 @@ import { duplicateGroups } from "@/lib/duplicate-review";
 import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
 import { LOCATION_FILTERS, countJobs, jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
-import { getProfile } from "@/lib/profile";
+import { discoveryMatcher } from "@/lib/matching/transfer";
+import { getCv, getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
 import { SOURCE_LABELS, lastRun } from "@/lib/sources";
 import { relativeDays } from "@/lib/text";
@@ -54,6 +55,7 @@ function Filters({ search }: { search: JobSearch }) {
         </Select>
         <Select name="sort" defaultValue={sort} aria-label="Sort">
           <option value="score">Best fit</option>
+          <option value="cv">CV match</option>
           <option value="adaptive">Adaptive fit</option>
           <option value="recent">Newest</option>
         </Select>
@@ -72,10 +74,10 @@ const empty = {
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await requireAuth();
-  const requested = jobSearch(await searchParams);
+  const requested = jobSearch(await searchParams, getConfig().search.cvDiscovery);
   const { view, sort } = requested;
   const filter = searchFilter(requested);
-  const evidence = sort === "adaptive" ? adaptiveEvidence() : undefined;
+  const evidence = sort === "adaptive" || sort === "cv" ? adaptiveEvidence(sort) : undefined;
   const counts = jobCounts();
   const filtered = !!(filter.q || filter.location || filter.source || filter.minScore);
   const total = filtered ? countJobs(filter) : counts[view];
@@ -90,7 +92,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const selectable = jobs.filter(job => job.hasVacancy).map(job => ({ id: job.id, hasCv: withCv.has(job.id) }));
   const last = lastRun();
   const canScore = aiAvailable("job_match");
-  const clear = jobsHref({ view, sort });
+  const clear = jobsHref({ view, sort, cvDefault: search.cvDefault });
   const stayingLocal = filter.location === "relocation" && relocationMode(getProfile()) === "no";
   const [title, description] = empty[view];
 
@@ -110,7 +112,9 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         }))} />
       </div>
       <Filters search={search} />
-      {evidence && <AdaptiveSummary evidence={evidence} />}
+      {evidence && (sort === "cv" && !discoveryMatcher(getCv().cv).ready
+        ? <p className="mt-4 text-sm">Add skills or experience to <Link href="/profile" className="text-accent underline">your CV</Link> to rank these jobs. Showing newest first.</p>
+        : <AdaptiveSummary evidence={evidence} cv={sort === "cv"} discovery={search.cvDefault} />)}
 
       <div className="my-2 flex flex-wrap items-center justify-between gap-x-3 text-sm sm:my-3 sm:justify-start sm:gap-x-6">
         <div className="flex flex-wrap items-center gap-x-3 sm:mr-auto">
@@ -145,7 +149,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             {selectable.length > 0 && <div className="border-b border-line px-3 py-1 sm:px-5"><SelectPage jobs={selectable} /></div>}
             <ul className="divide-y divide-line">
               {jobs.map(job => (
-                <JobRow key={job.id} job={job} place={placeOf(job)} rankShift={job.rankShift} from={jobsHref(search)}
+                <JobRow key={job.id} job={job} place={placeOf(job)} from={jobsHref(search)}
                   bulk={selectable.length ? { hasCv: withCv.has(job.id) } : undefined} />
               ))}
             </ul>

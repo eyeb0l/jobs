@@ -122,36 +122,64 @@ async function fetchDetails(queueKey: string, pending: Set<string>, deadline: Ab
     attempts++;
     await visit(id);
   }
-  if (attempts) setMeta(queueKey, queue.slice(attempts).join(","));
+  const remaining = queue.slice(attempts);
+  setMeta(queueKey, remaining.join(","));
+  return remaining;
 }
 
 /** One results page per keyword. Interleave the pages so the first term cannot use up the detail budget. */
-export async function fetchJobApplyNI(keywords: string[], known: (id: string, url: string, reference?: string) => boolean) {
+export async function fetchJobApplyNI(keywords: string[], known: (id: string, url: string, reference?: string) => boolean, broad = false, allowTerm?: (term: string) => boolean) {
   const deadline = AbortSignal.timeout(45_000);
   const pages: (string[] | null)[] = [];
   const references = new Map<string, string>();
   let failure: unknown;
-  for (const keyword of keywords.slice(0, 6)) {
+  // In all-sector mode read consecutive pages up to the detail allowance.
+  // Resume at a partly processed page, giving its deferred IDs priority.
+  const cursor = "jobapplyni_broad_page";
+  const firstPage = broad ? Number(getMeta(cursor)) || 1 : 1;
+  // Rejected adverts never become known. Remember attempts on a partly
+  // read page so those adverts cannot consume every subsequent allowance.
+  const attemptedKey = "jobapplyni_broad_attempted";
+  const attempted = new Set(broad ? (getMeta(attemptedKey) ?? "").split(",").filter(Boolean) : []);
+  let current = firstPage;
+  let nextPage = current;
+  for (let i = 0; i < 6 && (broad || i < keywords.length); i++) {
     try {
-      const query = new URLSearchParams({ keyword, DoSearch: "true" });
-      pages.push(jobApplyIds(await page(`${JOB_APPLY}/?${query}`, deadline), references));
+      if (!broad && allowTerm && !allowTerm(keywords[i])) continue;
+      const query = new URLSearchParams(broad
+        ? { CurrentPage: String(current), DoSearch: "true" }
+        : { keyword: keywords[i], DoSearch: "true" });
+      const $ = await page(`${JOB_APPLY}/?${query}`, deadline);
+      const pageIds = jobApplyIds($, references);
+      pages.push(broad ? pageIds.filter(id => !attempted.has(id)) : pageIds);
+      if (broad) {
+        const more = $(".paginationBar .page-link").toArray().some(a => normaliseSpace($(a).text()) === "Next");
+        nextPage = more ? current + 1 : 1;
+        const unread = pages.flat().filter(id => id && !known(id, jobApplyUrl(id), references.get(id)));
+        if (!more || unread.length >= DETAIL_LIMIT) break;
+        current++;
+      }
     } catch (err) {
       failure = err;
       pages.push(null);
-      if (deadline.aborted) break;
+      if (broad || deadline.aborted) break;
     }
   }
   // A partial set of pages must not overwrite progress on the full set.
   // Track positions that contributed IDs (at most six), never the terms.
-  const queueKey = "jobapplyni_deferred:" + pages.map((p) => p?.length ? "1" : "0").join("");
+  const queueKey = broad ? "jobapplyni_broad_deferred" : "jobapplyni_deferred:" + pages.map((p) => p?.length ? "1" : "0").join("");
   const ids = new Set<string>();
-  for (let i = 0; pages.some((p) => p && i < p.length); i++) {
-    for (const p of pages) if (p?.[i]) ids.add(p[i]);
+  if (broad) {
+    for (const id of pages.flat()) if (id) ids.add(id);
+  } else {
+    for (let i = 0; pages.some(p => p && i < p.length); i++) {
+      for (const p of pages) if (p?.[i]) ids.add(p[i]);
+    }
   }
   const jobs: NormalisedJob[] = [];
   const pending = new Set([...ids].filter((id) => !known(id, jobApplyUrl(id), references.get(id))));
   const duplicates = ids.size - pending.size;
-  await fetchDetails(queueKey, pending, deadline, async (id) => {
+  const deferred = await fetchDetails(queueKey, pending, deadline, async (id) => {
     const url = jobApplyUrl(id);
     try {
       jobs.push(jobApplyDetail(await page(url, deadline), id, url));
@@ -159,6 +187,17 @@ export async function fetchJobApplyNI(keywords: string[], known: (id: string, ur
       failure = err;
     }
   });
+  if (broad) {
+    const partial = pages.findIndex(p => p?.includes(deferred[0]));
+    const resume = partial >= 0 ? firstPage + partial : nextPage;
+    if (partial !== 0) attempted.clear();
+    if (partial >= 0) {
+      const remaining = new Set(deferred);
+      for (const id of pages[partial]!) if (pending.has(id) && !remaining.has(id)) attempted.add(id);
+    }
+    setMeta(attemptedKey, [...attempted].join(","));
+    setMeta(cursor, String(!pages[0] ? 1 : resume));
+  }
   if (!jobs.length && failure) throw failure;
   return {
     jobs: stillOpen(jobs),

@@ -1,3 +1,5 @@
+import { sha256 } from "../crypto";
+import { getMeta, setMeta } from "../settings";
 import { htmlToText } from "../text";
 import type { NormalisedJob } from "../types";
 import { getJSON, inferRemote, toISO, ukDate } from "./http";
@@ -11,11 +13,15 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
  * Runs each place's searches in turn. The home search failing fails the source, as there's nothing to show.
  * A relocation place failing is reported without losing what the others found.
  */
-async function searchPlaces(searches: BoardSearch[], run: (search: BoardSearch) => Promise<void>): Promise<string | undefined> {
+async function searchPlaces(searches: BoardSearch[], run: (search: BoardSearch) => Promise<string | undefined>): Promise<string | undefined> {
   const failed: string[] = [];
   for (const search of searches) {
     try {
-      await run(search);
+      const warning = await run(search);
+      if (warning) {
+        failed.push(warning);
+        if (isRefused(warning)) break;
+      }
     } catch (err) {
       if (!search.relocation) throw err;
       const message = messageOf(err);
@@ -49,6 +55,37 @@ interface Found {
   warning?: string;
 }
 
+// Broad search revisits the newest results and advances through two more
+// pages per place. Four places still fit the existing 12-query allowance.
+async function searchPages(
+  board: string, search: BoardSearch, broad: boolean, pageSize: number,
+  visit: (keyword: string, page: number) => Promise<number>,
+) {
+  if (!broad) {
+    for (const keyword of search.keywords) await visit(keyword, 1);
+    return;
+  }
+  const key = "broad:" + board + ":" + sha256(search.location);
+  let page = 1;
+  for (let i = 0; i < 3; i++) {
+    let size;
+    try {
+      size = await visit("", page);
+    } catch (err) {
+      if (page === 1) throw err;
+      // Keep the pages already read. Restart a stale page range next time.
+      if (/^HTTP (400|404)\b/.test(messageOf(err))) setMeta(key, "2");
+      return `${messageOf(err)} at page ${page} for ${search.location}`;
+    }
+    if (size < pageSize) {
+      setMeta(key, "2");
+      break;
+    }
+    page = page === 1 ? Number(getMeta(key)) || 2 : page + 1;
+    setMeta(key, String(page));
+  }
+}
+
 interface AdzunaResult {
   id: string;
   title: string;
@@ -71,23 +108,26 @@ export async function fetchAdzuna(opts: {
   searches: BoardSearch[];
   radiusMiles: number;
   maxAgeDays: number;
+  broad?: boolean;
+  allowTerm?: (term: string) => boolean;
 }): Promise<Found> {
   const found = collector<string>();
   const warning = await searchPlaces(opts.searches, async (search) => {
-    const { location, keywords, relocation } = search;
-    for (const what of keywords) {
+    const { location, relocation } = search;
+    return searchPages("adzuna", search, !!opts.broad, 50, async (keyword, page) => {
+      if (keyword && opts.allowTerm && !opts.allowTerm(keyword)) return 0;
       const params = new URLSearchParams({
         app_id: opts.appId,
         app_key: opts.appKey,
         results_per_page: "50",
-        what,
+        ...(keyword && { what: keyword }),
         where: location,
         distance: String(Math.round(opts.radiusMiles * 1.609)),
         max_days_old: String(opts.maxAgeDays),
         sort_by: "date",
         "content-type": "application/json",
       });
-      const data = await getJSON<{ results: AdzunaResult[] }>(`https://api.adzuna.com/v1/api/jobs/gb/search/1?${params}`);
+      const data = await getJSON<{ results: AdzunaResult[] }>(`https://api.adzuna.com/v1/api/jobs/gb/search/${page}?${params}`);
       for (const r of data.results ?? []) {
         if (found.repeat(String(r.id), search)) continue;
         const predicted = String(r.salary_is_predicted) === "1";
@@ -113,7 +153,8 @@ export async function fetchAdzuna(opts: {
           postedAt: toISO(r.created),
         });
       }
-    }
+      return data.results?.length ?? 0;
+    });
   });
   return { jobs: [...found.jobs.values()], duplicates: 0, warning };
 }
@@ -153,6 +194,8 @@ export async function fetchReed(opts: {
   searches: BoardSearch[];
   radiusMiles: number;
   maxAgeDays: number;
+  broad?: boolean;
+  allowTerm?: (term: string) => boolean;
   /** Already stored, so its full description isn't needed again. */
   known?: (id: string) => boolean;
 }): Promise<Found> {
@@ -162,11 +205,12 @@ export async function fetchReed(opts: {
   const places = opts.searches.filter((search) => search.relocation).length;
   let detailsRefused: string | undefined;
   const warning = await searchPlaces(opts.searches, async (search) => {
-    const { location, keywords, relocation } = search;
+    const { location, relocation } = search;
     let details = !places ? REED_DETAILS : relocation ? Math.floor(REED_SHARED_DETAILS / places) : REED_SHARED_DETAILS;
-    for (const kw of keywords) {
+    return searchPages("reed", search, !!opts.broad, 100, async (keyword, page) => {
+      if (keyword && opts.allowTerm && !opts.allowTerm(keyword)) return 0;
       const params = new URLSearchParams({
-        keywords: kw,
+        ...(keyword ? { keywords: keyword } : { resultsToSkip: String((page - 1) * 100) }),
         locationName: location,
         distanceFromLocation: String(opts.radiusMiles),
         resultsToTake: "100",
@@ -205,7 +249,7 @@ export async function fetchReed(opts: {
           salaryMin: extra?.yearlyMinimumSalary ?? r.minimumSalary ?? null,
           salaryMax: extra?.yearlyMaximumSalary ?? r.maximumSalary ?? null,
           salaryCurrency: r.currency ?? "GBP",
-          salaryPeriod: extra?.yearlyMinimumSalary ? "year" : (extra?.salaryType ?? null),
+          salaryPeriod: extra?.yearlyMaximumSalary != null ? "year" : (extra?.salaryType ?? null),
           contractType: [extra?.contractType, extra?.fullTime ? "full time" : extra?.partTime ? "part time" : null].filter(Boolean).join(", ") || null,
           description,
           descriptionTruncated: truncated,
@@ -213,7 +257,8 @@ export async function fetchReed(opts: {
           closingDate: ukDate(r.expirationDate),
         });
       }
-    }
+      return data.results?.length ?? 0;
+    });
   });
   return { jobs: [...found.jobs.values()], duplicates: 0, warning: [warning, detailsRefused].filter(Boolean).join("; ") || undefined };
 }

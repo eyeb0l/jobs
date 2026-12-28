@@ -122,6 +122,7 @@ export function modelInfo(id: string): ModelInfo {
 export const TASKS = {
   cv_parse: { label: "Read CV into structured facts", defaultEffort: "low" },
   job_extract: { label: "Extract job details from pasted text or pages", defaultEffort: "low" },
+  cv_transfer: { label: "Suggest transferable skills", defaultEffort: "low" },
   job_match: { label: "Assess job fit", defaultEffort: "low" },
   cv_tailor: { label: "Tailor CV", defaultEffort: "medium" },
   cover_letter: { label: "Write cover letter", defaultEffort: "medium" },

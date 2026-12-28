@@ -21,6 +21,18 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / Math.min(a.size, b.size) * (inter / Math.max(a.size, b.size)) ** 0.25;
 }
 
+export function keywordExclusion(job: Pick<NormalisedJob, "title" | "description">, profile: Profile) {
+  const haystack = `${job.title}\n${job.description}`.toLowerCase();
+
+  for (const kw of profile.excludeKeywords) {
+    const k = kw.trim().toLowerCase();
+    if (k && new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(haystack)) {
+      return `Contains excluded keyword “${kw.trim()}”`;
+    }
+  }
+  return null;
+}
+
 export interface Prescore {
   score: number;
   titleScore: number;
@@ -34,14 +46,9 @@ export interface Prescore {
  * the candidate lacks (employer requirements are a wishlist).
  */
 export function prescore(job: NormalisedJob, profile: Profile, cv: Cv): Prescore {
+  const excluded = keywordExclusion(job, profile);
+  if (excluded) return { score: 0, titleScore: 0, skillHits: [], excluded };
   const haystack = `${job.title}\n${job.description}`.toLowerCase();
-
-  for (const kw of profile.excludeKeywords) {
-    const k = kw.trim().toLowerCase();
-    if (k && new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(haystack)) {
-      return { score: 0, titleScore: 0, skillHits: [], excluded: `Contains excluded keyword “${kw.trim()}”` };
-    }
-  }
 
   // Title similarity against target titles (fall back to CV job titles / headline).
   const targets = profile.targetTitles.length

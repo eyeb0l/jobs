@@ -1,12 +1,17 @@
 import "server-only";
 import { newId, openJSON, sealJSON } from "./crypto";
-import { all, get, now, run, tx } from "./db";
+import { all, db, get, now, run, tx } from "./db";
 import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
 import { canonicalJobUrl, jobListing, linkKey, urlDedupeKey } from "./job-url";
-import { classifyJobLocation, needsMove } from "./location";
+import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
 import type { MatchResult, ScreenResult } from "./matching/schema";
-import { getProfile } from "./profile";
+import type { CvMatch } from "./matching/cv";
+import { belowSalary } from "./matching/salary";
+import { discoveryMatcher } from "./matching/transfer";
+import { keywordExclusion } from "./matching/heuristic";
+import { dateInput, ukDate } from "./text";
+import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
 
@@ -413,7 +418,7 @@ export interface JobFilter {
   q?: string;
   source?: string;
   minScore?: number;
-  sort?: "score" | "recent";
+  sort?: "score" | "recent" | "cv";
   limit?: number;
   offset?: number;
   closingFrom?: string;
@@ -457,13 +462,53 @@ export function countJobs(f: JobFilter): number {
   return get<{ n: number }>(`SELECT COUNT(*) AS n ${from}`, ...params)!.n;
 }
 
-export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): (Job & { rankShift?: number })[] {
+export type RankedJob = Job & { rankShift?: number; cvMatch?: CvMatch; deprioritised?: string | null };
+
+/** Score the full filtered set against today's CV. Stream the descriptions
+ * so memory scales with IDs and scores, not the size of the advert archive. */
+function listByCv(from: string, params: (string | number)[], limit: number, offset: number, evidence?: AdaptiveEvidence): RankedJob[] {
+  const matcher = discoveryMatcher(getCv().cv);
+  const profile = getProfile();
+  const { includeROI, includeRemote, broadDiscovery, cvDiscovery } = getConfig().search;
+  const today = ukDate();
+  if (!matcher.ready) {
+    return all<JobRow>(`SELECT ${columns} ${from} ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id LIMIT ? OFFSET ?`,
+      ...params, limit, offset).map(toJob);
+  }
+  const rows = db().prepare(`SELECT j.id, ${adaptiveColumns}, j.description, j.closing_date, j.remote, j.remote_regions,
+    j.found_near, j.salary_min, j.salary_max, j.salary_period, j.salary_currency, j.salary_text, a.id AS tracked, COALESCE(j.posted_at, j.created_at) AS recent ${from}`).iterate(...params);
+  type Candidate = Pick<JobRow, "salary_min" | "salary_max" | "salary_period" | "salary_currency" | "salary_text" | "id" | "title" | "description" | "closing_date" | "remote" | "remote_regions" | "found_near" | "location">
+    & AdaptiveAttributes & { tracked: string | null; recent: string };
+  const ranked = [];
+  for (const row of rows) {
+    const job = row as Candidate;
+    const closing = dateInput(job.closing_date);
+    const place = assessLocation({ ...job, foundNear: job.found_near, remoteRegions: regionsOf(job) }, profile, { includeROI });
+    const reason = closing && closing < today ? "Closing date passed" : !place.ok ? "Outside your current locations or work modes"
+      : broadDiscovery && cvDiscovery && job.remote === "remote" && !includeRemote ? "Remote jobs excluded"
+      : belowSalary({ salaryMin: job.salary_min, salaryMax: job.salary_max, salaryPeriod: job.salary_period,
+          salaryCurrency: job.salary_currency, salaryText: job.salary_text }, profile.salaryMin) ? "Below your minimum salary"
+      : keywordExclusion(job, profile);
+    const base = matcher.score(job.description);
+    const shift = !reason && base && !job.tracked && evidence ? adaptiveShift(job, evidence) : 0;
+    ranked.push({ id: job.id, recent: job.recent, score: base + shift, shift, reason });
+  }
+  ranked.sort((a, b) => Number(!!a.reason) - Number(!!b.reason) || b.score - a.score ||
+    b.recent.localeCompare(a.recent) || a.id.localeCompare(b.id));
+  const page = new Map(ranked.slice(offset, limit < 0 ? undefined : offset + limit).map(j => [j.id, j]));
+  return jobsById([...page.keys()]).map(job => ({
+    ...job, rankShift: page.get(job.id)?.shift, deprioritised: page.get(job.id)?.reason, cvMatch: matcher.match(job.description),
+  }));
+}
+
+export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): RankedJob[] {
   const { from, params } = filteredJobs(f);
   const baseScore = "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0)";
   const recent = "COALESCE(j.posted_at, j.created_at) DESC, j.id";
   const order = f.sort === "recent" ? recent : `${baseScore} DESC, ${recent}`;
   const limit = f.limit ?? 200;
   const offset = Math.max(0, f.offset ?? 0);
+  if (f.sort === "cv") return listByCv(from, params, limit, offset, evidence);
   if (!evidence || f.sort === "recent" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
     return all<JobRow>(`SELECT ${columns} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
   }
@@ -564,6 +609,35 @@ export function unscoredCandidates(minPrescore: number, limit: number, minScreen
     minPrescore,
     limit,
   ).map(toJob);
+}
+
+/** Re-rank outstanding broad searches against today's CV and preferences.
+ * Never spend the automatic allowance on expired, tracked or review-only jobs. */
+export function broadCandidates(limit: number, stage: "screen" | "assess", screening: boolean, onlyId?: string) {
+  const { search, ai } = getConfig();
+  const profile = getProfile();
+  const matcher = discoveryMatcher(getCv().cv);
+  if (!matcher.ready) return [];
+  const today = ukDate();
+  const cutoff = Date.now() - search.maxAgeDays * 86400_000;
+  const rows = db().prepare(`${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed'
+    AND a.id IS NULL AND j.match_score IS NULL AND j.match_error IS NULL AND j.screen_review_only = 0
+    ${stage === "screen" ? "AND j.screened_at IS NULL AND j.screen_error IS NULL" : ""}
+    ${onlyId ? "AND j.id = ?" : ""}`).iterate(...(onlyId ? [onlyId] : []));
+  const ranked = [];
+  for (const row of rows) {
+    const job = toJob(row as unknown as JobRow);
+    const closing = dateInput(job.closingDate);
+    if ((closing && closing < today) || Date.parse(job.postedAt ?? job.createdAt) < cutoff ||
+        (!search.includeRemote && job.remote === "remote") || !assessLocation(job, profile, search).ok ||
+        belowSalary(job, profile.salaryMin) || keywordExclusion(job, profile)) continue;
+    const score = matcher.score(job.description);
+    if (score < ai.minPrescoreForAI) continue;
+    if (stage === "assess" && screening && job.screenScore !== null &&
+        (job.screenScore < ai.screen.minScore || (job.screenBlocker ?? 0) >= SCREEN_BLOCKER_CUTOFF)) continue;
+    ranked.push({ id: job.id, score, recent: job.createdAt });
+  }
+  return ranked.sort((a, b) => b.score - a.score || b.recent.localeCompare(a.recent)).slice(0, limit);
 }
 
 /** Jobs that haven't been screened or assessed yet, newest first. Failed screens aren't retried automatically. */

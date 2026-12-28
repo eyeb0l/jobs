@@ -358,3 +358,43 @@ test("NICS advances past rejected summaries to find a skills-only match in later
   assert.equal((await runFetch("manual")).added, 0);
   assert.ok(!requests.includes(target));
 });
+
+test("all-sector JobApplyNI advances past the first page and resumes deferred details", async () => {
+  const seen = new Set<string>();
+  const requests: number[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname === "/") {
+      assert.equal(url.searchParams.has("keyword"), false);
+      const page = Number(url.searchParams.get("CurrentPage"));
+      requests.push(page);
+      return new Response(search(Array.from({ length: 10 }, (_, i) => (page - 1) * 10 + i + 1)) +
+        (page < 2 ? '<div class="paginationBar"><a class="page-link">Next</a></div>' : ""));
+    }
+    const id = url.searchParams.get("Id")!;
+    seen.add(id);
+    return new Response(detail(Number(id)));
+  };
+  assert.equal((await fetchJobApplyNI([], id => seen.has(id), true)).jobs.length, 12);
+  assert.equal((await fetchJobApplyNI([], id => seen.has(id), true)).jobs.length, 8);
+  assert.equal(seen.size, 20);
+  assert.deepEqual(requests, [1, 2, 2]);
+});
+
+test("all-sector searches progress when filtered adverts fill the detail allowance", async () => {
+  const visits: number[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    if (url.pathname === "/") {
+      if (url.searchParams.get("CurrentPage") === "2") return new Response(search([26]));
+      return new Response(search(Array.from({ length: 25 }, (_, i) => i + 1)) +
+        '<div class="paginationBar"><a class="page-link">Next</a></div>');
+    }
+    const id = Number(url.searchParams.get("Id"));
+    visits.push(id);
+    return new Response(detail(id));
+  };
+  // None become known because they are outside the selected salary range.
+  for (let run = 0; run < 3; run++) await fetchJobApplyNI([], () => false, true);
+  assert.deepEqual(visits, Array.from({ length: 26 }, (_, i) => i + 1));
+});

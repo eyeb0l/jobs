@@ -323,6 +323,20 @@ curl -s https://squiggle.spaniel-delta.ts.net:4850/api/health          # {"ok":t
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:4850/login   # 403: no Tailscale identity
 ```
 
+## CV discovery
+
+Use the pinned installation above. Choose a free port and an isolated artifact directory. Reuse the build if it already matches the checkout.
+
+```sh
+node --conditions=react-server --import tsx --test --test-concurrency=2 tests/unit/{cv-discovery,adaptive,heuristic,job-browsing,ni-sources,relocation,backlog,fast-mode,cv-grounding,master-cv,screen,location}.test.ts
+JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
+E2E_BUILT=1 E2E_PORT=43969 E2E_ARTIFACT_DIR=artifacts/cv-final pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|add a job, assess|CV discovery|transferable skills|semantic matching|adaptive fit|NI sources:|relocat|skipped vacancies:'
+```
+
+The CV tests intercept board requests and cover ordered approvals, edits, broad feeds with no queries, scheduled fetching, filtering, ranking before pagination and application feedback. Playwright uses the managed mock server and synthetic adverts. It checks the unfamiliar role ranks first, inspects the evidence, saves and reverses the source setting, and verifies the selected terms. Inspect `cv-{results,evidence,sources}-{1440,390}.png` and `browser-health.json` under the CV test’s output directory. The transferable skills test generates mock phrases, checks approval, independent board selection and revocation, then compares the CV bullet with the highlighted advert. Inspect `cv-transfer-{review,evidence}-{1440,390}.png` and its browser health report. Unit tests also intercept a synthetic provider response to check stale CV handling and budget checks. This verifies the workflow without measuring live model quality, spending credits or contacting job boards.
+
+Semantic matching tests use the real local embedding weights installed by pnpm, with synthetic CVs, intercepted board requests and mock paid assessments. They cover paraphrase evidence, cache separation, minimum pay, title-free pagination, resuming deferred JobApplyNI details, duplicate suppression and automatic selection. Inspect `semantic-{sources,evidence,assessment}-{1440,390}.png` and `browser-health.json` in the semantic matching test output. Regression cases withdraw board permissions during a fetch, intercept errors echoing synthetic credentials, turn off automatic AI checks while a board is responding and exhaust the JobApplyNI detail allowance with rejected adverts. The local matching threshold and the detailed assessment score are different scales.
+
 ## Adaptive fit
 
 Run `node --conditions=react-server --import tsx --test tests/unit/adaptive.test.ts` for history, weighting, sample thresholds and ranking before pagination.

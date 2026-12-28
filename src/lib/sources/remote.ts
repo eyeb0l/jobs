@@ -1,3 +1,4 @@
+import { getMeta, setMeta } from "../settings";
 import { htmlToText } from "../text";
 import type { NormalisedJob } from "../types";
 import { getJSON, toISO } from "./http";
@@ -60,11 +61,26 @@ interface HimalayasJob {
 }
 
 export async function fetchHimalayas(keywords: string[]): Promise<NormalisedJob[]> {
+  return (await himalayasPages(keywords)).jobs;
+}
+
+export async function himalayasPages(keywords?: string[], allowTerm?: (term: string) => boolean) {
+  const broad = !keywords;
   const out: NormalisedJob[] = [];
-  for (const q of keywords.slice(0, 4)) {
-    const data = await getJSON<{ jobs: HimalayasJob[] }>(
-      `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(q)}&limit=20`,
-    );
+  const key = "himalayas_broad_cursor";
+  let cursor = "";
+  for (let i = 0; i < (broad ? 4 : Math.min(4, keywords.length)); i++) {
+    if (!broad && allowTerm && !allowTerm(keywords[i])) continue;
+    const url = broad ? "https://himalayas.app/jobs/api?limit=20" + (cursor ? "&cursor=" + encodeURIComponent(cursor) : "")
+      : `https://himalayas.app/jobs/api/search?q=${encodeURIComponent(keywords[i])}&limit=20`;
+    let data;
+    try {
+      data = await getJSON<{ jobs: HimalayasJob[]; nextCursor?: string }>(url);
+    } catch (err) {
+      if (!cursor) throw err;
+      if (err instanceof Error && /^HTTP (400|404)\b/.test(err.message)) setMeta(key, "");
+      return { jobs: out, duplicates: 0, warning: "Some Himalayas result pages could not be read." };
+    }
     for (const j of data.jobs ?? []) {
       const regions = j.locationRestrictions ?? [];
       out.push({
@@ -87,6 +103,12 @@ export async function fetchHimalayas(keywords: string[]): Promise<NormalisedJob[
         closingDate: toISO(typeof j.expiryDate === "string" ? Number(j.expiryDate) : j.expiryDate),
       });
     }
+    if (broad) {
+      const next = data.nextCursor;
+      cursor = next && next.length <= 512 ? (!i && getMeta(key)) || next : "";
+      setMeta(key, cursor);
+      if (!cursor) break;
+    }
   }
-  return out;
+  return { jobs: out, duplicates: 0 };
 }

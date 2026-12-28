@@ -35,6 +35,8 @@ import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
 import { getJob, jobPlacer } from "@/lib/jobs";
 import { relocationSummary } from "@/lib/location";
+import type { CvHit } from "@/lib/matching/cv";
+import { discoveryMatcher } from "@/lib/matching/transfer";
 import { VERDICT_LABELS, type ScreenResult } from "@/lib/matching/schema";
 import { getCv, getProfile } from "@/lib/profile";
 import { SOURCE_LABELS } from "@/lib/sources";
@@ -47,7 +49,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   return { title: job ? job.title : "Job" };
 }
 
-const STATUS_LABEL: Record<string, string> = { partial: "Partly evidenced", transferable: "Transferable", not_evidenced: "Not in your CV" };
+const STATUS_LABEL: Record<string, string> = { partial: "Partly evidenced", transferable: "Transferable", attainable: "Attainable before starting", not_evidenced: "Not in your CV" };
 
 /** One line for a job that has a quick screen but no full assessment yet. */
 function screenSummary(screen: ScreenResult | null, blocker: number | null): string {
@@ -55,6 +57,19 @@ function screenSummary(screen: ScreenResult | null, blocker: number | null): str
   const likely = top ? `Quick screen: most likely ${VERDICT_LABELS[top.verdict].toLowerCase()}` : "Quick screen estimate";
   const warning = blocker !== null && blocker >= 0.5 ? ", possibly with a hard requirement you can't meet" : "";
   return `${likely}${warning}. An AI assessment explains how your CV lines up.`;
+}
+
+function AdvertExcerpt({ text, hit }: { text: string; hit: CvHit }) {
+  const end = hit.offset + hit.advert.length;
+  const before = text.slice(Math.max(0, hit.offset - 70), hit.offset).split(/[.!?•\n]\s*/).at(-1)!;
+  const after = text.slice(end, end + 70).split(/[.!?•\n]/)[0];
+  return (
+    <span>
+      {before.length === 70 ? "…" + before.replace(/^\S*\s*/, "") : before}
+      <strong className="font-medium text-accent">{hit.advert}</strong>
+      {after.length === 70 ? after.replace(/\s*\S*$/, "") + "…" : after}
+    </span>
+  );
 }
 
 export default async function JobPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ added?: string; existing?: string; from?: string }> }) {
@@ -74,7 +89,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canMatch = aiAvailable("job_match");
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
-  const hasCv = !cvIsEmpty(getCv().cv);
+  const { cv } = getCv();
+  const hasCv = !cvIsEmpty(cv);
+  const { hits } = discoveryMatcher(cv).match(job.description);
   const { cv_tailor: cvRoute, cover_letter: letterRoute } = getConfig().ai.routes;
   const salary = salaryLabel(job);
   const place = jobPlacer()(job);
@@ -193,12 +210,28 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     : job.screenScore !== null
                       ? screenSummary(job.screen, job.screenBlocker)
                       : job.prescore !== null
-                      ? "The score is a keyword estimate. An AI assessment weighs your whole CV against the advert."
+                      ? "This is the local estimate from when the job was added. An AI assessment weighs your whole CV against the advert."
                       : "Run an assessment to see how your CV lines up."}
                 </p>
                 {job.matchError && !m && <p className="mt-2 text-[0.88rem] text-bad">Last attempt failed: {job.matchError}</p>}
               </div>
             </div>
+
+            {hits.length > 0 && (
+              <details className="mt-4 rounded-lg bg-sunken px-4 py-3 text-sm">
+                <summary className="cursor-pointer font-medium">What matches your CV ({hits.length})</summary>
+                <p className="mt-2 text-muted">{hits.some(h => h.semanticEvidence) ? "Similar responsibilities are estimated locally from meaning. Check the scope and level of experience required." : hits.some(h => h.transferEvidence) ? "Transferable skills are possible connections you approved. Check the original requirements." : `Shared wording from your current CV and ${job.descriptionTruncated ? "the saved excerpt" : "the advert"}. Check the requirements before applying.`}</p>
+                <table className="mt-2 w-full table-fixed text-left">
+                  <thead><tr className="text-muted"><th className="w-2/5 py-2 font-medium">Your CV</th><th className="font-medium">Advert</th></tr></thead>
+                  <tbody>{hits.map(hit => (
+                    <tr key={hit.section + hit.term} className="border-t border-line">
+                      <td className="break-words py-2 pr-3">{hit.semanticEvidence ?? hit.transferEvidence ?? hit.term}<span className="block text-xs text-muted">{hit.section}</span></td>
+                      <td className="break-words py-2 align-top"><AdvertExcerpt text={job.description} hit={hit} /></td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </details>
+            )}
 
             {relocation.length > 0 && (
               <section aria-labelledby="relocation-h" className="mt-5 flex items-start gap-2.5 rounded-lg bg-sunken px-4 py-3 text-[0.91rem] leading-relaxed">
@@ -225,7 +258,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 )}
                 <div className="grid gap-6 md:grid-cols-2">
                   <div>
-                    <h3 className="eyebrow mb-3">Where you match</h3>
+                    <h3 className="eyebrow mb-3">Demonstrated skills</h3>
                     <ul className="flex flex-col gap-3">
                       {m.strengths.map((s, i) => (
                         <li key={i} className="flex gap-2.5">
@@ -251,8 +284,8 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                           <div>
                             <div className="text-[0.95rem]">
                               {g.requirement}{" "}
-                              <span className="text-[0.76rem] text-muted">
-                                · {STATUS_LABEL[g.status]}
+                              <span className="block text-[0.8rem] font-medium text-accent">
+                                {STATUS_LABEL[g.status]}
                                 {g.importance === "essential" ? " · listed as essential" : ""}
                               </span>
                             </div>
