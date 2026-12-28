@@ -359,7 +359,10 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
       "SELECT title, company, location, url, apply_url, external_id, description FROM jobs WHERE id = ?", id,
     );
     if (!current) throw new Error("Job not found.");
-    if (j.description !== undefined && j.description !== current.description) map.cover_letter_requested = null;
+    if (j.description !== undefined && j.description !== current.description) {
+      // Even undoing the edit cannot restore the score without its letter hint.
+      map.cover_letter_requested = map.match_basis = null;
+    }
     if (j.title !== undefined || j.company !== undefined) {
       map.fingerprint = fingerprintOf({
         title: j.title ?? current.title,
@@ -582,24 +585,26 @@ export function deleteJob(id: string) {
   run("DELETE FROM jobs WHERE id = ?", id);
 }
 
-export function saveMatch(id: string, match: MatchResult, model: string, coverLetterRequested: boolean, basis: string | null = null) {
-  run(
+type AssessedAdvert = Pick<Job, "id" | "description">;
+
+export function saveMatch({ id, description }: AssessedAdvert, match: MatchResult, model: string, basis: string | null = null) {
+  return run(
     `UPDATE jobs SET match_score = ?, match_verdict = ?, match_json = ?, match_model = ?, matched_at = ?, match_error = NULL,
-       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ?`,
+       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ? AND description = ?`,
     Math.max(0, Math.min(100, Math.round(match.score))),
     match.verdict,
     sealJSON(match, `job.match:${id}`),
     model,
     now(),
-    coverLetterRequested ? 1 : 0,
+    match.coverLetterRequested ? 1 : 0,
     basis,
     now(),
-    id,
-  );
+    id, description,
+  ).changes === 1;
 }
 
-export function saveMatchError(id: string, error: string) {
-  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
+export function saveMatchError({ id, description }: AssessedAdvert, error: string) {
+  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ? AND description = ?", error.slice(0, 500), now(), id, description);
 }
 
 /** Above this probability of a hard blocker, a screened job isn't auto-assessed. */

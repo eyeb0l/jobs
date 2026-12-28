@@ -58,11 +58,13 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
         };
       },
     });
-    saveMatch(jobId, data, model, data.coverLetterRequested, matchBasis(job, profile, cv));
+    if (!saveMatch(job, data, model, matchBasis(job, profile, cv))) {
+      return { ok: false, error: "The advert changed during assessment. Reassess the updated advert." };
+    }
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    saveMatchError(jobId, msg);
+    saveMatchError(job, msg);
     return { ok: false, error: msg };
   }
 }

@@ -152,7 +152,7 @@ test("both boards share a fit-ordered queue, constrained by the browser's site p
   const low = await save("https://www.nijobs.com/job/2061049");
   for (const [id, score] of [[high, 95], [low, 90]] as const) {
     const j = getJob(id)!;
-    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+    saveMatch(j, { ...j.match!, score }, j.matchModel!, j.matchBasis);
   }
   configure("check", { sites: ["NIJobs", "NIJobFinder"] });
   run("UPDATE jobs SET apply_url = ? WHERE id = ?", getJob(low)!.url, high);
@@ -680,7 +680,7 @@ test("strict full fit, fresh evidence and preference filters, never estimated or
   configure("check", { above: 50 });
   run("UPDATE jobs SET match_json = NULL, screen_score = 100 WHERE id = ?", id);
   assert.match(why()!, /full fit/);
-  saveMatch(id, { ...original.match!, hardBlockers: ["Licence"] }, "mock", false, original.matchBasis!);
+  saveMatch(original, { ...original.match!, hardBlockers: ["Licence"] }, "mock", original.matchBasis);
   assert.match(why()!, /blocker/);
   assert.ok((await assessJob(id)).ok);
   run("UPDATE jobs SET screen_review_only = 1");
@@ -961,6 +961,31 @@ test("a preselected CV is left alone after a stale check, revoked permission, ch
   assert.equal(getApplication(jobId), null);
 });
 
+test("restoring the advert cannot clear an assessment warning and reuse its score", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  for (const board of [url, finder]) {
+    const id = await save(board);
+    const job = getJob(id)!;
+    saveMatch(job, { ...job.match!, coverLetterRequested: true }, "mock", job.matchBasis);
+    assert.match(candidateFor(id, inputs())!.blocked!, /possible letter/);
+    updateJobDetails(id, { description: advert + " More detail." });
+    updateJobDetails(id, { description: advert });
+    assert.match(candidateFor(id, inputs())!.blocked!, /Reassess/);
+  }
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+});
+
+test("an assessment finishing after an edit cannot restore the old letter request", async () => {
+  const id = await save(url, advert + " Attach a covering letter.");
+  const pending = assessJob(id);
+  updateJobDetails(id, { description: advert });
+  assert.equal((await pending).ok, false);
+  assert.equal(getJob(id)!.documentPolicy.packets, "either");
+  assert.equal(getJob(id)!.matchBasis, null);
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())!.blocked, null);
+});
+
 test("instructions lost at the storage limit cannot authorise an application", async () => {
   configure();
   const id = await save(url, advert.padEnd(60_000, " ") + "No CVs.");
@@ -1071,7 +1096,7 @@ test("only the highest qualifying copy of a listing is queued, and existing appl
   const second = await save(url.replace(listing, "108765433"), otherDuties);
   for (const [id, score] of [[first, 89], [duplicate, 96], [second, 88]] as const) {
     const j = getJob(id)!;
-    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+    saveMatch(j, { ...j.match!, score }, j.matchModel!, j.matchBasis);
   }
   configure();
   const preview = [...queuePreview(inputs())];
