@@ -170,10 +170,16 @@ function specificResponse(s: string, hasDocument: boolean) {
   return !!action && (action.index === 0 || ask.test(s) || duty.test(s) || applying.test(s)) && subject.test(addressed.slice(action.index, action.index + 90));
 }
 
-// The online Apply button is the current route. A separate form, address,
-// portal or route with missing details needs a person.
+// Only the current page and its Apply control name the route we can
+// inspect. Keep these tokens in place until the whole request matches.
+export function boardRoute(s: string) {
+  return s.replace(/\b(?:the )?(?:online )?(?:apply(?: now| for this job)? )?(?:button|link)(?: (?:above|below|provided|on this (?:page|advert)|at the foot of (?:the|this) advert))?\b/g, "BUTTON")
+    .replace(/\b(?:(?:using|through|via|on|from) (?:this (?:site|page|advert|listing|job board)|BUTTON|apply(?: now)?(?: below)?)|by clicking (?:BUTTON|apply(?: now)?))\b/g, "HERE");
+}
+
 function standardRoute(s: string) {
-  return /^(?:please )?(?:apply(?: now| online| through this site)?|complete the online application|use the apply button to SEND your application|use the link below to apply|apply (?:online )?(?:using|via) the (?:link|button) (?:provided|below))$/.test(s.replace(deadline, ""));
+  if (!/\b(?:apply|application)\b/.test(s)) return false;
+  return /^(?:please )?(?:apply(?: now| here| below| online)?(?: HERE)?|complete the online application|use BUTTON(?: to (?:SEND your application|apply))?)$/.test(boardRoute(s.replace(deadline, "")));
 }
 
 // Evidence requested at interview and materials handled in the role are

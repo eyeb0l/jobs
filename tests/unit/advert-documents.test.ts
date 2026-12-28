@@ -124,6 +124,7 @@ test("a separate instruction can rule out an otherwise valid application", () =>
     ["Apply online.", "Your application must include a fundraising plan."],
     ["Complete your application.", "Applications must be submitted through Workday."],
     ["Please submit a CV.", "Apply through the employer’s careers site."],
+    ["A cover letter is required.", "Please use the link below."],
     ["Cover letters are optional.", "External candidates must submit one."],
     ["We require a cover letter.", "Do not submit a covering letter."],
     ["No cover letter.", "A video is required."],
@@ -732,9 +733,13 @@ test("directions to the current form can frame a request but cannot change its o
       "To apply, click Apply now and send " + object + ".",
       "When you apply, please upload " + object + ".",
       "Use the Apply button below to submit " + object + ".",
+      "To be considered for this role, provide " + object + " via this site by noon on Monday.",
+      "Please attach " + object + " through this advert.",
+      "For consideration, upload " + object + " by clicking Apply.",
     ]) assert.equal(advertDocuments(text).packets, expected, text);
   }
-  for (const route of ["via the employer’s website", "to our HR team", "through the portal", "using the form in the pack"]) {
+  for (const route of ["via the employer’s website", "to our HR team", "through the portal", "using the form in the pack",
+    "via our careers site", "via this site and post a copy", "through this page if you work here", "via Apply as a single file"]) {
     assert.equal(advertDocuments("Please upload a CV and cover letter " + route).packets, "review", route);
   }
 });

@@ -1,23 +1,22 @@
-import { applicantPrefix, background, completeIntroduction, deadline, negations, precedesInstruction, separateNotice } from "./advert-clauses";
+import { applicantPrefix, background, boardRoute, completeIntroduction, deadline, negations, precedesInstruction, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
 const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|(?:(?:applying|applications) )?for (?:this|the) (?:job|role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
-const button = /\b(?:the )?(?:online )?(?:(?:apply(?: now)? )?(?:button|link))(?: (?:above|below|provided|on this page))?\b/g;
-const requestVerb = /^(?:SEND(?: us| in)?|drop us|apply(?: here| below| now| online)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|(?:the )?documents we (?:need|require) are|(?:apply|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
+const requestVerb = /^(?:SEND(?: us| in| through)?|drop us|(?:apply(?: here| below| now| online)?|applications are welcome)(?: directly)?(?: HERE)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|you(?:'ll| will) need|(?:the )?documents we (?:need|require) are|(?:apply(?: here)?|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
 
 function instructionText(action: string) {
-  return action.replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
+  return boardRoute(action).replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
+    .replace(/^(?:in order to apply|for consideration|at the application stage|to register your interest) /, "")
     .replace(heading, "").replace(heading, "")
     .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
     .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
-    .replace(button, "BUTTON")
     .replace(/^(?:click|use) BUTTON to e-?mail /, "SEND ")
-    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?)(?: here)? (?:to|and) |apply (?:using|via) BUTTON and |we ask that )/, "")
+    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?|below)(?: here)? (?:to|and) |apply HERE and |we ask that )/, "")
     .replace(/^(?:interested )?(?:applicants|candidates) are asked (not to )/, "$1")
     .replace(/^applications (?:should|must) comprise /, "SEND ")
-    .replace(applicantPrefix, "").replace(/^(?:please |simply )/, "")
+    .replace(applicantPrefix, "").replace(/^(?:please |simply |also (?=SEND ))/, "")
     .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
     .replace(/^DONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
@@ -34,8 +33,8 @@ function instructionText(action: string) {
 
 function requestObject(text: string) {
   if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
-  return text.replace(/ for (?:consideration|a confidential discussion)$/, "").replace(deadline, "")
-    .replace(/ (?:in confidence|here|below|today|too|via this (?:advert|listing)|through this page|(?:using|via|through) (?:BUTTON|apply(?: now)?(?: below)?))$/, "");
+  return text.replace(/ (?:for consideration|(?:for|to arrange) a (?:confidential|informal) (?:discussion|chat))$/, "")
+    .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|(?:to your application )?HERE)$/, "");
 }
 
 // Reduce both voices to the same object. Rejecting a letter, rejecting
@@ -85,7 +84,7 @@ function direction(raw: string) {
   const extra = /^ASK CV (?:and|but) (.+)$/.exec(s);
   if (extra && excludesExtras(extra[1])) return "refused";
   // Only an affirmative request can treat the objects as an unordered pair.
-  const request = s.replace(/\b(CV|LETTER) (?:and|&|plus|\+|with|along with|together with|as well as|accompanied by) (CV|LETTER)\b/,
+  const request = s.replace(/\b(CV|LETTER) (?:and|&|plus|\+|with|along with|together with|as well as|accompanied by|in addition to) (CV|LETTER)\b/,
     (phrase, first, second) => first === second ? phrase : "PAIR");
   if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
   if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
