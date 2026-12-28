@@ -183,6 +183,10 @@ test("a restriction can refer back to tools in a permission or a screening notic
   ]) assert.equal(advertDocuments(text).packets, "either", text);
   const only = advertDocuments("You may use AI to polish your CV only.");
   assert.equal(only.packets === "review" && only.reason, "authorship");
+  for (const next of ["However, the content must be your own.", "It should not be used to write it.", "But only to check grammar."]) {
+    const plan = advertDocuments("You may use AI to help prepare your application. " + next, false);
+    assert.equal(plan.packets === "review" && plan.reason, "authorship", next);
+  }
 });
 
 test("the object of a refusal matters as much as the verb", () => {
@@ -843,6 +847,7 @@ test("conditions on the application survive separate sentences and either order"
   for (const instruction of [
     "Before applying, you must telephone the scheme manager.", "Tick the shifts you can cover before applying.",
     "Written applications to The Manager.", "Text 'JOB' to 12345.",
+    "To apply, text JOB to 12345.", "Please send written applications to The Manager.",
     "Only hard copies will be accepted.", "You must use our template.", "Do not identify yourself in your answers.",
     "Leave your home address off it.", "All personal information must be removed.", "You must sign it.",
     "Start with your salary expectations.", "Quote ADM/34.", "Provide a written example against each criterion.",
@@ -852,6 +857,7 @@ test("conditions on the application survive separate sentences and either order"
     }
   }
   for (const extra of ["We will ask for your salary expectations at interview.", "Please bring two references to your interview.",
+    "You will send text messages to 500 customers a week.", "Respond to written applications to the council.",
     "We anonymise all CVs before sending them to our selection panel.", "The selection panel will print your CV on A4 paper."]) {
     assert.equal(advertDocuments("Please send your CV. " + extra).packets, "either", extra);
     assert.equal(advertDocuments(extra.slice(0, -1) + "\nPlease attach a photograph.").packets, "review", extra);

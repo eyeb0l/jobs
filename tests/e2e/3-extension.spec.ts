@@ -81,6 +81,8 @@ test("board capture catches instructions outside the job description", async ({ 
     await page.reload();
     for (const html of [
       "<footer>Please quote the job reference on your CV.</footer>",
+      "<dl><dt>Cover letter?</dt><dd>Required</dd></dl>", "<dl><dt>Can I use AI?</dt><dd>No.</dd></dl>",
+      "<dl><dt>CV?</dt><dd>Not accepted.</dd></dl>", "<dl><dt>Email subject</dt><dd>Job reference 123456</dd></dl>",
       "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
       "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
       "<p>Do not</p><p>use</p><p>AI.</p>", "<p>Resist the temptation to get a bot to draft it.</p>",

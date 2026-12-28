@@ -28,10 +28,10 @@ export function advertNotices(lines, labels = []) {
     if (/\b(?:signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
     if ((previousTool || tool.test(s)) && /\b(?:(?:not|don't|cannot) use (?:it|them)|(?:declare|disclose|acknowledge) (?:it|this|any use))\b/.test(s)) return true;
     if (authorship(s) || (documentName.test(s) && direction.test(s))) return true;
-    if (/\breference #?\d+\b/.test(s) && /\b(?:write|mark|mention|put|quoted|quoting|reference #?\d+ (?:on|in|with))\b/.test(s)) return true;
+    if (/\breference #?\d+\b/.test(s) && /\b(?:write|mark|mention|put|quoted|quoting|cite|enter|subject|reference #?\d+ (?:on|in|with))\b/.test(s)) return true;
     if (material.test(s) && (direction.test(s) || /\b(?:add|return|state|specify|tell us|remove|complete|indicate|respond to|use|address|give|share)\b/.test(s))) return true;
     if (/\b(?:apply|applications?(?: submitted| made)?) (?:only )?(?:by|via|through|at|using|in writing|in person)\b/.test(s)) return true;
-    if (/\b(?:written applications? to|text ["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
+    if (/\b(?:(?<!\brespond to )written applications? to|text (?!messages\b)["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
     if (/\b(?:application packs?|before (?:you apply|applying)|prior to applying|e-?mail (?:us|your application)|register on|only accept applications)\b/.test(s)) return true;
     if (/\b(?:applications? [^.!?;]{0,60}(?:only|not accepted|must|on our|via|through|emailed|in person)|(?:not|don't|cannot) accept applications?)\b/.test(s)) return true;
     if (s.includes("@") && /\b(?:send|apply|e-?mail|submit|forward)\b/.test(s)) return true;
@@ -45,11 +45,15 @@ export function advertNotices(lines, labels = []) {
     let pending = "";
     let label = "";
     let previousTool = false;
+    let awaitingAnswer = false;
     for (const raw of blocks) {
       const s = raw.normalize("NFKD").replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
         .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
       if (!s) continue;
       if (heading.test(s)) return true;
+      // A definition list can put "CV?" and "Not accepted" in separate blocks.
+      if (awaitingAnswer && /^(?:yes|no|not|never|required|mandatory)\b/.test(s)) return true;
+      awaitingAnswer = false;
       const row = label ? label + " " + s : s;
       label = /^(?:job reference|salary):?$/.test(s) ? s : "";
       if (control && /^(?:(?:upload )?your cv|(?:add a )?cover(?:ing)? (?:letter|message))(?: \*| required| \((?:required|optional)\))?$/.test(s)) continue;
@@ -77,6 +81,7 @@ export function advertNotices(lines, labels = []) {
       if (end || text.length >= 480) {
         if (extra(text, previousTool)) return true;
         previousTool = tool.test(text);
+        awaitingAnswer = s.endsWith("?") && (documentName.test(text) || previousTool);
         pending = end ? "" : text.slice(-180);
       } else {
         pending = text;

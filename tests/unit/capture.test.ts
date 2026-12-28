@@ -157,6 +157,9 @@ test("URL import separates the guest form's standard terms from additional instr
     "<p>Mark your CV with job reference 123456</p>",
     "<p>Job reference</p><p>123456</p><p>on all correspondence.</p>",
     "<p>Mention the</p><p>job reference 123456</p>",
+    "<dl><dt>Email subject</dt><dd>Job reference 123456</dd></dl>", "<p>Always cite</p><p>Job reference 123456</p>",
+    "<dl><dt>Cover letter?</dt><dd>Required</dd></dl>", "<dl><dt>CV?</dt><dd>Not accepted.</dd></dl>",
+    "<dl><dt>Can I use AI?</dt><dd>No.</dd></dl>",
     "<p>Salary</p><p>Not disclosed</p><p>Please state your salary expectations.</p>",
     "<p>If you have any questions, please contact us before applying.</p>",
     "<p>Auto-generated applications will be binned.</p>", "<p>Written applications to The Manager.</p>", "<p>Text 'JOB' to 12345.</p>",
@@ -183,6 +186,7 @@ test("URL import separates the guest form's standard terms from additional instr
   for (extra of ["<p>We use AI to forecast demand.</p>", "<p>We don't use AI to shortlist applicants.</p>",
     "<dl><dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd></dl>",
     "<p>Job reference: 123456</p>", "<footer>If you have any questions, please contact us.</footer>",
+    "<p>You will send text messages to 500 customers a week.</p>", "<p>Respond to written applications to the council.</p>",
     "<h2>How to apply your skills</h2>", "<label for='coverLetter'>Covering letter (required)</label>"]) {
     assert.ok(!(await importFromUrl(url)).descriptionTruncated, extra);
   }

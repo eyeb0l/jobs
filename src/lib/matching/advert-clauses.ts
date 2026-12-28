@@ -169,6 +169,10 @@ function personalWork(s: string) {
 export function writingRule(s: string, previous = ""): Constraint | undefined {
   if (personalWork(s)) return "authorship";
   if (automated.test(previous)) {
+    // A permission in one sentence can be narrowed by the next.
+    if (allowedHelp.test(previous) &&
+        (/\b(?:(?:only|just|limited) (?:to|for)|(?:content|words|wording|it) must be (?:your|their) own)\b/.test(s)
+          || (restriction.test(s) && /\b(?:it|its|this)\b/.test(s)))) return "authorship";
     if (/^(?:but )?(?:only for|not to (?:write|draft|prepare)|for (?:grammar|spelling|proofreading|research) only)\b/.test(s)) return "authorship";
     if (/\b(?:declare|disclose|acknowledge|report|explain|tell us about) (?:it|this|that|any use|your use)\b|\b(?:any use|this|it) must be (?:declared|disclosed|reported)\b/.test(s)) return "authorship";
     if (/\b(?:use[ds]? (?:it|them|these)|do so)\b/.test(s) &&
@@ -406,7 +410,7 @@ function requiresRoute(s: string) {
   if (/\b(?:before|prior to) (?:you (?:apply|SEND)|applying|submitting)\b/.test(s) &&
       /\b(?:call|ring|(?:tele)?phone|contact|attend|visit|complete|register|tick|select|arrange|book|enquiries must)\b/.test(s)) return true;
   if (/\b(?:use|follow|click) (?:the |our )?registration link\b/.test(s)) return true;
-  if (/\b(?:written applications? to|text ["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
+  if (/\b(?:(?<!\brespond to )written applications? to|text (?!messages\b)["']?[\w-]+["']? to \+?\d+)\b/.test(s)) return true;
   if (/\bhard cop(?:y|ies)\b/.test(s) && (restriction.test(s) || duty.test(s))) return true;
   if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?(?:at|via|through)|e-?mail (?:your |all )?applications? to|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|contact|ring|go|visit) .{0,40}to apply\b/.test(s)
