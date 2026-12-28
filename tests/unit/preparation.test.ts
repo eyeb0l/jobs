@@ -87,6 +87,9 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     ["bulk pack", ""],
     ["board", "Do not use AI to write your application."],
     ["stale form", "A signed application form is also required."],
+    ["board", "Nothing else.", "Please send your CV. "],
+    ["stale form", "No other documents will be accepted.", "Please upload a CV. "],
+    ["bulk pack", "Please include nothing else.", "Send us a CV. "],
     ["board", "We offer training", "Please send a CV only\n"],
     ["board", "Do not attach a cover letter to your application.", ""],
     ["board", "Please do not send a cover letter at this stage.", ""],
@@ -148,6 +151,8 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
 
   for (const description of [
     "Please do not send a CV only. Include a covering letter.",
+    "Send your CV. Nothing else is permitted. This applies to internal candidates only.",
+    "Send your CV and cover letter. Nothing else.",
     "Applicants who send a CV only will not be considered.",
     "Please do not send a cover letter longer than one page.",
     "Do not attach your cover letter as an image.",

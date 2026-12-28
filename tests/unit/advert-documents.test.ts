@@ -133,7 +133,7 @@ test("a separate instruction can rule out an otherwise valid application", () =>
     ["CV only.", "Use the QR code to apply."],
     ["A cover letter is required.", "Except for internal candidates."],
     ["No cover letter needed.", "Mandatory for external applicants."],
-    ["Send your CV.", "Nothing else will be accepted."],
+    ["Send your CV.", "Nothing else will be accepted unless we request it."],
     ["Apply online.", "All responses must be your own."],
     ["Send your CV.", "Please share a link to your work."],
     ["Please send your CV.", "AI-generated applications are forbidden."],
@@ -287,6 +287,26 @@ test("an exclusive list needs a known object before it can rule out a letter", (
   assert.equal(advertDocuments("Please submit your CV. Do not include anything else unless asked.").packets, "review");
 });
 
+test("an exclusive follow-up closes the preceding list for the specified applicants", () => {
+  for (const extra of ["Nothing else.", "Nothing else will be accepted.", "Please include nothing else.",
+    "No other documents.", "No additional documents or messages are permitted."]) {
+    for (const hint of [null, false, true]) {
+      const cv = advertDocuments(("Send your CV. " + extra).replaceAll(" ", "\r\n"), hint);
+      assert.deepEqual(cv, { requested: false, letterRefused: true, packets: "cv" }, extra);
+      assert.equal(chooseDocuments(cv, "required"), "review");
+      for (const text of [extra + " Send your CV.", "Send your CV and a cover letter. " + extra,
+        "Send your CV. " + extra + " This applies to internal candidates only.",
+        "Send your CV. " + extra + " This only applies to internal candidates.",
+        "Send your CV. " + extra + " Except for internal applicants."]) {
+        const policy = advertDocuments(text, hint);
+        assert.equal(policy.packets, "review", text);
+        assert.equal(policy.letterRefused, false, text);
+      }
+    }
+  }
+  assert.equal(advertDocuments("Send your CV. Nothing else is required.").letterRefused, false);
+});
+
 test("a lost break after a complete employer description is distinct from an unfinished subject", () => {
   for (const [lead, ban] of [
     ["We are a place where people thrive", true],
@@ -304,6 +324,7 @@ test("a lost break after a complete employer description is distinct from an unf
 test("a later qualification can limit a refusal to a group without losing another group's request", () => {
   for (const prefix of [
     "Do not send a cover letter. This instruction is for internal applicants only.",
+    "Do not send a cover letter. For internal applicants only.",
     "Internal applicants should not send a cover letter.", "A covering letter is optional.",
   ]) {
     for (const object of ["one", "a cover letter"]) {

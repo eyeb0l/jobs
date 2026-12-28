@@ -86,7 +86,9 @@ function applicationDecision(s: string) {
 // about whether that list already included a letter.
 export function excludesExtras(s: string) {
   return /^(?:DONOT SEND(?: us)?|we (?:DONOT|will not|won't) accept) (?:anything else|any (?:other|additional) (?:files|documents) or messages)$/.test(s)
-    || /^(?:nothing else is (?:permitted|accepted)|it is all (?:that )?we (?:will )?accept|any other material will (?:lead to|result in) rejection)$/.test(s)
+    || /^(?:please )?SEND nothing else$/.test(s)
+    || /^(?:nothing else|no (?:other|additional) documents(?: or messages)?)(?: (?:is|are|will be) (?:permitted|accepted|allowed))?$/.test(s)
+    || /^(?:it is all (?:that )?we (?:will )?accept|any other material will (?:lead to|result in) rejection)$/.test(s)
     || /^(?:leave the message box (?:blank|empty)|no text is permitted in the message box|DONOT write anything in the box marked [“"]SEND LETTER[”"])$/.test(s);
 }
 

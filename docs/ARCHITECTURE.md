@@ -183,6 +183,8 @@ For an unclear instruction, auto-apply stops. A rule for internal candidates can
 
 The tracker looks for a direct ban before leaving a draft out of the inferred record. “Many applicants do not include a letter” describes behaviour. When an employer asks for a separate upload, a restriction on what goes inside the CV applies to that file alone. A long sentence or a board joining paragraphs without punctuation can still lead the tracker to include or omit a letter incorrectly. Check **Submitted documents** on the job before recording what you sent.
 
+“Nothing else” closes the list immediately before it. After a request for just a CV, it rules out a letter. After a request for both documents, the letter remains part of the list. If the next sentence limits the rule to a group of applicants, Jobs leaves the decision to you.
+
 The actor and timing matter. A panel converting files after receipt imposes no format requirement on the applicant. A question reserved for interview needs no written answer today. Jobs only makes those exceptions when it recognises the action and its scope. A job duty and an instruction to applicants can share a line, so a heading or a sentence beginning “You will” cannot exempt the rest of the text.
 
 An authorship restriction or an incomplete advert also holds bulk drafting, quick downloads and **Mark as applied**. Jobs checks again after rendering a file or ZIP. A person can still review the instructions and work on the individual job. The recogniser covers a subset of English. Incidental mentions can stop a valid application and unfamiliar instructions can go undetected.

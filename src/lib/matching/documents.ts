@@ -48,7 +48,7 @@ const rolePrefix = /^(?:(?:requirements|benefits|about the role|(?:full|paid|on-
 
 type Signal = ReturnType<typeof instruction>["rule"] | Constraint | "writing";
 const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
-const groupQualifier = /^(?:this(?: rule| instruction)?|the above) (?:applies (?:only )?to|is (?:only )?for) (?:internal|external|existing|returning|new) (?:staff|employees|applicants|candidates)(?: only)?$/;
+const groupQualifier = /^(?:(?:this(?: rule| instruction)?|the above) (?:(?:only )?applies (?:only )?to|does not apply to|is (?:only )?for) |(?:only )?for |except (?:for )?)?(?:internal|external|existing|returning|new) (?:staff|employees|applicants|candidates)(?: only)?$/;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
 // names changes string lengths and would highlight the wrong words.
@@ -107,8 +107,9 @@ function read(description: string) {
       if (inRequiredList) record("unclear");
     }
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
-    if (cvOnlyList === index - 1 && excludesExtras(action)) {
-      record("refused");
+    const scoped = groupQualifier.test(parts[index + 1]?.sentence ?? "");
+    if (excludesExtras(action)) {
+      record(!scoped && cvOnlyList === index - 1 ? "refused" : "unclear");
       continue;
     }
     // "Send both" is redundant only after a known, compulsory pair.
@@ -137,7 +138,6 @@ function read(description: string) {
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
       const { rule, writing, suggested, refused } = instruction(sentence, action, part.source);
-      const scoped = groupQualifier.test(parts[index + 1]?.sentence ?? "");
       if (!scoped && rule === "neutral" && !writing) cvOnlyList = index;
       // A heading can run into a CV-only instruction. A condition or
       // addressee can leave a genuine request for other applicants.
