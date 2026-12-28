@@ -595,6 +595,12 @@ test("a disclosure or penalty for using a writing tool stops drafting, including
     "We use AI to assess applications. You must not use it to prepare yours.",
     "Please acknowledge any use of artificial intelligence.",
     "We reject CVs written on your behalf.",
+    "Please resist the temptation to get a bot to draft the latter.",
+    "We ask you to steer clear of generative tools when applying.",
+    "If you used an LLM when drafting either document, include your prompts.",
+    "I confirm I wrote this application myself and received no help.",
+    "We accept AI assistance with formatting alone. The application text must be yours.",
+    "Confirm none of the material submitted was produced on your behalf.",
   ]) {
     const policy = advertDocuments("Apply with a CV. " + rule);
     assert.equal(policy.packets === "review" && policy.reason, "authorship", rule);
@@ -603,6 +609,12 @@ test("a disclosure or penalty for using a writing tool stops drafting, including
     "We do not use AI to sift CVs or covering letters.",
     "Our recruitment team uses artificial intelligence to assess applications.",
     "You won't be allowed to use AI during the practical assessment.",
+    "We don't use generative AI when shortlisting.",
+    "We use an automated tool to remove contact details before the panel see your CV.",
+    "Our editorial policy prohibits the use of AI to write news stories.",
+    "You'll help adults write CVs in their own words.",
+    "If invited to interview, you'll prepare a short presentation without the aid of AI.",
+    "You are welcome to use a writing assistant when preparing your application.",
   ]) {
     assert.equal(advertDocuments(context + " Please send your CV.").packets, "either", context);
     const plan = advertDocuments(context.slice(0, -1) + " and do not use AI to prepare your CV.");

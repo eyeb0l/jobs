@@ -8,9 +8,9 @@ void (globalThis.__jobsExtraInstructions = (verified = []) => {
     if (heading.test(s)) return true;
     // Smart Apply validates this exact alert while its required CV slot is empty.
     if (/^please upload your cv file[.!]?$/.test(s)) return false;
-    if (/\b(?:own (?:words|work)|unaided|unassisted|without (?:outside )?(?:assistance|help))\b/.test(s)) return true;
-    if (/\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|chatbots?|writing (?:tools?|assistants?))\b/.test(s) &&
-        /\b(?:no|not|must|your|use[ds]?|using|generated|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach)\b/.test(s) &&
+    if (/\b(?:own (?:words|work)|unaided|unassisted|must be yours|(?:without|no) (?:outside )?(?:assistance|help)|(?:written|prepared|produced|drafted) on your behalf)\b/.test(s)) return true;
+    if (/\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|(?:chat ?)?bots?|(?:generative|writing) (?:tools?|assistants?|models?|software))\b/.test(s) &&
+        /\b(?:no|not|must|your|use[ds]?|using|generated|draft\w*|write|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only)\b/.test(s) &&
         !/^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) return true;
     if (/\b(?:apply|applications?) (?:only )?(?:by|via|through|at|using|in writing)\b/.test(s)) return true;
     if (/\b(?:please|must|should|required|mandatory|provide|submit|state|specify|tell us|attach|include)\b/.test(s) &&

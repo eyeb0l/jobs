@@ -47,10 +47,11 @@ export function processedByEmployer(sentence: string) {
   if (screening.test(sentence)) return true;
   const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
   if (!staff) return false;
-  const operation = sentence.slice(staff[0].length)
+  const operation = sentence.slice(staff[0].length).replace(/^uses? (?:an? )?(?:automated|ai) (?:tool|system) to /, "")
+    .replace(/ before (?:the |our )?(?:selection )?panel (?:sees?|reviews?) (?:CV|applications?)$/, "")
     .replace(/ (?:before (?:shortlisting|(?:passing|sending) them to (?:the|our) (?:selection )?(?:panel|assessors))|when we (?:download|receive) the documents)$/, "");
   return /^(?:assess(?:es)?|scores?|reviews?|screens?) (?:each )?CV against (?:the )?(?:published |essential )?(?:criteria|job description|person specification)(?: in the (?:role profile|person specification))?$/.test(operation)
-    || /^(?:removes?|takes?) (?:your )?names?(?: and contact details)?(?: (?:from|out of) CV)?$/.test(operation)
+    || /^(?:removes?|takes?) (?:your )?(?:names?(?: and contact details)?|contact details)(?: (?:from|out of) CV)?$/.test(operation)
     || /^anonymi[sz]es? (?:all )?(?:CV|applications?)$/.test(operation)
     || /^prints? CV on a4 paper$/.test(operation)
     || /^converts? (?:CV|it|both documents) to pdf(?: for the panel)?$/.test(operation)
@@ -75,7 +76,7 @@ const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|needs?|need
 const format = /\b(?:pdfs?|docx?|file size|word format|(?:word|page|character) (?:limit|count)|maximum length|subject line|file ?name|(?:one|single|combined) (?:document|file)|handwritten)\b|\b(?:\d+|one|two|a|single)[ -](?:a4 )?(?:words?|pages?|characters?|sides?|[mk]b)\b/;
 const anonymity = /\b(?:anonymi[sz]e|anonymous|without (?:disclosing|identifying|revealing)|(?:omit|remove|leave out|DONOT (?:give|SEND)) (?:any |your |all )?(?:identifying|personal|contact|name|photograph))\b/;
 const identifiers = /\b(?:names?|initials|e-?mail address|home address|contact details|personal (?:details|information)|yourself)\b/;
-const automated = /\b(?:ai|artificial intelligence|chatbots?|copilot|gemini|claude|automated|language models?|text generators?|writing (?:assistants?|tools?))\b/;
+const automated = /\b(?:ai|artificial intelligence|(?:chat ?)?bots?|copilot|gemini|claude|automated|language models?|text generators?|(?:generative|writing) (?:assistants?|tools?|models?|software))\b/;
 
 // Pronouns can carry a condition into the next sentence. "One" as a
 // determiner (one Saturday, one year) does not refer back to a document.
@@ -95,11 +96,15 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 
 // Remove only the employer's specific use of a tool. A second mention,
 // or an instruction to applicants about using it, still needs checking.
-const screening = /^(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)$/;
+const screening = /^(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) (?:to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)|(?:when|for) (?:screening|shortlisting|sifting)(?: and every application will be read by (?:\w+ ){0,4}(?:team|panel|staff))?)$/;
 const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?))\b/g;
 const toolMentions = new RegExp(automated, "g");
 const ownWork = /\b(?:human[- ]written|work must be (?:your|their) own|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant)|write (?:it|this) yourself)\b/;
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
+const drafting = /\b(?:compos(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|prepar(?:e|ing)|generat(?:e|ing)) (?:the )?(?:it|them|either|yours|former|latter|both|text|content|documents?)\b/;
+const allowedHelp = /^you (?:can|may|are welcome to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:edit|improve|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|your application)(?: if that's helpful)?$/;
+// An explicit teaching duty describes someone else's documents.
+const coaching = /^you(?: will|'ll) (?:help|teach) (?:adults|students|learners|clients|jobseekers) (?:to )?(?:write|prepare) CV(?: and LETTER)? in their own words(?:, including how to (?:spot|correct) (?:mistakes|errors) in ai-generated text)?$/;
 // Match the whole competency. A heading like "Experience" can run straight
 // into a separate instruction about writing the application without AI.
 const unaidedTask = /^(?:ability to|you (?:must|should) be able to) (?:write|test|debug|maintain) (?:code|software|(?:automated|unit|integration) tests?)(?: in \w+)?(?: and (?:check|verify) (?:the )?results)? without (?:using|relying on) (?:an? )?ai(?: (?:assistants?|tools?))?(?: is (?:essential|desirable))?$/;
@@ -107,6 +112,7 @@ const unaidedTask = /^(?:ability to|you (?:must|should) be able to) (?:write|tes
 // Accept a restriction confined to a test only when it accounts for the
 // whole clause. A second purpose can extend the rule to drafting.
 function limitedToInterviewOrTest(s: string) {
+  if (/^if invited(?: back)? (?:to|for) (?:an? |the )?(?:second |final )?interview,? you(?: will|'ll) (?:prepare|give|write) a (?:short |brief )?(?:\w+ )?(?:presentation|pitch|report) without (?:using |the aid of )?ai$/.test(s)) return true;
   const rule = s.replace(/^if invited to take (?:an? |the )?(?:\w+ )?test,? /, "")
     .replace(/ unless expressly authorised$/, "");
   const scope = rule.match(/\bduring (?:the |your )?(?:supervised )?(?:\w+ )?(?:test|interview|assessment)(?: at (?:interview|our (?:training|assessment) centre))?\b/);
@@ -117,14 +123,22 @@ function limitedToInterviewOrTest(s: string) {
 }
 
 export function writingRule(s: string, previous = ""): Constraint | undefined {
+  if (coaching.test(s)) return;
   if (ownWork.test(s)) return "authorship";
+  if (/\b(?:wrote|written|prepared|drafted) .{0,55}\bmyself\b|\b(?:written|prepared|produced|drafted) on your behalf\b/.test(s)) return "authorship";
   if (/\b(?:sole author|(?:wording|work(?: submitted)?) must be (?:your|their) own|original work by the applicant|no (?:help|assistance) from (?:others|third parties))\b/.test(s)) return "authorship";
   if (/\b(?:unaided|unassisted|without (?:any |outside |external )?(?:assistance|help)|machine[- ]generated|automatically generated)\b/.test(s)
     && (submissionText.test(s) || /\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s))) return "authorship";
-  if (submissionText.test(s) && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external) (?:assistance|help))\b/.test(s)) return "authorship";
-  if (/\b(?:written|drafted|prepared) (?:for you by|on your behalf)\b/.test(s) && restriction.test(s)) return "authorship";
+  if (submissionText.test(s) && /\b(?:must be (?:yours|(?:your|their) own)|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external|no) (?:assistance|help))\b/.test(s)) return "authorship";
+  if (/\b(?:written|drafted|prepared) for you by\b/.test(s) && restriction.test(s)) return "authorship";
   const refersBack = /\buse (?:it|them|these) to (?:apply|prepare|write|draft|compose|complete)\b/.test(s) && automated.test(previous);
-  if ((!automated.test(s) && !refersBack) || limitedToInterviewOrTest(s)) return;
+  if ((!automated.test(s) && !refersBack) || limitedToInterviewOrTest(s) || allowedHelp.test(s)) return;
+  if (/^our (?:editorial|company) (?:code|policy) (?:does not allow|prohibits) (?:the use of )?(?:generative )?ai to (?:write|produce) (?:articles|news stories|reports)$/.test(s)) return;
+  // A tool linked to composing the submission needs inspection even if
+  // the advert describes a consequence or appeals to the applicant.
+  if (drafting.test(s) || (submissionText.test(s) &&
+      /\b(?:using|use[ds]?|by|written|draft\w*|generat\w*|tools?|prompts?|assistance|help)\b/.test(s))) return "authorship";
+  if (/\b(?:steer clear of|resist|(?:formatting|proofreading) (?:alone|only))\b/.test(s)) return "authorship";
   // Disclosure duties and consequences can be stated without a negation.
   if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|(?:tell|inform|notify) us|must be (?:acknowledged|reported)|not permitted|disallow\w*|unacceptable|discarded|exclusion|withdrawn|breach|against (?:our|the) (?:recruitment )?(?:rules?|policy))\b/.test(s)) return "authorship";
   if (/\b(?:acknowledge|identify|state|specify|report|say|indicate|explain|describe|list|confirm)\b/.test(s) &&
@@ -399,6 +413,7 @@ function independentRequest(s: string): Constraint | undefined {
 // Advice about preparing a CV, or a list of personal data an employer
 // holds, is not an instruction. Never skip an accompanying demand.
 export function background(s: string) {
+  if (coaching.test(s) || allowedHelp.test(s)) return true;
   if (/^we(?: will|'ll) (?:ask for|request) (?:CV|LETTER|STATEMENT) (?:if you (?:progress|are shortlisted)|at (?:the )?(?:next stage|interview))$/.test(s)) return true;
   if (restriction.test(s) || duty.test(s) || directed.test(s) ||
     /\b(?:please|apply|send|provide|supply|add|forward|also|if|unless|but|except|tell)\b/.test(s)) return false;
@@ -408,6 +423,5 @@ export function background(s: string) {
     && /\b(?:for|on behalf of) (?:the |our )?(?:board|client|trustee|customer|committee|company|team)s?\b/.test(s)) return true;
   return /^CV (?:may|will) be (?:retained|kept|stored) (?:on file |for )/.test(s)
     || /^(?:we (?:shortlist|screen) (?:against|using)|selection (?:is|will be) by) CV(?: and (?:a )?(?:short )?interview)?$/.test(s)
-    || /\b(?:we (?:can )?(?:help with|offer) CV (?:preparation|advice|writing)|help with your job search writing CV)\b/.test(s)
-    || /\byou (?:may|can) use (?:ai|artificial intelligence) to (?:edit|improve|proofread) (?:CV|LETTER)\b/.test(s);
+    || /\b(?:we (?:can )?(?:help with|offer) CV (?:preparation|advice|writing)|help with your job search writing CV)\b/.test(s);
 }
