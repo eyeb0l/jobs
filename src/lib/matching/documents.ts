@@ -88,7 +88,8 @@ function read(description: string) {
     };
     // An authorship restriction also controls bulk drafting. Evaluate it
     // independently of the document and route recognised in this clause.
-    record(writingRule(action));
+    const prior = parts[index - 1]?.sentence;
+    record(writingRule(action, prior));
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     if (cvOnlyList === index - 1 && excludesExtras(action)) {
       record("refused");
@@ -96,7 +97,6 @@ function read(description: string) {
     }
     // "One" can carry a writing request across a sentence boundary.
     // It is a prompt to read the instruction, never permission to attach.
-    const prior = parts[index - 1]?.sentence;
     const previous = prior && groupQualifier.test(prior) ? parts[index - 2]?.sentence : prior;
     if (previous && /\b(?:LETTER|STATEMENT)\b/.test(previous) &&
         /^(?:otherwise,? |please |(?:(?:(?:external|new|other) )?(?:applicants|candidates)|others|everyone else) (?:must|should|are (?:required|asked) to) )SEND one$/.test(action)) {

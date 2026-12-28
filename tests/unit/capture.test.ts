@@ -152,7 +152,8 @@ test("URL import separates the guest form's standard terms from additional instr
   });
   assert.ok(!(await importFromUrl(url)).descriptionTruncated);
   for (extra of ["<span>CVs will not be accepted.</span>", "<strong>How to apply?</strong><p>Call the manager.</p>",
-    "<p>Please attach a portfolio.</p>", "<details><summary>Applicants</summary>Do not use AI.</details>"]) {
+    "<p>Please attach a portfolio.</p>", "<details><summary>Applicants</summary>Do not use AI.</details>",
+    "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>"]) {
     assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
   }
 });

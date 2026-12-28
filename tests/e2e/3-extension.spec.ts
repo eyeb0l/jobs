@@ -72,9 +72,14 @@ test("board capture catches instructions outside the job description", async ({ 
       body: '<section id="job-description"><div class="mds-prose">' + ADVERT + '</div></section>' }));
     await page.goto(url);
     expect((await capturePage(page)).incomplete).toBe(false);
-    await page.locator("section").evaluate(el => el.insertAdjacentHTML("afterend",
-      "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>"));
-    expect((await capturePage(page)).incomplete).toBe(true);
+    for (const html of [
+      "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
+      "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
+    ]) {
+      await page.locator("section").evaluate((el, content) => el.insertAdjacentHTML("afterend", content), html);
+      expect((await capturePage(page)).incomplete, html).toBe(true);
+      await page.reload();
+    }
   }
 });
 

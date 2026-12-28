@@ -11,7 +11,7 @@ export function advertText(description: string) {
   s = advertWords(s);
   if (s.includes("@")) s = s.replace(/\b[\w.%+-]{1,64}@[\w.-]{1,250}\.[a-z]{2,63}\b/g, "ADDRESS");
   return s.replace(/\bc(?:\. ?| )v\.?(?:'s|s)?(?=\W|$)/g, "CV")
-    .replace(/\b(?:a\. ?i\.?|gen[ -]?ai|chat[ -]gpt|llms?)(?=\W|$)/g, "ai");
+    .replace(/\b(?:a\. ?i\.?|gen[ -]?ai|chat[ -]?gpt|llms?)(?=\W|$)/g, "ai");
 }
 
 export const negations = /\b(?:do not|don't|must not|mustn't|should not|shouldn't|cannot|can't)\b/g;
@@ -43,6 +43,7 @@ export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|e
 // verb. A condition or a second instruction leaves the clause unresolved.
 export function processedByEmployer(sentence: string) {
   sentence = sentence.replace(/^after we receive CV, /, "");
+  if (screening.test(sentence)) return true;
   const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
   if (!staff) return false;
   const operation = sentence.slice(staff[0].length)
@@ -72,7 +73,7 @@ const duty = /\b(?:must|should|require[ds]?|request(?:ed)?|mandatory|needs?|need
 const format = /\b(?:pdfs?|docx?|file size|word format|(?:word|page|character) (?:limit|count)|maximum length|subject line|file ?name|(?:one|single|combined) (?:document|file)|handwritten)\b|\b(?:\d+|one|two|a|single)[ -](?:a4 )?(?:words?|pages?|characters?|sides?|[mk]b)\b/;
 const anonymity = /\b(?:anonymi[sz]e|anonymous|without (?:disclosing|identifying|revealing)|(?:omit|remove|leave out|DONOT (?:give|SEND)) (?:any |your |all )?(?:identifying|personal|contact|name|photograph))\b/;
 const identifiers = /\b(?:names?|initials|e-?mail address|home address|contact details|personal (?:details|information)|yourself)\b/;
-const automated = /\b(?:ai|artificial intelligence|chatgpt|chatbots?|automated|language models?|text generators?|writing assistants?)\b/;
+const automated = /\b(?:ai|artificial intelligence|chatbots?|copilot|gemini|claude|automated|language models?|text generators?|writing (?:assistants?|tools?))\b/;
 
 // Pronouns can carry a condition into the next sentence. "One" as a
 // determiner (one Saturday, one year) does not refer back to a document.
@@ -92,7 +93,8 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 
 // Remove only the employer's specific use of a tool. A second mention,
 // or an instruction to applicants about using it, still needs checking.
-const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?)|(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?use (?:(?:generative )?(?:ai|artificial intelligence|chatgpt|automated)(?: tools)?|(?:large )?language models?) to (?:screen|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?))\b/g;
+const screening = /^(?:how we recruit )?(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) to (?:screen|sift|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?|CV(?: (?:and|or) LETTER)?|LETTER)$/;
+const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?))\b/g;
 const toolMentions = new RegExp(automated, "g");
 const ownWork = /\b(?:human[- ]written|work must be (?:your|their) own|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant)|write (?:it|this) yourself)\b/;
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
@@ -105,21 +107,26 @@ const unaidedTask = /^(?:ability to|you (?:must|should) be able to) (?:write|tes
 function limitedToInterviewOrTest(s: string) {
   const rule = s.replace(/^if invited to take (?:an? |the )?(?:\w+ )?test,? /, "")
     .replace(/ unless expressly authorised$/, "");
-  const scope = rule.match(/\bduring (?:the |your )?(?:\w+ )?(?:test|interview|assessment)(?: at interview)?\b/);
+  const scope = rule.match(/\bduring (?:the |your )?(?:supervised )?(?:\w+ )?(?:test|interview|assessment)(?: at (?:interview|our (?:training|assessment) centre))?\b/);
   if (!scope) return false;
   const rest = scope.index === 0 ? rule.slice(scope[0].length).replace(/^,? /, "")
     : rule.endsWith(scope[0]) ? rule.slice(0, -scope[0].length).trimEnd() : "";
-  return /^(?:please |you )?(?:DONOT use|no) (?:generative )?ai(?: tools?)?(?: (?:is|are) permitted)?$/.test(rest);
+  return /^(?:please |you )?(?:DONOT use|(?:won't|will not) be allowed to use|no) (?:generative )?ai(?: tools?)?(?: (?:is|are) permitted)?$/.test(rest);
 }
 
-export function writingRule(s: string): Constraint | undefined {
+export function writingRule(s: string, previous = ""): Constraint | undefined {
   if (ownWork.test(s)) return "authorship";
   if (/\b(?:sole author|(?:wording|work(?: submitted)?) must be (?:your|their) own|original work by the applicant|no (?:help|assistance) from (?:others|third parties))\b/.test(s)) return "authorship";
   if (/\b(?:unaided|unassisted|without (?:any |outside |external )?(?:assistance|help)|machine[- ]generated|automatically generated)\b/.test(s)
     && (submissionText.test(s) || /\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s))) return "authorship";
   if (submissionText.test(s) && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external) (?:assistance|help))\b/.test(s)) return "authorship";
-  if (!automated.test(s) || limitedToInterviewOrTest(s)) return;
-  if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|must (?:tell|inform|notify) us|must be (?:acknowledged|reported)|not permitted|disallowed|unacceptable|discarded|exclusion)\b/.test(s)) return "authorship";
+  if (/\b(?:written|drafted|prepared) (?:for you by|on your behalf)\b/.test(s) && restriction.test(s)) return "authorship";
+  const refersBack = /\buse (?:it|them|these) to (?:apply|prepare|write|draft|compose|complete)\b/.test(s) && automated.test(previous);
+  if ((!automated.test(s) && !refersBack) || limitedToInterviewOrTest(s)) return;
+  // Disclosure duties and consequences can be stated without a negation.
+  if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|(?:tell|inform|notify) us|must be (?:acknowledged|reported)|not permitted|disallow\w*|unacceptable|discarded|exclusion|withdrawn|breach|against (?:our|the) (?:recruitment )?(?:rules?|policy))\b/.test(s)) return "authorship";
+  if (/\b(?:acknowledge|identify|state|specify|report|say|indicate|explain|describe|list|confirm)\b/.test(s) &&
+      /\b(?:use[ds]?|using|generated|assistance|help)\b/.test(s)) return "authorship";
   const context = s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, "");
   if (!restriction.test(context)) return;
   if (unaidedTask.test(context)) return;
@@ -350,7 +357,7 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s: strin
   if (/^(?:essential |desirable )?(?:experience|knowledge|proficiency)\b/.test(s)) {
     s = s.replace(/\b(?:converting word (?:documents?|files?) to pdf|preparing files in (?:several|different|various) formats|(?:maintaining|managing) digital certificates?)\b/g, "skill");
   }
-  if (format.test(s) || anonymity.test(s) || /\b(?:page (?:must|should)|name the file|use (?:our|the) template|beyond the first page)\b/.test(s)) return "format";
+  if (format.test(s) || anonymity.test(s) || /\b(?:page (?:must|should)|name the file|(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template|beyond the first page)\b/.test(s)) return "format";
   if (identifiers.test(s) && /\b(?:no|DONOT|instead of|leave .{1,60} off|must be removed)\b/.test(s)) return "format";
   if (/\b(?:get in touch|request|ask for) .{0,55}(?:information|application) pack\b/.test(s)) return "delivery";
   if (/\b(?:good|like|love|interested) to (?:know|hear|see) (?:what|which|why|how|whether|your)\b/.test(s)) return "response";

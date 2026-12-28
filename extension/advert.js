@@ -9,12 +9,13 @@ void (globalThis.__jobsExtraInstructions = (verified = []) => {
     // Smart Apply validates this exact alert while its required CV slot is empty.
     if (/^please upload your cv file[.!]?$/.test(s)) return false;
     if (/\b(?:own (?:words|work)|unaided|unassisted|without (?:outside )?(?:assistance|help))\b/.test(s)) return true;
-    if (/\b(?:ai|a\. ?i|genai|chat ?gpt|llms?|language models?|artificial intelligence)\b/.test(s) &&
-        /\b(?:no|not|must|your|using|generated|permitted|prohibited|banned|allowed|declare|disclose)\b/.test(s) &&
+    if (/\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|chatbots?|writing (?:tools?|assistants?))\b/.test(s) &&
+        /\b(?:no|not|must|your|use[ds]?|using|generated|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach)\b/.test(s) &&
         !/^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) return true;
     if (/\b(?:apply|applications?) (?:only )?(?:by|via|through|at|using|in writing)\b/.test(s)) return true;
     if (/\b(?:please|must|should|required|mandatory|provide|submit|state|specify|tell us|attach|include)\b/.test(s) &&
         /\b(?:salary|notice period|availability|criteria|referees?|references?|portfolios?|samples?|certificates?|documents?|application forms?|questions?)\b/.test(s)) return true;
+    if (/\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s)) return true;
     return /\b(?:c\.? ?v\.?s?|résumés?|cover(?:ing)?[ -](?:letters?|notes?|messages?)|(?:personal|supporting) statements?)\b/.test(s) &&
       /\b(?:no|not|only|without|must|mandatory|please|send|submit|include|attach|provide|require[ds]?)\b/.test(s);
   }

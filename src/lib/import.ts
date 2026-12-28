@@ -272,7 +272,7 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   // labels and values are checked against the live controls by the worker.
   $(css + ",head,script,style,template,noscript,label,button,textarea,select,[hidden]").remove();
   const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
-  const candidate = /\b(?:ai|a\. ?i|genai|llms?|language models?|artificial intelligence|chat ?gpt|own (?:words|work)|unaided|unassisted|cvs?|cover(?:ing)?[ -](?:letters?|messages?)|(?:personal|supporting) statements?|(?:apply|applications?) (?:only )?(?:by|through|at|via|using|in writing)|salary|notice period|criteria|portfolios?|referees?|references?|certificates?|documents?)\b/;
+  const candidate = /\b(?:ai|a\. ?i|gen[ -]?ai|llms?|language models?|artificial intelligence|chat[ -]?gpt|copilot|gemini|claude|chatbots?|writing (?:tools?|assistants?)|own (?:words|work)|unaided|unassisted|cvs?|cover(?:ing)?[ -](?:letters?|messages?)|(?:personal|supporting) statements?|(?:apply|applications?) (?:only )?(?:by|through|at|via|using|in writing)|salary|notice period|criteria|portfolios?|referees?|references?|certificates?|documents?|templates?)\b/;
   for (const line of htmlToText($.html()).split("\n")) {
     const text = advertWords(line);
     if (text === "already uploaded your cv? sign in to apply instantly") continue;
