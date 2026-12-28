@@ -219,9 +219,11 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await saveSettings.click();
     await expect(page.getByText("Checking only", { exact: true })).toBeVisible();
     await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
-    const legacy = await (await request({ op: "next", sites: ["NIJobs"] })).json();
-    expect(legacy.message).toMatch(/Update the Jobs extension/);
-    expect(legacy.task).toBeUndefined();
+    for (const advertChecks of [undefined, 1]) {
+      const legacy = await (await request({ op: "next", sites: ["NIJobs"], advertChecks })).json();
+      expect(legacy.message).toMatch(/Update the Jobs extension/);
+      expect(legacy.task).toBeUndefined();
+    }
     expect((await request({ op: "submit", id: "old-worker" })).status()).toBe(409);
     expect((await request({ op: "confirmed", id: "old-worker" })).status()).toBe(200);
     // Force one loading status, then finish the blank tab inside or outside the inspection deadline.
@@ -268,7 +270,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
       globalThis.fetch = async (url, init) => {
         globalThis.fetch = original;
         if (!String(url).endsWith("/api/extension/status")) throw new Error("Expected status before claiming a job.");
-        return Response.json({ ok: true, autoApply: "check", autoApplySites: ["NIJobs"] });
+        return Response.json({ ok: true, autoApply: "check", autoApplySites: ["NIJobs"], advertChecks: 1 });
       };
     });
     await check.click();
@@ -501,6 +503,7 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     }>(`(async () => {
       const { niJobsStep } = await import(chrome.runtime.getURL("nijobs.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["advert.js"] });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobsStep,
         args: ${JSON.stringify([task, step, data ?? null])} });
       return frame.result;
@@ -525,6 +528,10 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     }
     expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
     expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
+    expect((await visit(base + "<strong>How to apply for this role?</strong><p>CVs will not be accepted.</p>")).reason).toBe("advert");
+    expect((await visit(base + "<h2>How to apply your skills</h2>")).spec).toBeDefined();
+    expect((await visit(base.replace("Apply for BI Analyst", "Apply for Legal Adviser"))).reason).toBe("mismatch");
+    expect((await visit(base + '<p data-at="metadata-company-name">Different company</p>')).reason).toBe("mismatch");
     // Compare the packaged script against the importer's two decoding steps.
     // Equivalent markup must pass, but editing a word must still stop the job.
     for (const description of [
@@ -612,6 +619,12 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("receipt")).confirmed).toBe(false);
     const marked = base.replace("(optional)", "*").replace('<textarea ', '<textarea aria-label="Cover letter" ');
     expect((await visit(marked)).spec?.field).toBe("required");
+    const guided = base.replace("(optional)", "").replace("<textarea ", '<textarea aria-describedby="note" ');
+    const withNote = (note: string) => guided + '<p hidden id="note">' + note + "</p>";
+    expect((await visit(withNote("A covering letter is required."))).spec?.field).toBe("required");
+    expect((await visit(withNote("Cover letter optional."))).spec?.field).toBe("optional");
+    expect((await visit(withNote("Do not use AI."))).reason).toBe("question");
+    expect((await visit(guided)).reason).toBe("question");
     expect((await visit(base.replace("<textarea ", "<textarea required "))).reason).toBe("question");
     const upload = base.replace("(optional)", "").replace(".pdf,.docx", ".docx").replace(/<textarea[^>]+><\/textarea>/,
       '<input type="file" name="letter" id="letter" accept=".pdf" required>').replace(/<label>Email .*?<\/label>/, "<span>Signed in as alex@example.com</span>");
@@ -626,6 +639,12 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("fill", { cv, letter })).filled).toBe(true);
     expect(await target.locator("input[type=file]").evaluateAll(els => els.map(el => (el as HTMLInputElement).files?.[0]?.name))).toEqual([cv.name, letter.name]);
     expect((await run("validate")).valid).toBe(true);
+    await target.locator("#letter").evaluate(el => el.setAttribute("name", "cv"));
+    expect((await run("submit")).reason).toBe("mismatch");
+    await target.locator("#letter").evaluate(el => el.setAttribute("name", "letter"));
+    await target.locator("#letter").evaluate(el => el.setAttribute("aria-description", "Do not attach a letter."));
+    expect((await run("submit")).reason).toBe("question");
+    await target.locator("#letter").evaluate(el => el.removeAttribute("aria-description"));
     await target.locator("#attachment").evaluate(el => {
       const section = document.createElement("fieldset");
       el.before(section);
@@ -702,6 +721,7 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
     }>(`(async () => {
       const { niJobsApplication } = await import(chrome.runtime.getURL("nijobs-application.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["advert.js"] });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobsApplication,
         args: ${JSON.stringify([{ ...task, ...changes }, step, data ?? null])} });
       return frame.result;
@@ -734,6 +754,8 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
     expect((await run("form")).reason).toBe("mismatch");
 
     for (const [html, reason] of [
+      [signed.replace("</h1>", "</h1><p>Do not use AI to write your application.</p>"), "advert"],
+      [signed.replace("</h1>", "</h1><h3>Application process</h3><p>Complete our form instead.</p>"), "advert"],
       [signed.replaceAll(longLink(1), longLink(2)), "mismatch"],
       [signed.replace(companies[1], "Different company"), "mismatch"],
       [signed.replaceAll("BI Analyst", "Different job"), "mismatch"],

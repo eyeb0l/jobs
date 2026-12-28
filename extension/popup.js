@@ -51,7 +51,7 @@ async function targetTab() {
 
 async function readPage(t) {
   try {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["capture.js"] });
+    const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["advert.js", "capture.js"] });
     return res?.result ?? null;
   } catch {
     return null;

@@ -70,10 +70,6 @@ export async function niJobFinderStep(task, step, data) {
 
   // Match the rendered advert as well as the structured one used by capture.
   const descriptions = find("#job-description .mds-prose");
-  // A separate application section is outside the verified description.
-  if (find('h1,h2,h3,h4,h5,h6,[role=heading]').some(el =>
-      /^(?:how to apply|application instructions):?$/.test(normal(el.innerText)) &&
-      !descriptions.some(body => body.contains(el)))) return fail("advert");
   if (descriptions.length !== 1 || typeof post.description !== "string") return fail("advert");
   const compact = s => normal(s.replace(/•/g, " "));
   const text = compact(descriptions[0].innerText);
@@ -87,7 +83,8 @@ export async function niJobFinderStep(task, step, data) {
   if (!text || compact(plain(separated)) !== text) return fail("advert");
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash ||
-      compact(descriptions[0].innerText) !== text || !sameListing(location.href)) return fail("advert");
+      !descriptions[0].isConnected || compact(descriptions[0].innerText) !== text || !sameListing(location.href) ||
+      globalThis.__jobsExtraInstructions(descriptions)) return fail("advert");
 
   const anchors = [...document.querySelectorAll('[data-hook="apply-button"]')];
   if (!anchors.length || anchors.some(el => !el.matches('a[href="#application-form"]') ||
@@ -160,6 +157,8 @@ export async function niJobFinderStep(task, step, data) {
       (post.identifier?.value && inputs.get("jobReference")?.value !== String(post.identifier.value))) return fail("mismatch");
   const cv = inputs.get("cv");
   const letter = inputs.get("coverLetter");
+  if (letter.matches("[aria-description],[aria-describedby]") || cv.hasAttribute("aria-description") ||
+      (cv.hasAttribute("aria-describedby") && cv.getAttribute("aria-describedby") !== "cv-help-text")) return fail("question");
   const formats = cv.accept.toLowerCase().split(",").map(s => s.trim());
   const format = formats.includes(".pdf") ? "pdf" : formats.includes(".docx") ? "docx" : null;
   if (cv.multiple || !format || !/no larger than 1\s*mb\b/i.test(form.querySelector("#cv-help-text")?.innerText || "")) return fail("attachment");

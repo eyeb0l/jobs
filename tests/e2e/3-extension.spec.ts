@@ -40,7 +40,8 @@ const MIXED_PAGE = fs.readFileSync(new URL("./fixtures/mixed-job-page.html", imp
 const EMBED_PAGE = `<!doctype html><html><head><title>Apply | Acme Careers</title></head><body><h1>Apply for Senior Data Analyst</h1>
 <iframe src="https://forms.ats.test/acme/123" width="600" height="400" title="Application form"></iframe></body></html>`;
 const APPLY_PAGE = fs.readFileSync(new URL("./fixtures/application-form.html", import.meta.url), "utf8");
-const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
+const CAPTURE_SCRIPT = ["advert", "capture"].map(name =>
+  fs.readFileSync(new URL("../../extension/" + name + ".js", import.meta.url), "utf8")).join("\n");
 const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
 
 async function select(page: Page, selector: string) {
@@ -63,6 +64,19 @@ async function selectAdvertText(page: Page) {
     getSelection()!.addRange(range);
   });
 }
+
+test("board capture catches instructions outside the job description", async ({ page }) => {
+  for (const host of ["www.nijobs.com", "www.nijobfinder.co.uk"]) {
+    const url = "https://" + host + "/job/9876543";
+    await page.route(url, route => route.fulfill({ contentType: "text/html",
+      body: '<section id="job-description"><div class="mds-prose">' + ADVERT + '</div></section>' }));
+    await page.goto(url);
+    expect((await capturePage(page)).incomplete).toBe(false);
+    await page.locator("section").evaluate(el => el.insertAdjacentHTML("afterend",
+      "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>"));
+    expect((await capturePage(page)).incomplete).toBe(true);
+  }
+});
 
 test("selection identity comes only from highlighted elements", async ({ page }) => {
   await page.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));

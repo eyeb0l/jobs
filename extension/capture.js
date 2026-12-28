@@ -155,8 +155,7 @@
   const text = sourceText.slice(0, MAX_TEXT);
   const incomplete = text.length < sourceText.length || Boolean(board && !useSelection && (
     !descriptions.length || descriptions.some(el => clean(el.innerText) !== bodyText) ||
-    [...document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]")].some(el =>
-      visible(el) && /^(?:how to apply|application instructions):?$/i.test(clean(el.innerText)) && !el.closest(board))
+    globalThis.__jobsExtraInstructions(descriptions)
   ));
 
   const fields = {

@@ -267,9 +267,15 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   const $ = load(html);
   const css = target.site === "NIJobFinder" ? "#job-description .mds-prose"
     : "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText";
-  if ($("h1,h2,h3,h4,h5,h6,[role=heading]").toArray().some(el =>
-    /^(?:how to apply|application instructions):?$/.test(advertWords($(el).text())) && !$(el).closest(css).length
-  )) return { ...job, descriptionTruncated: true };
+  // Match the extension's section headings even when a site uses bold text.
+  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
+  for (const el of $("h1,h2,h3,h4,h5,h6,[role=heading],summary,strong,b,dt,p,li,div,section,aside").toArray()) {
+    const node = $(el);
+    if (node.closest(css).length || node.find(css).length || node.find("form,input,button,textarea,p,div,section").length) continue;
+    const text = advertWords(node.text());
+    if (heading.test(text) || (/\b(?:ai|a\.i|artificial intelligence|chat\s?gpt|own words|own work|cvs?|cover(?:ing)? (?:letters?|messages?)|(?:personal|supporting) statements?)\b/.test(text) &&
+        advertDocuments(text).packets !== "either")) return { ...job, descriptionTruncated: true };
+  }
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
   return checkAdvertText(job, bodies);
 }

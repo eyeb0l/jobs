@@ -29,7 +29,7 @@ API keys are entered in the app (Settings) and stored encrypted. `OPENAI_API_KEY
 
 ## Deploy or update
 
-### Updating auto-apply with extension 1.5.2
+### Updating auto-apply with extension 1.5.3
 
 If auto-apply is in use, stop new work before updating either component. Let any authorised click finish and reconcile uncertain submissions against the board or receipt before retrying. **Stop checks** in extension options also removes site access. Stopping cannot recall an upload or a click already authorised.
 

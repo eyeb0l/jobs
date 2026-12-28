@@ -47,8 +47,8 @@ export async function POST(req: Request) {
     return json(req, { ok: false, error: "Choose this browser in Jobs → Settings → Auto-apply first." }, 403);
   }
   const reply = (data: Record<string, unknown>) => json(req, { ok: true, ...data });
-  // Older workers trust structured text alone and can miss a change to the letter field.
-  if (input.advertChecks !== 1 && input.op !== "stop" && input.op !== "confirmed") {
+  // Older workers miss instructions on follow-on forms and in field guidance.
+  if (input.advertChecks !== 2 && input.op !== "stop" && input.op !== "confirmed") {
     const message = "Update the Jobs extension in Settings → Browser extension and reload it in Chrome to resume checks.";
     return input.op === "next" ? reply({ message }) : json(req, { ok: false, error: message }, 409);
   }
