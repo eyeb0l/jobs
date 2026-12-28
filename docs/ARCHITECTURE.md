@@ -162,6 +162,21 @@ The employer, role, places, hours and contract types must be compatible as above
 
 **Additional questions.** Up to two unambiguous Yes/No prompts in the additional questions section can use the profile's UK work eligibility, visa sponsorship and full driving licence choices. The extension sends only the recognised keys to Jobs. Unknown or negated questions, missing facts, declarations, conflicting selections and controls without a readable checked state require review. The extension verifies the pre-filled contact fields and the selected answers again before submission.
 
+**Advert instructions.** Jobs reads the saved text again when showing a vacancy, building a bulk pack or checking the queue. New imports leave the assessment flag unset. A model flag can prompt a human check, but cannot grant permission to send anything. Changing the advert text clears that flag. Older flags can include bare mentions, so an explicit refusal in the text takes precedence.
+
+Both workers attach a CV. `matching/documents.ts` interprets complete instructions and checks what the form can accept. Rejecting applications **without** a letter requires one. Rejecting those **with** a letter rules it out. A ban limited to postal or agency CVs does not rule out a direct online application. The parser keeps a request for a supporting statement visible for manual preparation.
+
+| Advert permits | No letter field | Optional field | Required field |
+| --- | --- | --- | --- |
+| CV only | CV | CV | Review |
+| CV with letter | Review | Both | Both |
+| Either | CV | CV | Both |
+| Neither or unclear | Review | Review | Review |
+
+Recognised conflicts, separate delivery or formatting instructions, unsupported documents and unresolved references require review. The same applies to known excerpts and descriptions at or above the 60,000-character storage limit. A complete advert of exactly that length also stops because older rows can lack a truncation flag. The recogniser covers a subset of English instructions. Incidental mentions can stop a valid application and unfamiliar instructions can go undetected.
+
+NIJobFinder always needs a required message. NIJobs checks the actual control. A live attempt binds the inspected packet to the advert and profile when writing starts. This includes letters required only by the form. A check-only attempt retains its original identity to avoid repeat checks. Jobs checks it again on resume, before editing or sharing files and before granting a click. An unfinished attempt from the previous policy needs a fresh check. An uncertain submission remains uncertain.
+
 **Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks, always at standard speed (see [Fast mode](#fast-mode)). Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
 
 If the browser loses access to a site, the next poll for another active site holds the inaccessible ready draft for review and lets the queue continue. A one-off check of a single site preserves ready work on any other site the browser can still access.

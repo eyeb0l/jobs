@@ -151,7 +151,8 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
           {item.company && <span className="text-ink-2">{item.company}</span>}
           {item.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{item.location}</span>}
           {item.closingDate && <ClosingDate date={item.closingDate} />}
-          {item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
+          {item.checkDocuments ? <Badge tone="warn">Check document instructions</Badge> :
+          item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
         </div>
         {notes.length > 0 && <p className="mt-1.5 text-[0.84rem] text-muted">{notes.join(" · ")}</p>}
         {!!doc?.errors && (

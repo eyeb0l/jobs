@@ -5,6 +5,7 @@ import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listin
 import { canonicalJobUrl, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
+import { advertDocuments, type AdvertDocuments } from "./matching/documents";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
@@ -54,6 +55,7 @@ export interface Job {
   screenError: string | null;
   screenReviewOnly: boolean;
   coverLetterRequested: boolean | null;
+  documentPolicy: AdvertDocuments;
   createdAt: string;
   updatedAt: string;
   applicationStatus: string | null;
@@ -132,7 +134,19 @@ function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[]
   }
 }
 
+const DESCRIPTION_LIMIT = 60_000;
+
+// Older rows can reach the storage limit without a truncation flag. An unseen
+// instruction could change what the employer accepts, even after assessment.
+export function documentPolicyFor(r: Pick<JobRow, "description" | "description_truncated" | "cover_letter_requested">): AdvertDocuments {
+  const policy = advertDocuments(r.description, r.cover_letter_requested === 1);
+  return r.description_truncated || r.description.length >= DESCRIPTION_LIMIT
+    ? { requested: policy.requested, packets: "review", reason: "incomplete" }
+    : policy;
+}
+
 function toJob(r: JobRow): Job {
+  const documentPolicy = documentPolicyFor(r);
   return {
     id: r.id,
     source: r.source,
@@ -170,7 +184,8 @@ function toJob(r: JobRow): Job {
     screenedAt: r.screened_at ?? null,
     screenError: r.screen_error ?? null,
     screenReviewOnly: !!r.screen_review_only,
-    coverLetterRequested: r.cover_letter_requested === null ? null : !!r.cover_letter_requested,
+    documentPolicy,
+    coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     applicationStatus: r.application_status ?? null,
@@ -303,7 +318,7 @@ export function insertJob(
     j.salaryPeriod ?? null,
     j.salaryText ?? null,
     j.contractType ?? null,
-    j.description.slice(0, 60_000),
+    j.description.slice(0, DESCRIPTION_LIMIT),
     j.descriptionTruncated ? 1 : 0,
     j.postedAt ?? null,
     j.closingDate ?? null,
@@ -340,10 +355,11 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     closing_date: j.closingDate,
   };
   tx(() => {
-    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "source">>(
-      "SELECT title, company, location, url, apply_url, external_id, source FROM jobs WHERE id = ?", id,
+    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "description">>(
+      "SELECT title, company, location, url, apply_url, external_id, description FROM jobs WHERE id = ?", id,
     );
     if (!current) throw new Error("Job not found.");
+    if (j.description !== undefined && j.description !== current.description) map.cover_letter_requested = null;
     if (j.title !== undefined || j.company !== undefined) {
       map.fingerprint = fingerprintOf({
         title: j.title ?? current.title,

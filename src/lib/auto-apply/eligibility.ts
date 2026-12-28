@@ -7,7 +7,8 @@ import { directListing } from "../job-url";
 import { findTrackedListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
 import { assessLocation, relocationSupportIn } from "../location";
 import { matchBasis } from "../matching/assess";
-import { COVER_LETTER_MENTION, prescore } from "../matching/heuristic";
+import { documentWarning } from "../matching/documents";
+import { prescore } from "../matching/heuristic";
 import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
 import { dateInput, ukDate, validDateInput } from "../text";
@@ -21,23 +22,6 @@ export function inputs() {
 }
 type Inputs = ReturnType<typeof inputs>;
 type Job = NonNullable<ReturnType<typeof getJob>>;
-
-/** The manual writing hint includes bare mentions. Associate an opt-out with
- * the letter itself, not with unrelated optional requirements in the advert. */
-export function advertNeedsLetter({ coverLetterRequested, description }: Pick<Job, "description" | "coverLetterRequested">) {
-  if (!coverLetterRequested) return false;
-  let mentioned = false;
-  for (const match of description.matchAll(new RegExp(COVER_LETTER_MENTION, "gi"))) {
-    mentioned = true;
-    const before = description.slice(Math.max(0, match.index - 80), match.index).replace(/\s+/g, " ").trimEnd();
-    const after = description.slice(match.index + match[0].length, match.index + match[0].length + 60).replace(/\s+/g, " ");
-    if (/\b(?:no|optional|no need (?:for|to (?:send|write|attach|include|submit))|(?:do not|don['’]t) (?:need|require|send|attach|include|submit))(?: (?:a|your|any))?$/i.test(before)) continue;
-    if (/^[\s:(–—-]*(?:(?:is )?optional|(?:(?:is )?not|isn['’]t) (?:required|needed|necessary|essential|mandatory))\b/i.test(after)) continue;
-    return true;
-  }
-  // A full assessment may identify a request worded differently.
-  return !mentioned;
-}
 
 export function setupIssue({ rule, ai, cv, profile }: Inputs): string | null {
   if (rule.mode === "off") return "Auto-apply is off.";
@@ -79,11 +63,15 @@ export function candidateFor(id: string, context: Inputs, history?: ReturnType<t
   if (!job || !target) return null;
   const excluded = exclusion(job, context, target.listing);
   const duplicateId = excluded ? null : possibleDuplicateId(job, history);
-  const blocked = duplicateId ? "Possible duplicate. Review the earlier vacancy before applying manually." : excluded;
+  const documents = job.documentPolicy;
+  const manual = documentWarning(documents) ?? (documents.packets === "cv" && target.site === "NIJobFinder"
+    ? "NIJobFinder requires a message but the advert rules out a letter." : null);
+  const blocked = duplicateId ? "Possible duplicate. Review the earlier vacancy before applying manually." :
+    excluded ?? manual;
   const reason = blocked ?? (job.matchScore! <= context.rule.above ? `Fit must be above ${context.rule.above}.` : null);
   const basis = sha256(JSON.stringify([job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
-    job.coverLetterRequested, context.profile, context.cv]));
-  return { ...target, job, basis, blocked, reason, duplicateId };
+    job.coverLetterRequested, documents.packets, context.profile, context.cv]));
+  return { ...target, job, documents, basis, blocked, reason, duplicateId };
 }
 
 /** The same rules power the settings preview, the queue and the final send check. */

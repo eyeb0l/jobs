@@ -65,10 +65,12 @@ Check saved selections in the visible **The advert** region. The collapsed CV ev
 
 ### NIJobs and NIJobFinder auto-apply (no spend)
 
+Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/advert-documents.test.ts`. Run the queue and bulk-pack tests below for saved assessments, incomplete descriptions, attachment changes and final permission. The browser flow checks the manual-review warning on the job and in the bulk pack.
+
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
 
 ```sh
-node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts
+node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts tests/unit/bulk-apply.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
 E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review'
 ```

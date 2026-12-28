@@ -15,6 +15,7 @@ export interface BulkItem {
   scoreEstimated: boolean;
   closingDate: string | null;
   coverLetterRequested: boolean;
+  checkDocuments: boolean;
   /** Where to apply, or the advert if no separate application link is known. */
   link: string | null;
   applicationStatus: ApplicationStatus | null;

@@ -21,7 +21,7 @@ const { bulkBlocker, bulkPackFiles, createBulkBatch, followRevision, getBulkPack
 const { MAX_BULK_JOBS, packCounts, pollDelay } = await import("../../src/lib/bulk-pack");
 const { reviseCv, tailorCv } = await import("../../src/lib/cv/generate");
 const { deleteDocument, getDocument, jobsWithCv, listDocuments, updateDocument } = await import("../../src/lib/documents");
-const { deleteJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
+const { deleteJob, getJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
 const { saveCv, saveProfile } = await import("../../src/lib/profile");
 const { saveConfig, setSecret } = await import("../../src/lib/settings");
 const { cleanupStaleRuns } = await import("../../src/lib/sources");
@@ -675,4 +675,28 @@ test("a pack warns about automatic applications the employer may already have", 
 
 test("status checks slow down while Jobs can't be reached", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 500].map(pollDelay), [1200, 2400, 4800, 9600, 19200, 30000, 30000]);
+});
+
+test("the vacancy and bulk pack follow edits and correct stale letter hints", () => {
+  const job = addJob("Adviser");
+  const batch = createBulkBatch([job]);
+  const check = (expected: boolean) => {
+    assert.equal(!!getJob(job)?.coverLetterRequested, expected);
+    assert.equal(getBulkPack(batch)?.items[0]?.coverLetterRequested, expected);
+  };
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  check(true);
+  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
+  updateJobDetails(job, { description: "Do not send a covering letter." });
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  check(false);
+  updateJobDetails(job, { description: "Please send a covering letter." });
+  check(true);
+  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, false);
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  updateJobDetails(job, { description: "Apply online." });
+  check(false);
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", job);
+  assert.equal(getJob(job)?.documentPolicy.packets, "review");
+  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
 });

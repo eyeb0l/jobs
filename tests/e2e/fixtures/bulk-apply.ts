@@ -43,7 +43,8 @@ switch (command) {
         insertJob({
           source, externalId: String(i), title: job.title, company: job.company, location: "Belfast", remote: "hybrid",
           url: `https://careers.example/advert/${i}`, applyUrl: `https://careers.example/apply/${i}`, closingDate: job.closingDate,
-          description: "Synthetic vacancy for bulk-apply checks. Essential: SQL and Power BI.",
+          description: "Synthetic vacancy for bulk-apply checks. Essential: SQL and Power BI." +
+            (job.letter ? " Please attach a cover letter." : i === 1 ? " Please provide a supporting statement." : ""),
         }, { prescore: 80 - i, filterReason: null, coverLetterRequested: !!job.letter, locationOk: true });
       }
     });

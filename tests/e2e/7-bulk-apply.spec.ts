@@ -122,6 +122,7 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     await expect(page.getByTestId("pack-item").getByText("Ready", { exact: true })).toHaveCount(4);
     expect(fixture("calls").calls).toBe(before + 4);
     await expect(card(page, "Slipway planner")).toContainText("Cover letter requested");
+    await expect(card(page, "Slipway reporting officer")).toContainText("Check document instructions");
     await expect(card(page, "Slipway analyst").getByRole("link", { name: /^Apply for/ })).toHaveAttribute("href", "https://careers.example/apply/0");
     await expect(card(page, "Slipway analyst").getByRole("link", { name: /^Apply for/ })).toHaveAttribute("target", "_blank");
     await shot(page, "bulk-pack", info.project.name);

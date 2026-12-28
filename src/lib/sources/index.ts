@@ -8,7 +8,7 @@ import { assessMany } from "../matching/assess";
 import { belowSalary } from "../matching/salary";
 import { dateInput, ukDate } from "../text";
 import { discoveryMatcher } from "../matching/transfer";
-import { detectsCoverLetterRequest, keywordExclusion, prescore } from "../matching/heuristic";
+import { keywordExclusion, prescore } from "../matching/heuristic";
 import { screenMany } from "../matching/screen";
 import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, getSecret, setMeta } from "../settings";
@@ -281,7 +281,7 @@ async function doFetch(): Promise<RunSummary> {
         locationOk: true,
         filterReason: null,
         prescore: p.score,
-        coverLetterRequested: detectsCoverLetterRequest(job.description) || null,
+        coverLetterRequested: null,
       });
       sum.added++;
     }

@@ -4,7 +4,7 @@ type Constraint = "unclear" | "delivery" | "format";
 export type AdvertDocuments =
   | { requested: true; packets: "both" }
   | { requested: false; packets: "cv" | "either" }
-  | { requested: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" };
+  | { requested: boolean; packets: "review"; reason: Constraint | "conflict" | "assessment" | "incomplete" };
 
 export type LetterField = "absent" | "optional" | "required";
 const choices = {
@@ -20,6 +20,7 @@ export function chooseDocuments({ packets }: AdvertDocuments, field: LetterField
 
 export function documentWarning(plan: AdvertDocuments) {
   if (plan.packets !== "review") return null;
+  if (plan.reason === "incomplete") return "Incomplete advert.";
   if (plan.reason === "conflict") return "The advert gives conflicting cover letter instructions.";
   if (plan.reason === "delivery") return "Check how and where the employer accepts applications.";
   if (plan.reason === "format") return "Check the length or format the employer asks for.";

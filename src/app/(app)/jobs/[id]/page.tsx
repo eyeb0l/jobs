@@ -33,6 +33,7 @@ import { getApplication } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
+import { documentWarning } from "@/lib/matching/documents";
 import { getJob, jobPlacer } from "@/lib/jobs";
 import { relocationSummary } from "@/lib/location";
 import type { CvHit } from "@/lib/matching/cv";
@@ -89,6 +90,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canMatch = aiAvailable("job_match");
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
+  const warning = documentWarning(job.documentPolicy);
   const { cv } = getCv();
   const hasCv = !cvIsEmpty(cv);
   const { hits } = discoveryMatcher(cv).match(job.description);
@@ -368,7 +370,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
           {/* Documents */}
           <Card id="documents" className="p-5">
             <h2 className="font-semibold">Application documents</h2>
-            {job.coverLetterRequested && (
+            {warning ? (
+              <Notice tone="warn" className="mt-2">{warning} Auto-apply will skip this job.</Notice>
+            ) : job.coverLetterRequested && (
               <p className="mt-2 flex items-center gap-1.5 text-[0.85rem] text-warn">
                 <AlertTriangle size={14} aria-hidden /> This advert asks for a cover letter or statement.
               </p>

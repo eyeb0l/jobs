@@ -11,7 +11,7 @@ import { fileBaseName } from "./cv/render";
 import { all, get, now, run, tx } from "./db";
 import { getDocument, listDocuments } from "./documents";
 import { listingSite } from "./job-url";
-import { hasVacancy } from "./jobs";
+import { hasVacancy, documentPolicyFor } from "./jobs";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import { suggestedDocument, suggestedSelections } from "./submissions";
@@ -176,6 +176,8 @@ interface ItemRow {
   match_score: number | null;
   estimate: number | null;
   closing_date: string | null;
+  description: string;
+  description_truncated: number;
   cover_letter_requested: number | null;
   url: string | null;
   link: string | null;
@@ -195,6 +197,7 @@ function autoApplied(r: ItemRow): BulkItem["autoApply"] {
 }
 
 function toItem(r: ItemRow): BulkItem {
+  const policy = documentPolicyFor(r);
   const doc = r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
   const errors = doc ? unresolvedFlags(doc.content) : 0;
   const deleted = r.status === "ready" && !doc;
@@ -206,7 +209,8 @@ function toItem(r: ItemRow): BulkItem {
     score: r.match_score ?? r.estimate,
     scoreEstimated: r.match_score === null && r.estimate !== null,
     closingDate: r.closing_date,
-    coverLetterRequested: !!r.cover_letter_requested,
+    coverLetterRequested: policy.requested,
+    checkDocuments: policy.packets === "review",
     link: r.link,
     applicationStatus: r.application_status,
     applied: !!r.applied,
@@ -231,7 +235,7 @@ export function getBulkPack(id: string): BulkPack | null {
   if (!batch) return null;
   const items = all<ItemRow>(
     `SELECT i.job_id, i.status, i.document_id, i.error, j.title, j.company, j.location, j.match_score,
-       COALESCE(j.screen_score, j.prescore) AS estimate, j.closing_date, j.cover_letter_requested,
+       COALESCE(j.screen_score, j.prescore) AS estimate, j.closing_date, j.description, j.description_truncated, j.cover_letter_requested,
        j.url, COALESCE(NULLIF(j.apply_url, ''), NULLIF(j.url, '')) AS link, a.status AS application_status,
        ${APPLIED} AS applied, ${SUBMISSION_RECORDED} AS submission_recorded
      FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id LEFT JOIN applications a ON a.job_id = j.id

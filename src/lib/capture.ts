@@ -4,7 +4,7 @@ import { aiAvailable } from "./ai/client";
 import { extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
 import { canonicalJobUrl } from "./job-url";
 import { findByUrl, findDuplicate, insertJob } from "./jobs";
-import { detectsCoverLetterRequest, prescore } from "./matching/heuristic";
+import { prescore } from "./matching/heuristic";
 import { getCv, getProfile } from "./profile";
 import { inferRemote } from "./sources/http";
 import type { NormalisedJob } from "./types";
@@ -100,7 +100,7 @@ export function saveImportedJob(j: NormalisedJob): { id: string; duplicate: bool
     locationOk: true,
     filterReason: null,
     prescore: p.score,
-    coverLetterRequested: detectsCoverLetterRequest(j.description) || null,
+    coverLetterRequested: null,
   });
   return { id, duplicate: false };
 }

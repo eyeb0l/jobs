@@ -24,9 +24,10 @@ const { canonicalJobUrl, directListing, niJobsListing } = await import("../../sr
 const { jobFromJsonLd } = await import("../../src/lib/import");
 const { assessJob } = await import("../../src/lib/matching/assess");
 const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
-const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
+const { advertDocuments } = await import("../../src/lib/matching/documents");
+const { candidateFor, inputs } = await import("../../src/lib/auto-apply/eligibility");
 const { submissionHistory } = await import("../../src/lib/auto-apply/duplicates");
-const { applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
+const { documentHash, applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
 const { collectDocuments, prepareDocuments } = await import("../../src/lib/auto-apply/documents");
 
 const browser = createApiToken("Home", { autofill: true }).id;
@@ -960,8 +961,87 @@ test("a preselected CV is left alone after a stale check, revoked permission, ch
   assert.equal(getApplication(jobId), null);
 });
 
+test("instructions lost at the storage limit cannot authorise an application", async () => {
+  configure();
+  const id = await save(url, advert.padEnd(60_000, " ") + "No CVs.");
+  // Older rows could be clipped without recording that fact.
+  run("UPDATE jobs SET description_truncated = 0 WHERE id = ?", id);
+  assert.equal(getJob(id)!.description.length, 60_000);
+  assert.equal(candidateFor(id, inputs())?.blocked, "Incomplete advert.");
+  assert.ok(!nextTask(browser)?.task);
+});
+
+test("a separate application channel can block both boards without a document mention", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  await save(url, advert + " Applications by email only.");
+  await save(finder, advert + " Please apply using our company portal.");
+  assert.deepEqual([...queuePreview(inputs())].map(row => row.documents),
+    Array(2).fill({ requested: false, packets: "review", reason: "delivery" }));
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+  assert.equal(usedToday(), 0);
+});
+
+test("manual-only adverts are visible in settings and never reach either worker", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  const cvBan = await save(url, advert + " CVs will not be accepted.");
+  const letterBan = await save(finder, advert + " Please do not attach a covering letter.");
+  const preview = [...queuePreview(inputs())];
+  assert.equal(preview.length, 2);
+  for (const row of preview) {
+    assert.equal(row.canSend, false);
+    assert.match(row.reason!, row.job.id === cvBan ? /document instructions/ : /NIJobFinder requires a message/);
+  }
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+  assert.equal(usedToday(), 0);
+  for (const id of [cvBan, letterBan]) {
+    assert.deepEqual(listDocuments(id), []);
+    assert.equal(getApplication(id), null);
+  }
+});
+
+test("a required NIJobs field cannot override the advert’s refusal, even in check mode", async () => {
+  const id = await save(url, advert + " Cover letters will not be accepted.");
+  for (const mode of ["check", "send"] as const) {
+    configure(mode);
+    const task = claim();
+    assert.equal(formChecked(browser, task.id, "required"), "review");
+    assert.equal(usedToday(), 0);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.ok(retryCheck(task.id, getConfig().autoApply.revision));
+  }
+  assert.deepEqual(listDocuments(id), []);
+});
+
+for (const from of ["form", "advert"]) {
+  test(`a valid CV hash cannot replace the documents required by the ${from} at submission`, async () => {
+    const advertRule = from === "advert";
+    const id = await save(url, advertRule ? advert + " Please include a covering letter." : advert);
+    configure();
+    const attempt = await editing(!advertRule);
+    const spec = advertRule ? form : { ...form, field: "required" } as const;
+    assert.ok((await collectDocuments(browser, attempt, spec))?.letter);
+    const cv = getDocument(currentAttempt(listing)!.cv_id!)!;
+    run("UPDATE auto_apply_attempts SET letter = 0, letter_id = NULL, documents_hash = ? WHERE id = ?", documentHash([cv]), attempt);
+    assert.equal(grantSubmit(browser, attempt), false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(getApplication(id), null);
+  });
+}
+
+test("a ready packet cannot resume with an unrequested extra document", async () => {
+  await save();
+  configure();
+  const { id } = claim();
+  assert.equal(formChecked(browser, id, "required"), "writing");
+  await prepareDocuments(browser, id);
+  assert.equal(currentAttempt(listing)?.state, "ready");
+  run("UPDATE auto_apply_attempts SET letter = 0 WHERE id = ?", id);
+  assert.equal(continueApplication(browser, id, true).allowed, false);
+  assert.equal(currentAttempt(listing)?.state, "review");
+});
+
 test("optional wording is scoped to the letter, including adverts with multiple mentions", () => {
-  const needs = (description: string) => advertNeedsLetter({ description, coverLetterRequested: true });
+  const needs = (description: string) => advertDocuments(description, true).requested;
   assert.equal(needs("Apply with a covering letter for this post with optional overtime."), true);
   assert.equal(needs("Driving is not required but please send a supporting statement."), true);
   assert.equal(needs("CV and personal statement (optional)."), false);
