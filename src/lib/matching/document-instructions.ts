@@ -2,9 +2,9 @@ import { applicantPrefix, deadline, submissionVerbs } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
-const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|for this (?:role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
+const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|(?:(?:applying|applications) )?for (?:this|the) (?:job|role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what (?:to SEND|we need from you)|as part of your application|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
 const button = /\b(?:the )?(?:online )?(?:(?:apply(?: now)? )?(?:button|link))(?: (?:above|below|provided|on this page))?\b/g;
-const requestVerb = /^(?:SEND(?: us| in)?|drop us|apply(?: here| below| now| online)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|(?:apply|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
+const requestVerb = /^(?:SEND(?: us| in)?|drop us|apply(?: here| below| now| online)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|(?:the )?documents we (?:need|require) are|(?:apply|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
 
 function instructionText(sentence: string) {
   return sentence.replace(submissionVerbs, "SEND")

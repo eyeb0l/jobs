@@ -309,6 +309,45 @@ test("an employer's screening policy does not say who may draft a CV", () => {
   }
 });
 
+test("a qualification, an access enquiry or a date can accompany an ordinary request", () => {
+  const request = "Please upload your CV and a covering letter by 15 August.";
+  for (const context of [
+    "Experience converting Word files to PDF is essential.",
+    "Availability: You must be available every other Friday.",
+    "You will also explain how to use our booking system.",
+    "You should be able to debug automated tests without relying on an AI assistant.",
+    "If you need this advert in large print, email access@example.test.",
+    "At interview we will ask you to explain how you handled a complaint.",
+    "After a conditional offer we will ask for contact details for two referees.",
+  ]) {
+    assert.equal(advertDocuments(context + " " + request).packets, "both", context);
+    for (const extra of ["AI-generated applications will be rejected", "Attach your qualifications", "Your CV must be in PDF format"]) {
+      const held = advertDocuments(context.slice(0, -1) + "\n" + extra + ". " + request);
+      assert.equal(held.packets, "review", extra);
+      if (extra.startsWith("AI")) assert.equal(held.reason, "authorship");
+    }
+  }
+  assert.equal(advertDocuments("Applying for this post\nThe documents we require are a CV and cover letter.").packets, "both");
+  for (const extra of ["via our website", "in a single file", "unless you are internal", "to hr@example.test"]) {
+    assert.equal(advertDocuments(request.slice(0, -1) + " " + extra).packets, "review", extra);
+  }
+});
+
+test("a qualification cannot waive an instruction after a flattened heading", () => {
+  for (const separator of ["\n", " "]) {
+    for (const [description, reason] of [
+      ["Experience in Node", "authorship"],
+      ["Ability to test software", "authorship"],
+      ["Experience with databases", "format"],
+    ]) {
+      const rule = reason === "authorship" ? "Write without using AI." : "PDF format.";
+      const plan = advertDocuments(description + separator + rule);
+      assert.equal(plan.packets, "review");
+      assert.equal(plan.reason, reason);
+    }
+  }
+});
+
 test("privacy and careers advice carry no authority over a separate request", () => {
   const footer = "Your personal data may include information contained in your CV and covering letter.";
   assert.equal(advertDocuments(footer).packets, "either");
@@ -335,6 +374,9 @@ test("a writing request can acquire mandatory content in the next sentence", () 
 
 test("applicant declarations and extra questions require a person", () => {
   for (const detail of [
+    "Please disclose any conflicts of interest.",
+    "Applicants must contact us to apply.",
+    "We help customers with their records. Use the application form on our system.",
     "By applying you agree to our terms and confirm you have read our privacy policy.",
     "Stage one is a set of application questions.",
     "When you submit, you confirm that you understand the attendance requirements.",
