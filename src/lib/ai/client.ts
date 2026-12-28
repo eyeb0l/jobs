@@ -6,6 +6,7 @@ import { zodTextFormat } from "openai/helpers/zod";
 import type { Decision, DecisionCreateParams } from "openai/resources/decisions";
 import type { z } from "zod";
 import { get, now, run } from "../db";
+import { monthStartUtc } from "../text";
 import { isMockAI } from "../env";
 import { getConfig, getSecret } from "../settings";
 import { DECISIONS_MODEL, modelInfo, supportsFastMode, type DecisionTask, type Effort, type Task } from "./models";
@@ -49,10 +50,7 @@ export function aiAvailable(task: Task): boolean {
 }
 
 export function monthSpendUsd(): number {
-  const start = new Date();
-  start.setUTCDate(1);
-  start.setUTCHours(0, 0, 0, 0);
-  return get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ?", start.toISOString())?.s ?? 0;
+  return get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ?", monthStartUtc())?.s ?? 0;
 }
 
 function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, { fast = false, error }: { fast?: boolean; error?: string } = {}) {
