@@ -220,7 +220,7 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
           </div>
         )}
         {counts.toCheck > 0 && counts.sendable > 0 && (
-          <p className="mt-3 text-sm text-muted">Downloads leave out jobs with writing restrictions or statements to check.</p>
+          <p className="mt-3 text-sm text-muted">ZIP files exclude CVs on hold or with unresolved fact-check errors.</p>
         )}
       </section>
       {stopped && (

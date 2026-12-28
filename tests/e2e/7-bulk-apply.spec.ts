@@ -236,6 +236,11 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
         }
       }
       await shot(page, `${name}-advert-warnings`, info.project.name);
+      const desktop = page.viewportSize()!;
+      await page.setViewportSize({ width: 320, height: 844 });
+      await fits(page);
+      await shot(page, `${name}-advert-warnings-phone`, info.project.name);
+      await page.setViewportSize(desktop);
     }
     for (const { jobId, partial, requested } of cases) {
       await page.goto(`/jobs/${jobId}`);
@@ -335,10 +340,14 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await expect(held.getByRole("link", { name: /^(PDF|Word|Apply for)/ })).toHaveCount(0);
     await expect(held.getByRole("button", { name: /Mark as applied/ })).toHaveCount(0);
     await shot(page, "bulk-writing-hold", info.project.name);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await fits(page);
+    await shot(page, "bulk-writing-hold-phone", info.project.name);
     await held.getByRole("link", { name: "Check writing rules" }).click();
     await expect(page.getByText(/outside help before drafting/)).toBeVisible();
     await expect(page.locator("#documents")).toContainText("Check the requested letter or statement");
 
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
     await page.goto("/jobs?q=Slipway&view=all");
     await page.getByRole("checkbox", { name: "Select all on page" }).check();
