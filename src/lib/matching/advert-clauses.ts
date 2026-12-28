@@ -128,21 +128,26 @@ function standardRoute(s: string) {
 // Evidence requested at interview and materials handled in the role are
 // distinct from what the employer wants the applicant to submit now.
 const role = /^(?:experience (?:with|of|in)|knowledge of|customers|clients|your (?:role|day|duties)|(?:our \w+|the team|we) (?:also )?(?:provide|send|keep|review|manage|maintain|process|help|deal|handle|work|prepare|write|issue|answer|support|use)|(?:you will|you'll) (?!need |have to |be (?:asked|required) ))\b/;
-const later = /^(?:if you (?:are|have been) invited to interview|(?:at|during) (?:the |your )?interview|after (?:an? )?(?:offer|interview)|the (?:successful (?:applicant|candidate)|person appointed)|once we have made (?:an? )?(?:conditional )?offer)\b/;
+const later = /^(?:if you (?:are|have been) invited to interview|(?:at|during) (?:the |your )?interview|after (?:an? )?(?:conditional )?(?:offer|interview)|the (?:successful (?:applicant|candidate)|person appointed)|once we have made (?:an? )?(?:conditional )?offer)\b/;
 const directed = /\b(?:your application|to apply|when applying|to be considered|to us|for (?:this|the) (?:post|position|vacancy)|applying|upload|submit|attach|enclose|accompany|alongside)\b/;
+const task = new RegExp(response.source + "|\\b(?:SEND|bring|show|present|quote|complete|download|return)\\b", "g");
 
-function outsideSubmission(sentence: string, independent: boolean) {
+function outsideSubmission(sentence: string, action: string, independent: boolean) {
   if (directed.test(sentence)) return false;
+  // An interview can itself involve a question or bringing a document.
+  // Its timing cannot excuse another instruction on the same line.
+  if ((later.test(sentence) && /\b(?:before (?:starting|teaching)|interview|offer|prior to)\b/.test(sentence))
+    || /\b(?:present|bring|show) .{1,40} (?:at|to) (?:the )?interview$/.test(sentence)
+    || /^if we invite you (?:to (?:meet|attend)|for (?:an? )?interview)\b.{0,60}\bbring\b/.test(sentence)) {
+    return !applying.test(action) && (action.match(task)?.length ?? 0) <= 1;
+  }
+  if (independent) return false;
   if (/\b(?:invoice|customer|client|month-end|billing|expenses?)\b/.test(sentence)
     && /^(?:send|complete|coordinate|manage|prepare|process)\b/.test(sentence)
     && !/\b(?:you|your|us|must|applicants?|applications?|apply|candidates?)\b/.test(sentence)) return true;
-  if (/^if we invite you (?:to (?:meet|attend)|for (?:an? )?interview)\b.{0,60}\bbring\b/.test(sentence)) return true;
-  if (later.test(sentence) && /\b(?:before (?:starting|teaching)|interview|prior to)\b/.test(sentence)) return true;
-  if (/\b(?:present|bring|show) .{1,40} (?:at|to) (?:the )?interview$/.test(sentence)) return true;
+  if (/^help with your job search\b/.test(sentence) && !action.match(task) && !duty.test(sentence)) return true;
   if (/^we(?:'ll| will) (?:ask for|request|check|take up) (?:your |two )?references (?:if we offer you the (?:job|post)|after (?:an )?offer)$/.test(sentence)) return true;
   if (/^references (?:will|are) (?:only )?(?:be )?(?:requested|taken up|checked) (?:after|following) (?:an? )?(?:offer|interview)(?: is made)?$/.test(sentence)) return true;
-  // A job duty can share a sentence with a separate applicant request.
-  if (independent) return false;
   if (/\b(?:please|us|now|applicants?|candidates?|must|should|need to|ask you to|require)\b/.test(sentence)) return false;
   if (/\b(?:applications? (?:without|with|from|by|through|on)|no (?:extra |other )?attachments?|only applications|start the letter|in it)\b/.test(sentence)) return false;
   if (/\b(?:we (?:also )?(?:need|ask for|only consider|DONOT accept)|the panel|no attachments|documents? only)\b/.test(sentence)) return false;
@@ -160,7 +165,7 @@ function outsideSubmission(sentence: string, independent: boolean) {
 }
 
 function requiresRoute(s: string) {
-  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?at|redirected to)\b/.test(s)) return true;
+  if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?(?:at|via|through)|e-?mail (?:your |all )?applications? to|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|ring|go|visit) .{0,40}to apply\b/.test(s)) return true;
   if (/^(?:please )?(?:hand|drop|bring|take|post|deliver|e-?mail) (?:this|it|these|them|both|your application)\b/.test(s)) return true;
   if (/\b(?:must|should|required to|need to|please) (?:also )?(?:register|sign up|create an? account|log in|visit|go to)\b/.test(s)) return true;
@@ -197,7 +202,7 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
   if ((obligation || /\b(?:SEND|submitted|uploaded|return|download|attach|enclosed)\b/.test(s)) && material.test(s)) return "unclear";
 }
 
-export function otherConstraint(sentence: string, hasDocument: boolean, s = sentence.replace(submissionVerbs, "SEND")): Constraint | undefined {
+export function otherConstraint(sentence: string, hasDocument: boolean, s: string): Constraint | undefined {
   if (standardRoute(s) || /^(?:(?:how )?to apply|application (?:process|requirements))[:]?$/.test(s)) return;
   const writing = writingRule(s);
   if (writing) return writing;
@@ -213,7 +218,7 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s = sent
   if (hasDocument && followUp(s, obligation || /\bSEND\b/.test(s))) return "unclear";
   const extra = independentRequest(s);
   const rule = submissionConstraint(sentence, s, hasDocument, obligation) ?? extra;
-  return rule && !outsideSubmission(sentence, !!extra) ? rule : undefined;
+  return rule && !outsideSubmission(sentence, s, !!extra) ? rule : undefined;
 }
 
 function independentRequest(s: string): Constraint | undefined {
@@ -221,7 +226,7 @@ function independentRequest(s: string): Constraint | undefined {
   // imperatives even after ordinary job text. Never infer permission here.
   if (/\b(?:please (?:follow|fill)|applications (?:are |must )?(?:via|made|by)|only the (?:official|application) form)\b/.test(s)) return "unclear";
   if (/\b(?:quote (?:job |the )?ref(?:erence)?|give details of|SEND your (?:current |expected )?(?:salary|notice period|availability))\b/.test(s) || responseObject.test(s)) return "response";
-  if (/\b(?:return|bring|complete|download|SEND) (?:and |the |a |our |your |proof |details |two )/.test(s)
+  if (/\b(?:return|bring|complete|download|SEND) (?:and |the |a |our |your |proof |copies |details |two )/.test(s)
     && (material.test(s) || /\b(?:proof|link to your|details of)\b/.test(s))
     && !/^(?:you will|you'll|we|our \w+) SEND (?!.*\b(?:SEND|return|bring|download|complete)\b)/.test(s)) return "unclear";
 }
@@ -230,7 +235,7 @@ function independentRequest(s: string): Constraint | undefined {
 // holds, is not an instruction. Never skip an accompanying demand.
 export function background(s: string) {
   if (/^we(?: will|'ll) (?:ask for|request) (?:CV|LETTER|STATEMENT) (?:if you (?:progress|are shortlisted)|at (?:the )?(?:next stage|interview))$/.test(s)) return true;
-  if (restriction.test(s) || duty.test(s) || format.test(s) || directed.test(s) || writingRule(s) ||
+  if (restriction.test(s) || duty.test(s) || directed.test(s) ||
     /\b(?:please|apply|send|provide|supply|add|forward|also|if|unless|but|except|tell)\b/.test(s)) return false;
   if (/\b(?:profile|personal) data (?:may )?includes? .+ (?:contained|included) in CV(?: and LETTER)?$/.test(s)) return true;
   if (/\binclude\b/.test(s)) return false;

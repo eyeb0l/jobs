@@ -81,17 +81,19 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
 
   // A separate reason to pause the application must not hide the refusal
   // when we infer what was sent. Bulk actions also check writing restrictions.
-  for (const [flow, extra] of [
+  for (const [flow, extra, instruction = "Send your CV only. "] of [
     ["board", ""],
     ["stale form", ""],
     ["bulk pack", ""],
     ["board", "Do not use AI to write your application."],
     ["stale form", "A signed application form is also required."],
+    ["board", "We offer training", "Please send a CV only\n"],
+    ["stale form", "Do not include a covering letter", "You will write letters for clients\n"],
     ["board", "x".repeat(60_000)],
     ["bulk pack", "x".repeat(40_001)],
   ]) {
     const { job, id, defaults } = await drafts();
-    updateJobDetails(job, { description: "Send your CV only. " + extra });
+    updateJobDetails(job, { description: instruction + extra });
     if (flow === "bulk pack") {
       const pack = createBulkBatch([job], true);
       markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!.version);

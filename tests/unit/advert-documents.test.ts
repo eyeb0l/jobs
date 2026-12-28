@@ -84,6 +84,36 @@ test("the object of a refusal matters as much as the verb", () => {
   }
 });
 
+test("job duties and notices cannot hide a second instruction when the board joins lines", () => {
+  for (const notice of [
+    "We will not accept CVs from recruitment agencies",
+    "CVs will be kept on file for six months",
+    "Process customer invoices and chase overdue accounts",
+    "At interview you will be asked to bring proof of identity",
+    "You will prepare monthly reports for the team",
+  ]) {
+    assert.equal(advertDocuments(notice).packets, "either", notice);
+    for (const rule of [
+      "No AI assistance", "No CVs accepted", "Please provide a portfolio", "Quote reference AB123",
+      "Include copies of your certificates", "Complete the application form", "Remove your name from your CV",
+      "Email applications to hr@example.test",
+    ]) {
+      for (const gap of [". ", "\n", " • ", " "]) {
+        for (const text of [notice + gap + rule, rule + gap + notice]) {
+          const policy = advertDocuments(text);
+          assert.equal(policy.packets, "review", text);
+          if (rule === "No AI assistance") assert.equal(policy.reason, "authorship", text);
+        }
+      }
+    }
+    for (const ban of ["Please send your CV only", "Do not attach a letter of application"]) {
+      const policy = advertDocuments(notice + "\n" + ban);
+      assert.equal(policy.letterRefused, true);
+      assert.equal(policy.packets, "review");
+    }
+  }
+});
+
 test("a request to address a topic or write a statement is visible without authorising a generic letter", () => {
   for (const [text, requested] of [
     ["Applications with no supporting statement will be rejected.", true],

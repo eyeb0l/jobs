@@ -72,7 +72,7 @@ function read(description: string) {
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence) continue;
-    const action = sentence.replace(submissionVerbs, "SEND");
+    const action = sentence.replace(/\bdata (?:may )?include\b/g, "data contains").replace(submissionVerbs, "SEND");
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     const record = (signal: Signal | undefined) => {
       if (signal && !rules.has(signal)) rules.set(signal, index);
@@ -81,13 +81,17 @@ function read(description: string) {
       record("optional");
       continue;
     }
-    if (namedDocument.test(sentence)) {
-      if (background(sentence)) continue;
+    // A background mention explains the document, not every other action
+    // on the same line. Still check for delivery, anonymity and extra tasks.
+    if (namedDocument.test(sentence) && !background(sentence)) {
       const { rule, writing, suggested } = instruction(sentence);
       named ||= writing;
       if (suggested) record("writing");
       record(rule);
       if (rule !== "unclear") continue;
+      // A merged line can rule out inferring a letter for the tracker.
+      // Keep the unresolved rule so it cannot authorise a CV-only send.
+      if (/\b(?:DONOT SEND LETTER|SEND CV only)\b/.test(action)) record("refused");
     }
     record(otherConstraint(sentence, hasDocument, action));
   }
