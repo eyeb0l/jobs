@@ -13,12 +13,14 @@ export function advertText(description: string) {
   return s.replace(/\bc\.v\.(?:'s|s)?(?=\W|$)/g, "CV");
 }
 
+export const negations = /\b(?:do not|don't|must not|mustn't|should not|shouldn't|cannot|can't)\b/g;
+
 export function documentsIn(text: string) {
   const sentence = text.trim()
     // Keep “and cannot” and descriptions of what we supply attached to
     // their subject before different verbs collapse into DONOT SEND.
     .replace(/, (?=and (?:cannot|can't|(?:do not|don't) (?:provide|supply))\b)/g, " ")
-    .replace(/\b(?:do not|don't|must not|mustn't|should not|shouldn't|cannot|can't)\b/g, "DONOT");
+    .replace(negations, "DONOT");
   if (!/\b(?:CV|cv|curricul|resum|cover|letter|statement)/.test(sentence)) return sentence;
   return sentence
     .replace(/\bwrite (?:us )?(?:a |your )?(?:short |brief )?letter\b(?=.{0,55}\b(?:application|explaining|describing|stating|on why|saying why)\b)/g, "write STATEMENT")
@@ -245,11 +247,18 @@ export function precedesInstruction(s: string, please: boolean) {
   if (!please && /\b(?:as|since|while|whereas|many|most|some)\b/.test(s)) return false;
   if (!please && /^you(?: will|'ll) (?:also )?(?:find|notice|observe|see|hear|learn|discover)\b/.test(s)) return false;
   if (/^please let us know if /.test(s)) return / (?:adjustments?|accommodations?|support)$/.test(s);
-  // Until the notice says whom to contact, “cannot provide a letter”
-  // can still be part of the applicant's condition.
+  // Find the main clause after the last condition. A contact instruction
+  // can name any team, and a later “if” can start a new condition.
   if (/^if you need this advert\b/.test(s)) {
     const condition = s.split(/\bif\b/).at(-1)!;
-    return /\b(?:(?:contact|call|phone|ring|e-?mail|ask) (?:us|the|hr|ADDRESS|\d+)|let us know)\b/.test(condition);
+    // “Contact HR staff” names a destination. “Contact HR. Temporary
+    // staff should not...” names a group even if the board lost the stop.
+    if (/\b(?:graduates|students|volunteers|trainees|employees|staff|(?:new|current|shortlisted) (?:applicants|candidates))$/.test(condition)) {
+      return /\b(?:contact|ask|speak to|call|e-?mail) (?:(?:the|our) )?(?:(?:hr|recruitment|support) )?staff$/.test(condition);
+    }
+    return /\b(?:contact |speak to |write to |get in touch\b|let us know\b|tell us\b)/.test(condition)
+      || /(?:, | please )(?:call|phone|telephone|ring|e-?mail|ask|request)\b/.test(condition)
+      || /\b(?:call|phone|ring|e-?mail|ask) (?:us|the|our|hr|ADDRESS|\d+)\b/.test(condition);
   }
   if (/\bif\b/.test(s) && !/^if | if we offer you the (?:job|post)$/.test(s)) return false;
   if (/^(?:essential |desirable )?(?:experience|knowledge|ability to)\b/.test(s)) {

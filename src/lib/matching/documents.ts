@@ -69,8 +69,8 @@ function clauses(description: string) {
 function read(description: string) {
   const parts = clauses(description);
   const hasDocument = parts.some(part => namedDocument.test(part.sentence));
-  const separateUpload = parts.some(({ sentence }) =>
-    /^(?:please |you (?:must|should) )?(?:send|submit|attach|upload) LETTER (?:separately|as a separate (?:file|attachment|document))$/.test(sentence));
+  const separateUpload = parts.find(({ sentence }) =>
+    /^(?:(?:please |you (?:must|should) )?(?:send|submit|attach|upload) LETTER|LETTER (?:must|should) be (?:sent|submitted|attached|uploaded)) (?:separately|as a separate (?:file|attachment|document|pdf))$/.test(sentence));
   const rules = new Map<Signal, number>();
   let overridesAssessment = false;
   let unclassifiedLetter = false;
@@ -96,7 +96,7 @@ function read(description: string) {
         parts.length === 1 && /^(?:location|job title): [a-z -]+ please SEND CV (?:only|alone)$/.test(action)
         && !/\b(?:if|unless|for|internal|external|current|existing|returning|staff|applicants?|candidates?)\b/.test(action)
       );
-      if (suggested) record("writing");
+      if (suggested || part === separateUpload) record("writing");
       // A separate upload explains a restriction inside the CV. A ban
       // on the whole application still takes precedence.
       if (refused && !(separateUpload && sentence === "CV DONOT include LETTER")) record("refused");

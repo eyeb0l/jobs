@@ -1,4 +1,4 @@
-import { applicantPrefix, background, completeIntroduction, deadline, precedesInstruction, separateNotice } from "./advert-clauses";
+import { applicantPrefix, background, completeIntroduction, deadline, negations, precedesInstruction, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -148,12 +148,19 @@ function writingHint(sentence: string, raw: string) {
   });
 }
 
+// “A letter of 300 words” is a length limit. Leave “a letter of
+// recommendation” and “a letter from your referee” out of this hint.
+const letterLength = /\bletter of (?=(?:(?:no (?:longer|more) than|up to|at most|a maximum of) )?(?:\d+|one|two|a)[ -](?:a4 )?(?:words?|pages?|sides?|characters?)\b)/;
+const plainLetter = /\b(?:an?|your|their|CV (?:and|&|with|plus|\+)) (?:(?:brief|short|tailored|introductory|supporting|signed|formal|personal|handwritten|\w+[ -]page) ){0,2}letter\b(?! (?:of|from)\b)/;
+
 // A rule for one group may leave another applicant's plain “letter”
 // unaccounted for. Only use this to retain an existing assessment.
 export function possibleLetter(action: string) {
+  // “Write a letter saying why…” is already a statement at this point.
+  if (/\b(?:applicants|candidates|others|everyone else|you) (?:must|should|are (?:required|asked) to) (?:also )?write STATEMENT\b(?! of (?:reference|recommendation)\b)/.test(action)) return true;
   if (!action.includes("letter")) return false;
   return action.split(/\b(?:LETTER|STATEMENT|EMAIL)\b/).some(part => {
-    const text = part.replace(/\b(?:an?|your|their) (?:(?:brief|short|tailored|introductory|supporting|\w+[ -]page) )?letter\b(?! (?:of|from)\b)/, "LETTER");
+    const text = part.replace(letterLength, "letter ").replace(plainLetter, "LETTER");
     if (text === part || /\b(?:we(?:'ll| will)?|you will|be able to) (?:SEND|write) LETTER\b/.test(text)) return false;
     return writingHint(part, instructionText(text))
       || /\b(?:must|should) (?:also )?write LETTER\b|\bLETTER (?:to [^,]+ )?is (?:also )?(?:needed|required)$/.test(text);
@@ -166,6 +173,7 @@ export function possibleLetter(action: string) {
 function workLetter(action: string) {
   const at = action.indexOf("LETTER");
   if (at < 0 || at !== action.lastIndexOf("LETTER")) return false;
+  if (/^you(?: will|'ll) SEND (?:CV and )?LETTER on behalf of (?:each|a|an|the) \w+$/.test(action)) return true;
   const target = action.slice(at + "LETTER ".length);
   if (/^with CV you SEND to (?:\w+ ){1,4}on (?:an? |the )?(?:their|\w+'s) behalf$/.test(target)) return true;
   return !/\b(?:CV|applications?|applying)\b/.test(target)
@@ -197,14 +205,18 @@ function directRefusal(raw: string, lead: string) {
 }
 
 function separateRefusal(action: string, raw: string, source: string) {
+  if (/^we (?:only accept|accept only) CV$/.test(action)) return true;
   if (/^(?:please )?DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(action)) return true;
   if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
   const ban = /(?:^|(?<=\bplease ))SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
   const lead = action.slice(0, ban.index).trimEnd();
-  // “We … so cannot supply” and “we … so do not send” both become
-  // DONOT SEND. Only the former describes the employer's inability.
-  if (lead.startsWith("we ") && lead.endsWith(" so") && /\bso (?:cannot|can't)\b/.test(source)) return false;
+  // Document and verb replacements change offsets but preserve the
+  // order of negations. A later “so cannot reply” is unrelated.
+  if (lead.startsWith("we ") && lead.endsWith(" so")) {
+    const verb = source.match(negations)?.[lead.match(/\bDONOT\b/g)?.length ?? 0];
+    if (verb === "cannot" || verb === "can't") return false;
+  }
   if (!directRefusal(raw, lead)) return false;
   // "Letter, CV only" excludes a letter. "Letter and CV only" limits the
   // pair, unless the CV starts a new instruction with its own predicate.

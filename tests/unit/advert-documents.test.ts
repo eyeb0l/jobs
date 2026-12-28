@@ -27,6 +27,9 @@ test("the advert and the inspected field must agree on every attachment", () => 
     "You must be able to draft letters and emails to clients.",
     "Please attach two reference letters.",
     "We require a letter from your referee.",
+    "You must supply a letter of recommendation.",
+    "New applicants should write a letter of reference explaining why they support the applicant.",
+    "You may send a CV and letter.",
     "We will send a letter if your application is successful.",
     "Do not attach a letter.",
     "A letter is not required.",
@@ -45,6 +48,10 @@ test("the advert and the inspected field must agree on every attachment", () => 
   for (const text of ["Do not send a CV only.", "Please send your CV only to the address given."]) {
     assert.equal(advertDocuments(text, true).requested, true, text);
   }
+  for (const text of ["We only accept CVs.", "We accept only CVs."]) {
+    assert.deepEqual(advertDocuments(text, true),
+      { requested: false, letterRefused: true, packets: "review", reason: "unclear" }, text);
+  }
   for (const text of [
     "Internal candidates, please send your CV only. External candidates should also send a one-page letter saying why they want the job.",
     "If you already work for us, please send your CV only. Everyone else must also send a letter saying why they want the job.",
@@ -54,6 +61,13 @@ test("the advert and the inspected field must agree on every attachment", () => 
     "Internal candidates should not send a cover letter. External candidates should also send a one-page letter saying why they want the job.",
     "If you already work for us, please do not send a cover letter. Everyone else must also send a letter saying why they want the job.",
     "Existing staff do not need a cover letter. New applicants should also send a letter to the manager.",
+    "Existing staff do not need a cover letter. New applicants should send a CV and letter.",
+    "Internal candidates should not send a cover letter. External candidates should also send a letter of no more than one page.",
+    "Existing staff do not need a cover letter. External candidates should write a letter saying why they want the job.",
+    "Existing staff do not need a cover letter. External applicants are required to write a letter saying why they should be appointed.",
+    "Existing staff do not need a cover letter. Others should send a letter of no longer than one A4 page.",
+    "Existing staff do not need a cover letter. External applicants should supply a brief personal letter.",
+    "Internal applicants do not need a cover letter. Others must attach a signed letter.",
     "Existing staff do not need a cover letter. Others should submit an introductory letter.",
     "Internal applicants do not need a cover letter. New applicants must provide a supporting letter.",
     "Please submit a tailored letter, not a generic cover letter.",
@@ -67,14 +81,19 @@ test("the advert and the inspected field must agree on every attachment", () => 
 
 test("a separate upload changes the scope of a CV content rule but cannot cancel a general ban", () => {
   const cv = "Your CV should not include a cover letter.";
-  const upload = "Upload the cover letter separately.";
   assert.equal(advertDocuments(cv).letterRefused, true);
-  for (const text of [cv + " " + upload, upload + " " + cv]) {
-    const plan = advertDocuments(text);
-    assert.equal(plan.packets, "review", text);
-    assert.equal(plan.requested, true, text);
-    assert.equal(plan.letterRefused, false, text);
-    assert.equal(advertDocuments(text + " Do not send a cover letter.").letterRefused, true, text);
+  for (const upload of [
+    "Upload the cover letter separately.",
+    "Your cover letter should be uploaded separately.",
+    "Attach a cover letter as a separate PDF.",
+  ]) {
+    for (const text of [cv + " " + upload, upload + " " + cv]) {
+      const plan = advertDocuments(text);
+      assert.equal(plan.packets, "review", text);
+      assert.equal(plan.requested, true, text);
+      assert.equal(plan.letterRefused, false, text);
+      assert.equal(advertDocuments(text + " Do not send a cover letter.").letterRefused, true, text);
+    }
   }
 });
 
@@ -266,6 +285,7 @@ test("a direct request for a written answer cannot be satisfied by standard atta
 
 test("a letter sent in the role must not change the applicant's writing or tracker defaults", () => {
   for (const task of [
+    "You will send a CV and letter of introduction on behalf of each jobseeker.",
     "Please include a covering letter with each pack you send to a publisher.",
     "Include a cover letter when sending a bid to a client.",
     "Do not include a cover letter with the CV you send to a college on a learner’s behalf.",
@@ -279,6 +299,7 @@ test("a letter sent in the role must not change the applicant's writing or track
   }
   assert.equal(advertDocuments("Do not include a cover letter with the CV you send to us.").letterRefused, true);
   assert.equal(advertDocuments("Include a cover letter when sending an application to us.").requested, true);
+  assert.equal(advertDocuments("You will send a CV and letter of introduction to us.").requested, true);
   assert.equal(advertDocuments("Please send just your CV.").packets, "cv");
 });
 
