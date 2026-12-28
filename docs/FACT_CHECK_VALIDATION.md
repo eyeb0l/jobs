@@ -148,7 +148,13 @@ Provider-reported usage was **28,940 input tokens + 19,931 output tokens**, incl
 thinking tokens within output. Cache-read and cache-write usage were zero. At the
 confirmed standard rates, this is **US$0.0128595** (about 1.29 US cents), not a
 provider invoice reconciliation. The evaluation did not update the production
-usage ledger; its local usage ledger was exported before temporary-state cleanup.
+usage ledger. The historical report exported local totals and provider
+observations. The current evaluator also exports selected usage fields for
+each request and reports recorded and standard-rate costs separately.
+
+The three flow labels represent **two evidence configurations**. Three CV
+runs used the facts alone. The six letter and form-labelled runs added the
+same advert. These results do not measure the full form-filling workflow.
 
 The raw verdicts, explanations, prompt, shuffled opaque statement IDs, request IDs
 and usage are retained locally in

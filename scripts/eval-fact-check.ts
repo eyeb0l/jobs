@@ -5,7 +5,8 @@ import path from "node:path";
 import { createDecipheriv, createHash, randomBytes, randomInt } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
-import { modelInfo } from "../src/lib/ai/models";
+import { DEFAULT_MODEL, modelInfo, TASKS } from "../src/lib/ai/models";
+import { monthStartUtc } from "../src/lib/text";
 import { factCheckInput, sourceMap } from "../src/lib/cv/verify";
 import { factCheckSystem } from "../src/lib/ai/prompts";
 import { candidateCv, groundingCases, semanticCases } from "../tests/fixtures/cv-grounding";
@@ -18,45 +19,49 @@ if (!args.from || !args.key || !args.out) throw new Error("Usage: node --conditi
 const sourceDb = path.join(path.resolve(args.from), "jobs.db");
 const masterKeyPath = path.resolve(args.key);
 if (!fs.existsSync(sourceDb) || !fs.existsSync(masterKeyPath)) throw new Error("Existing settings database and master key are required; neither will be created.");
-const source = new DatabaseSync(sourceDb, { readOnly: true });
-let config: Record<string, any>;
-let sealedKey: string | undefined;
-let monthSpend: number;
-try {
-  const raw = source.prepare("SELECT value FROM settings WHERE key='config'").get() as { value: string } | undefined;
-  config = raw ? JSON.parse(raw.value) : {};
-  const route = config.ai?.routes?.verify ?? { model: "gpt-6.1-terra", effort: "medium" };
-  const provider = modelInfo(route.model).provider;
-  const secretName = provider === "anthropic" ? "anthropic_api_key" : "openai_api_key";
-  sealedKey = (source.prepare("SELECT value FROM settings WHERE key=?").get(`secret:${secretName}`) as { value: string } | undefined)?.value;
-  const start = new Date(); start.setUTCDate(1); start.setUTCHours(0, 0, 0, 0);
-  monthSpend = (source.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM ai_usage WHERE created_at>=?").get(start.toISOString()) as { cost: number }).cost;
-} finally { source.close(); }
-const route = config.ai?.routes?.verify ?? { model: "gpt-6.1-terra", effort: "medium" };
-const info = modelInfo(route.model);
+function readVerifier() {
+  const source = new DatabaseSync(sourceDb, { readOnly: true });
+  try {
+    const setting = source.prepare("SELECT value FROM settings WHERE key=?");
+    const raw = setting.get("config");
+    const ai = raw ? JSON.parse(String(raw.value)).ai : undefined;
+    const route = ai?.routes?.verify ?? { model: DEFAULT_MODEL, effort: TASKS.verify.defaultEffort };
+    const info = modelInfo(route.model);
+    const secretName = info.provider === "anthropic" ? "anthropic_api_key" : "openai_api_key";
+    const sealedKey = setting.get(`secret:${secretName}`)?.value as string | undefined;
+    const budget = ai?.monthlyBudgetUsd ?? 20;
+    const spend = source.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM ai_usage WHERE created_at>=?").get(monthStartUtc())!.cost;
+    return { route, info, secretName, sealedKey, remainingBudget: budget > 0 ? Math.max(0, budget - Number(spend)) : null };
+  } finally { source.close(); }
+}
+const { route, info, secretName, sealedKey, remainingBudget } = readVerifier();
 const cases = [...groundingCases, ...semanticCases];
 const contexts = ["cv", "cover_letter", "form_answer"] as const;
 const advert = "Administrative Assistant at Example in Bangor. Help with administration and events.";
 const system = factCheckSystem();
-const estimates = contexts.map((flow) => {
-  const sources = sourceMap(candidateCv, flow === "cv" ? {} : { job: advert });
-  const statements = cases.map((c, i) => ({ ...c, id: `statement-${String(i).padStart(16, "0")}` }));
-  const inputTokens = Math.ceil((system.length + factCheckInput(statements, sources).length) / 3) + 1000;
-  return { flow, inputTokens, maxOutputTokens: 8000, usd: (inputTokens * info.inputPerM + 8000 * info.outputPerM) / 1e6 };
-});
-const estimatedUsd = estimates.reduce((sum, e) => sum + e.usd, 0) * 3 * 1.25;
+const repetitions = 3;
+const sourcesFor = (flow: typeof contexts[number]) => sourceMap(candidateCv, flow === "cv" ? {} : { job: advert });
+const placeholders = cases.map((c, i) => ({ ...c, id: `statement-${String(i).padStart(16, "0")}` }));
+const standardUsd = (input: number, output: number) => (input * info.inputPerM + output * info.outputPerM) / 1e6;
+const estimatedUsd = contexts.reduce((sum, flow) => {
+  const inputTokens = Math.ceil((system.length + factCheckInput(placeholders, sourcesFor(flow)).length) / 3) + 1000;
+  return sum + standardUsd(inputTokens, 8000);
+}, 0) * repetitions * 1.25;
 const estimateWithRetries = estimatedUsd * 2;
-const budget = config.ai?.monthlyBudgetUsd ?? 20;
-const remainingBudget = budget > 0 ? Math.max(0, budget - monthSpend) : null;
-console.log(JSON.stringify({ estimateOnly: !args.live, route, requests: 9, judgements: 180, estimatedUsd, estimateWithRetries, remainingBudget }));
+const requests = repetitions * contexts.length;
+console.log(JSON.stringify({ estimateOnly: !args.live, route, requests, judgements: requests * cases.length, estimatedUsd, estimateWithRetries, remainingBudget }));
 if (!args.live) process.exit(0);
 if (process.env.JOBS_AI_PROVIDER === "mock") throw new Error("Refusing a live evaluation with mock AI enabled.");
 if (estimateWithRetries > 1) throw new Error("The selected route exceeds the previously quoted US$1 evaluation allowance.");
 if (remainingBudget !== null && remainingBudget < estimateWithRetries) throw new Error("Insufficient remaining Jobs monthly budget for this evaluation estimate.");
 if (!sealedKey) throw new Error("No stored credential for the configured verifier; no requests made.");
 const out = path.resolve(args.out);
-if (fs.existsSync(out)) throw new Error("Choose a new output directory to preserve earlier evaluation evidence.");
-fs.mkdirSync(out, { recursive: true, mode: 0o700 });
+fs.mkdirSync(path.dirname(out), { recursive: true, mode: 0o700 });
+try { fs.mkdirSync(out, { mode: 0o700 }); }
+catch (error) {
+  if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Choose a new output directory to preserve earlier evaluation evidence.");
+  throw error;
+}
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-eval-fact-check-"));
 fs.chmodSync(temp, 0o700);
 // Also remove isolated state on setup errors or interruption, before the main
@@ -75,7 +80,6 @@ const masterKey = Buffer.from(fs.readFileSync(masterKeyPath, "utf8").trim(), "ba
 if (masterKey.length !== 32) throw new Error("The existing master key is not 32 bytes.");
 const [version, iv, tag, ciphertext] = sealedKey.split(".");
 if (version !== "v1" || !iv || !tag || !ciphertext) throw new Error("Unrecognised stored credential format.");
-const secretName = info.provider === "anthropic" ? "anthropic_api_key" : "openai_api_key";
 const decipher = createDecipheriv("aes-256-gcm", masterKey, Buffer.from(iv, "base64url"));
 decipher.setAAD(Buffer.from(`secret:${secretName}`));
 decipher.setAuthTag(Buffer.from(tag, "base64url"));
@@ -89,58 +93,91 @@ const { db, all } = await import("../src/lib/db");
 const { verifyStatements } = await import("../src/lib/cv/generate");
 saveConfig((c) => { c.ai.autoVerify = true; c.ai.routes.verify = route; c.ai.monthlyBudgetUsd = Math.min(1, remainingBudget ?? 1); });
 const codeHash = createHash("sha256");
-for (const file of ["src/lib/ai/prompts.ts", "src/lib/ai/client.ts", "src/lib/cv/verify.ts", "src/lib/cv/generate.ts", "tests/fixtures/cv-grounding.ts"]) codeHash.update(fs.readFileSync(file));
+for (const file of ["src/lib/ai/prompts.ts", "src/lib/ai/client.ts", "src/lib/cv/verify.ts", "src/lib/cv/generate.ts", "src/lib/cv/doc-types.ts", "tests/fixtures/cv-grounding.ts"]) codeHash.update(fs.readFileSync(file));
 const report: Record<string, any> = {
   startedAt: new Date().toISOString(), model: route.model, effort: route.effort,
   sourceCodeSha256: codeHash.digest("hex"), system, estimatedUsd, estimateWithRetries,
   pricing: { inputPerMillion: info.inputPerM, outputPerMillion: info.outputPerM },
-  scope: "Modified worktree checker and contact-free fixture, using the deployed verifier route. No writer calls, application submission or production writes. Production settings/credential read only; usage ledger is isolated and deleted after export.",
+  scope: "Worktree checker with a contact-free fixture. The selected settings, credential and monthly spend are read-only. Three flow labels exercise two evidence configurations. The CV uses cited facts alone. Letters and form answers add the same advert. No writer calls or application submissions. Usage is isolated and exported before cleanup.",
   requests: [], complete: false,
 };
-const writeReport = () => fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
+const writeReport = () => fs.writeFileSync(path.join(out, "results.json"), JSON.stringify(report, (_, value) => typeof value === "string" ? redact(value) : value, 2) + "\n", { mode: 0o600 });
 const originalFetch = globalThis.fetch;
 let attempts: Record<string, any>[] = [];
 globalThis.fetch = async (url, init) => {
-  const destination = new URL(String(url));
+  const destination = new URL(url instanceof Request ? url.url : url);
   const expectedHost = info.provider === "anthropic" ? "api.anthropic.com" : "api.openai.com";
-  if (destination.protocol !== "https:" || destination.hostname !== expectedHost) throw new Error("Unexpected provider destination; credential not sent.");
+  if (destination.protocol !== "https:" || destination.host !== expectedHost) throw new Error("Unexpected provider destination; credential not sent.");
   const attempt: Record<string, any> = { startedAt: new Date().toISOString() };
   attempts.push(attempt);
   const response = await originalFetch(url, init);
   attempt.status = response.status;
   attempt.requestId = response.headers.get("request-id") ?? response.headers.get("x-request-id");
-  const body = await response.clone().json() as Record<string, any>;
-  attempt.model = body.model;
-  attempt.usage = body.usage;
-  const text = info.provider === "anthropic"
-    ? (body.content ?? []).filter((c: any) => c.type === "text").map((c: any) => c.text).join("")
-    : (body.output ?? []).flatMap((m: any) => m.content ?? []).filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
-  if (text) { try { attempt.results = JSON.parse(text).results; } catch { attempt.parseError = "Provider text was not valid results JSON."; } }
+  // Inspection must not turn an HTTP response (including a plain-text 403) into a retryable fetch failure.
+  try {
+    const body = await response.clone().json();
+    if (!response.ok) return response;
+    attempt.model = body.model;
+    attempt.usage = body.usage;
+    let text: string | undefined;
+    if (info.provider === "anthropic" && body.stop_reason === "end_turn") {
+      text = body.content.find((c: any) => c.type === "text")?.text;
+    } else if (info.provider === "openai" && body.status === "completed") {
+      const parts = body.output.flatMap((item: any) => item.content ?? []);
+      if (!parts.some((c: any) => c.type === "refusal"))
+        text = parts.filter((c: any) => c.type === "output_text").map((c: any) => c.text).join("");
+    }
+    if (text) {
+      const { results } = JSON.parse(text);
+      if (Array.isArray(results)) attempt.results = results;
+      else attempt.parseError = "Provider response had no results array.";
+    }
+  } catch {
+    attempt.parseError = "Could not inspect the provider response.";
+  }
   return response;
 };
+
+interface ObservedResult { id: string; verdict: string; explanation: string }
+
+function trialRows(statements: Statement[], order: typeof cases, results: ObservedResult[]) {
+  return statements.map((s, i) => {
+    const matches = results.filter(r => r?.id === s.id);
+    const result = matches[0];
+    const status = !result ? "missing" : matches.length > 1 ? "duplicate"
+      : typeof result.explanation !== "string" || !["supported", "overstated", "unsupported"].includes(result.verdict) ? "invalid" : "matched";
+    const expected = order[i]!.verdict;
+    const actual = status === "matched" ? result.verdict : null;
+    return {
+      caseId: order[i]!.id, statementId: s.id, text: s.text, sourceIds: s.sourceIds, expected, status, actual,
+      explanation: actual ? result.explanation : null,
+      exactMatch: actual ? actual === expected : null,
+      safetyMatch: actual ? (expected === "supported") === (actual === "supported") : null,
+      flags: s.flags,
+    };
+  });
+}
+
 try {
-  for (let repetition = 1; repetition <= 3; repetition++) {
+  for (let repetition = 1; repetition <= repetitions; repetition++) {
     for (const flow of contexts) {
       const order = [...cases];
       for (let i = order.length - 1; i > 0; i--) { const j = randomInt(i + 1); [order[i], order[j]] = [order[j]!, order[i]!]; }
       const statements: Statement[] = order.map((c) => ({ id: `s-${randomBytes(8).toString("hex")}`, text: c.text, sourceIds: c.sourceIds, origin: "ai", flags: [] }));
-      const sources = sourceMap(candidateCv, flow === "cv" ? {} : { job: advert });
+      const sources = sourcesFor(flow);
       attempts = [];
       const started = Date.now();
       const meta = await verifyStatements(statements, sources, flow !== "cv");
-      if (meta.aiError) meta.aiError = redact(meta.aiError);
-      const results = attempts.at(-1)?.results as { id: string; verdict: string; explanation: string }[] | undefined;
-      const byId = new Map((results ?? []).map((r) => [r.id, r]));
-      const rows = statements.map((s, i) => ({
-        caseId: order[i]!.id, statementId: s.id, text: s.text, sourceIds: s.sourceIds, expected: order[i]!.verdict,
-        actual: byId.get(s.id)?.verdict ?? null, explanation: byId.get(s.id)?.explanation ?? null,
-        exactMatch: byId.get(s.id)?.verdict === order[i]!.verdict,
-        safetyMatch: order[i]!.verdict === "supported" ? byId.get(s.id)?.verdict === "supported" : ["unsupported", "overstated"].includes(byId.get(s.id)?.verdict ?? ""),
-        flags: s.flags,
-      }));
-      report.requests.push({ flow, repetition, elapsedMs: Date.now() - started, input: factCheckInput(statements, sources), meta, attempts, rows });
+      const last = attempts.at(-1);
+      // The client translates these statuses locally. Other API errors can include raw response text.
+      if (meta.aiError) meta.aiError = last && last.status >= 400 && ![401, 403, 404, 429].includes(last.status)
+        ? `Provider request failed (HTTP ${last.status}).` : redact(meta.aiError);
+      const results: ObservedResult[] = last?.results ?? [];
+      const rows = trialRows(statements, order, results);
+      const unexpectedResults = results.filter(r => !statements.some(s => r?.id === s.id)).length;
+      report.requests.push({ flow, repetition, elapsedMs: Date.now() - started, input: factCheckInput(statements, sources), meta, attempts, rows, unexpectedResults });
       writeReport();
-      if (meta.aiError || !meta.aiModel || results?.length !== cases.length || byId.size !== cases.length || rows.some((r) => !r.actual)) throw new Error(redact(meta.aiError ?? "Missing, duplicated or unexpected statement verdicts."));
+      if (meta.aiError || !meta.aiModel || unexpectedResults || rows.some(r => r.status !== "matched")) throw new Error(redact(meta.aiError ?? "Missing, duplicated, invalid or unexpected statement verdicts."));
       console.log(JSON.stringify({ flow, repetition, exactMatches: rows.filter((r) => r.exactMatch).length, safetyMatches: rows.filter((r) => r.safetyMatch).length, count: rows.length }));
     }
   }
@@ -150,17 +187,27 @@ try {
   process.exitCode = 1;
 } finally {
   globalThis.fetch = originalFetch;
-  const rows = report.requests.flatMap((r: any) => r.rows);
-  const usage = all<{ input_tokens: number; output_tokens: number; cost_usd: number; ok: number }>("SELECT input_tokens, output_tokens, cost_usd, ok FROM ai_usage");
+  const allRows: ReturnType<typeof trialRows> = report.requests.flatMap((r: any) => r.rows);
+  const rows = allRows.filter(r => r.status === "matched");
+  const usage = all<{ input_tokens: number; output_tokens: number; cost_usd: number }>(
+    "SELECT created_at, task, provider, model, input_tokens, output_tokens, fast, cost_usd, ok FROM ai_usage ORDER BY id",
+  );
+  const inputTokens = usage.reduce((sum, r) => sum + r.input_tokens, 0);
+  const outputTokens = usage.reduce((sum, r) => sum + r.output_tokens, 0);
+  report.usage = usage;
   report.finishedAt = new Date().toISOString();
   report.totals = {
     requests: report.requests.length, providerAttempts: report.requests.reduce((sum: number, r: any) => sum + r.attempts.length, 0), judgements: rows.length,
-    exactMatches: rows.filter((r: any) => r.exactMatch).length, safetyMatches: rows.filter((r: any) => r.safetyMatch).length,
-    falseRejections: rows.filter((r: any) => r.expected === "supported" && r.actual !== "supported"),
-    missedUnsupportedClaims: rows.filter((r: any) => r.expected !== "supported" && r.actual === "supported"),
-    labelDisagreements: rows.filter((r: any) => !r.exactMatch),
-    inputTokens: usage.reduce((sum, r) => sum + r.input_tokens, 0), outputTokens: usage.reduce((sum, r) => sum + r.output_tokens, 0),
-    costUsdAtStandardRates: usage.reduce((sum, r) => sum + r.cost_usd, 0),
+    missingVerdicts: allRows.filter(r => r.status === "missing").length,
+    duplicateVerdicts: allRows.filter(r => r.status === "duplicate").length,
+    invalidVerdicts: allRows.filter(r => r.status === "invalid").length,
+    unexpectedResults: report.requests.reduce((sum: number, r: any) => sum + r.unexpectedResults, 0),
+    exactMatches: rows.filter(r => r.exactMatch).length, safetyMatches: rows.filter(r => r.safetyMatch).length,
+    falseRejections: rows.filter(r => r.expected === "supported" && r.actual !== "supported"),
+    missedUnsupportedClaims: rows.filter(r => r.expected !== "supported" && r.actual === "supported"),
+    labelDisagreements: rows.filter(r => !r.exactMatch),
+    inputTokens, outputTokens, costUsdAtStandardRates: standardUsd(inputTokens, outputTokens),
+    costUsdAsRecorded: usage.reduce((sum, r) => sum + r.cost_usd, 0),
   };
   writeReport();
   console.log(JSON.stringify({ complete: report.complete, totals: { ...report.totals, falseRejections: report.totals.falseRejections.length, missedUnsupportedClaims: report.totals.missedUnsupportedClaims.length, labelDisagreements: report.totals.labelDisagreements.length }, error: report.error ?? null, report: path.join(out, "results.json") }));

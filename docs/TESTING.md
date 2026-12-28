@@ -191,19 +191,11 @@ node --conditions=react-server --import tsx scripts/eval-fact-check.ts --from ~/
 node --conditions=react-server --import tsx scripts/eval-fact-check.ts --from ~/.local/share/jobs --key ~/.config/jobs/master.key --out artifacts/fact-check-live-NEW --live
 ```
 
-The opt-in evaluator reads the selected settings and encrypted provider credential
-through a read-only SQLite connection. It reads the existing master key without
-changing it, keeps the provider credential in memory and points all application
-code at a new private temporary database. It calls `verifyStatements` nine times:
-20 contact-free claims in each of three contexts, repeated three times. Statement
-IDs are opaque and order is shuffled; expected labels are never sent to the model.
-Provider responses, explanations, request IDs, token usage and the isolated usage
-ledger are exported to `results.json`; the temporary database is then deleted.
-It checks the remaining production monthly budget before starting, but does not
-append evaluation costs to the production usage ledger. It refuses mock mode,
-missing credentials, reused output directories and estimates above US$1 including
-retries. This is a checker evaluation; it does not call writer models or submit
-applications. It is never run by `pnpm test` or CI.
+The evaluator reads the chosen database through a read-only SQLite connection. SQLite may manage the usual sidecar files. Only a live run reads the existing key. The verifier records usage in a private temporary database and leaves the original usage ledger unchanged. The estimate includes retries. Mock mode, missing credentials, an existing output directory, insufficient remaining budget or an estimate above US$1 prevent a live run.
+
+Nine calls check 20 contact-free statements each. Three use the CV facts alone. The three letter and three form-labelled runs add the same advert. The evaluator shuffles statements, sends opaque IDs without expected answers and never calls a writer or submits an application.
+
+Keep `results.json` private. Compare the recorded charges with the standard-rate calculation. Only unique valid verdicts for the requested IDs enter the accuracy totals. Check `complete`, missing answers, duplicates and invalid verdicts before interpreting them. Run `node --conditions=react-server --import tsx --test tests/unit/eval-fact-check-cli.test.ts` for isolated checks with intercepted provider responses and synthetic credentials.
 
 ### Fast mode (no spend)
 
