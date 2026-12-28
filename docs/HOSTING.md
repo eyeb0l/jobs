@@ -6,8 +6,8 @@ The app runs as the `iris` user service `jobs.service`. Open **https://squiggle.
 |---|---|
 | Listener | `127.0.0.1:4850` (loopback only) |
 | Public route | Tailscale Serve HTTPS :4850 → 127.0.0.1:4850 (tailnet only, no Funnel) |
-| Unit | `~/.config/systemd/user/jobs.service` (repo copy: `ops/jobs.service`) |
-| Build | `.next-prod/` (separate from dev's `.next/dev`) |
+| Unit | `~/.config/systemd/user/jobs.service` (template in `ops/jobs.service`) |
+| Build | `~/.local/state/jobs/releases/build-*/.next-prod/` with its own runtime dependencies |
 | Data | `~/.local/share/jobs/jobs.db` (0600, dir 0700) |
 | Encryption key | `~/.config/jobs/master.key` (0600). **Back it up separately.** Without it the data cannot be decrypted. |
 
@@ -17,6 +17,7 @@ The app runs as the `iris` user service `jobs.service`. Open **https://squiggle.
 |---|---|
 | `JOBS_DATA_DIR` | SQLite directory |
 | `JOBS_KEY_FILE` | AES key path (created on first use; never overwritten) |
+| `JOBS_RELEASE` | ID of the installed release, returned by `/api/health` |
 | `JOBS_DIST_DIR=.next-prod` | production build directory |
 | `JOBS_SECURE_COOKIES=1` | Secure session cookies (HTTPS via Tailscale) |
 | `JOBS_ALLOWED_ORIGINS` | Server Action origin allow-list (the ts.net host:port) |
@@ -28,10 +29,18 @@ API keys are entered in the app (Settings) and stored encrypted. `OPENAI_API_KEY
 
 ## Deploy or update
 
+PDF exports require the matching Playwright Chromium headless shell and its system libraries. After a restore or Playwright upgrade, install the locked dependencies with `pnpm install --frozen-lockfile`, then run `pnpm exec playwright install --only-shell chromium` as the service account with its default browser cache. The release runs a synthetic CV through the PDF exporter before it changes the unit. An unavailable browser stops the release while the old service is still in place.
+
 ```sh
 cd ~/.t3/projects/jobs
-pnpm release        # install, typecheck, unit tests, build to .next-prod, install unit, restart, health check
+pnpm release
 ```
+
+The release script takes a lock and exports **committed HEAD** to a new directory. Local edits and ignored files such as `.env.local` stay behind. It installs locked dependencies, typechecks, runs unit tests and builds there with isolated data. The running service keeps its original directory throughout the build.
+
+After a successful build the script replaces the unit, restarts Jobs and checks the active service, the exact release ID and a byte-for-byte copy of a built stylesheet over HTTP. If activation fails or the script receives HUP, INT or TERM during activation, it restores the previous unit, its enablement and whether it was running, or disables the failed first installation. A forced kill or power loss can prevent that recovery. Check the installed unit and the backup in `~/.config/systemd/user/.jobs-*/old` before restarting manually. Rollback does not undo database changes.
+
+Releases that reached activation are retained. Before removing old directories, check `systemctl --user show jobs.service -p WorkingDirectory` and keep the current and previous working releases. Avoid pruning during a release.
 
 ## Operate
 
