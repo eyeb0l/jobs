@@ -1,9 +1,8 @@
-export type Provider = "openai" | "anthropic" | "mock";
 export type Effort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface ModelInfo {
   id: string;
-  provider: Exclude<Provider, "mock">;
+  provider: "openai" | "anthropic";
   label: string;
   /** USD per million tokens, used for the local spend ledger. Verify against provider pricing pages. */
   inputPerM: number;

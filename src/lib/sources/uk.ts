@@ -56,7 +56,7 @@ interface AdzunaResult {
   redirect_url: string;
   created?: string;
   company?: { display_name?: string };
-  location?: { display_name?: string; area?: string[] };
+  location?: { display_name?: string };
   salary_min?: number;
   salary_max?: number;
   salary_is_predicted?: string | number;
