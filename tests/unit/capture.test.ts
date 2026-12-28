@@ -158,6 +158,10 @@ test("URL import separates the guest form's standard terms from additional instr
     "<div>Do not use</div><p>AI.</p>", "<p>Disclose the use of<br>any writing assistant.</p>",
     "<p>We cannot accept</p><p>covering letters.</p>", "<p>Attach a<br>portfolio.</p>",
     "<p>Only applications signed by hand will be considered.</p>", "<p>Use a maximum of 900 characters.</p>",
+    "<span style='display:block'>Do not use</span><span style='display:block'>AI</span>",
+    "<p>Do not use<br><em>AI</em></p>", "<p>Please do not use A.<br>I.</p>",
+    "<aside><p>How to</p><p>apply</p><p>Arrange a meeting with HR.</p></aside>",
+    "<label for='notice'>Do not use AI.</label>",
     "<p>We do not use AI to shortlist applicants.</p><p>You must not use it either.</p>",
     "<p>Applicants must confirm their answers were written by them alone.</p>",
     "<p>Explain why you want the role.</p>", "<p>Call us before applying.</p>"]) {

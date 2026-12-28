@@ -79,6 +79,11 @@ test("board capture catches instructions outside the job description", async ({ 
       "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
       "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
       "<p>Do not</p><p>use</p><p>AI.</p>", "<p>Resist the temptation to get a bot to draft it.</p>",
+      "<span style='display:block'>Do not use</span><span style='display:block'>AI</span>",
+      "<p>Do not use<br><em>AI</em></p>", "<p>Please do not use A.<br>I.</p>",
+      "<aside><p>How to</p><p>apply</p><p>Arrange a meeting with HR.</p></aside>",
+      "<label for='notice'>Do not use AI.</label><input id='notice'>",
+      "<div>Please do not use Chat<em>GPT</em>.</div>",
     ]) {
       await page.locator("section").evaluate((el, content) => el.insertAdjacentHTML("afterend", content), html);
       expect((await capturePage(page)).incomplete, html).toBe(true);

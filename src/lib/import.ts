@@ -269,10 +269,19 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   const css = target.site === "NIJobFinder" ? "#job-description .mds-prose"
     : "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText";
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
-  // Read the text left outside the advert, including raw text nodes. Form
-  // labels and values are checked against the live controls by the worker.
-  $(css + ",head,script,style,template,noscript,label[for],label:has(input),button,textarea,select,[hidden]").remove();
-  if (advertNotices(htmlToText($.html()).split("\n"))) return { ...job, descriptionTruncated: true };
+  // Mark labels as separate blocks, including those with a missing target.
+  // Inline markup can split a word or separate words via CSS. Check both
+  // readings without altering the verified description.
+  $(css + ",head,script,style,template,noscript,button,textarea,select,[hidden]").remove();
+  const controls = $("label[for],label:has(input)");
+  const labels = controls.toArray().map(el => $(el).html());
+  controls.remove();
+  const outside = $.html();
+  for (const separator of ["", " "] as const) {
+    if (advertNotices(htmlToText(outside, separator).split("\n"), labels.map(text => htmlToText(text, separator)))) {
+      return { ...job, descriptionTruncated: true };
+    }
+  }
   return checkAdvertText(job, bodies);
 }
 

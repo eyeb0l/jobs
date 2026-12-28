@@ -1,7 +1,7 @@
 // Chrome serialises just this function for its isolated world. The URL
 // importer supplies plain text blocks to the same check. Neither returns
 // page contents or contact details. A hit can only stop an application.
-export function advertNotices(lines) {
+export function advertNotices(lines, labels = []) {
   const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/;
   // This text wasn't used to assess or draft for the vacancy. Flag
   // evidence of a task here, even if the same instruction would be simple
@@ -23,7 +23,7 @@ export function advertNotices(lines) {
 
   function extra(s, previousTool) {
     if (!s) return false;
-    if (heading.test(s) || /\b(?:signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
+    if (heading.test(s) || /\b(?:how to apply|signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
     if ((previousTool || tool.test(s)) && /\b(?:(?:not|don't|cannot) use (?:it|them)|(?:declare|disclose|acknowledge) (?:it|this|any use))\b/.test(s)) return true;
     if (authorship(s) || (documentName.test(s) && direction.test(s))) return true;
     if (material.test(s) && (direction.test(s) || /\b(?:add|return|state|specify|tell us|remove|complete|indicate|respond to|use|address|give|share)\b/.test(s))) return true;
@@ -37,7 +37,7 @@ export function advertNotices(lines) {
     return /\b(?:\d+|one|two|single)[ -](?:a4 )?(?:pages?|words?|characters?)\b|\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s);
   }
 
-  function check(blocks) {
+  function check(blocks, control = false) {
     let pending = "";
     let previousTool = false;
     for (const raw of blocks) {
@@ -45,9 +45,11 @@ export function advertNotices(lines) {
         .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
       if (!s) continue;
       if (heading.test(s)) return true;
+      if (control && /^(?:(?:upload )?your cv|(?:add a )?cover(?:ing)? (?:letter|message))(?: \*| required| \(optional\))?$/.test(s)) continue;
       // These controls have separate label and state checks in the live
       // form. Never extend a heading or file name into the next widget.
       if (s === "already uploaded your cv? sign in to apply instantly" ||
+          /^signed in as [^\s@]+@[^\s@]+$/.test(s) ||
           /^(?:ready|additional questions|action required|not uploaded|supporting files|please upload your cv file[.!]?)$/.test(s)) {
         if (extra(pending, previousTool)) return true;
         pending = "";
@@ -57,7 +59,7 @@ export function advertNotices(lines) {
       // Treat wrapping, including one word per block, like normal spaces.
       // Keep a bounded overlap through unusually long runs without stops.
       const text = pending ? pending + " " + s : s;
-      const end = /[.!?;]$/.test(s);
+      const end = /[.!?;]$/.test(s) && !/\b[ac]\.$/.test(s);
       if (end || text.length >= 480) {
         if (extra(text, previousTool)) return true;
         previousTool = tool.test(text);
@@ -69,29 +71,45 @@ export function advertNotices(lines) {
     return extra(pending, previousTool);
   }
 
-  if (lines) return check(lines);
+  // Check widget labels on their own. Joining an unrelated file size
+  // message and a "save my CV" checkbox would invent a restriction.
+  function notices(blocks, widgets) {
+    return check(blocks) || widgets.some(text => check([text], true));
+  }
+  if (lines) return notices(lines, labels);
 
   // Install once in the worker's pinned document. Re-read visible text
   // (and closed details) on each step, including immediately before submit.
-  function* outside(verified) {
+  function* outside(verified, widgets) {
     const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let block;
-    let content = "";
+    let content = [];
     for (let node; (node = text.nextNode());) {
       const el = node.parentElement;
       if (!el || verified.some(body => body.contains(node))) continue;
       if (el.closest("script,style,template,noscript,button,textarea,select,[hidden]")) continue;
-      if (el.closest("label")?.control) continue;
       if ((!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") && !el.closest("details:not([open])")) continue;
-      const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,form,main");
-      if (parent !== block || node.previousSibling?.nodeName === "BR") {
-        if (content) yield content;
-        block = parent;
-        content = "";
+      const label = el.closest("label");
+      if (label?.control) {
+        widgets.add(label);
+        continue;
       }
-      content += node.data;
+      const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,form,main,label");
+      if (parent !== block) {
+        if (content.length) yield content;
+        block = parent;
+        content = [];
+      }
+      content.push(node.data);
     }
-    if (content) yield content;
+    if (content.length) yield content;
   }
-  globalThis.__jobsExtraInstructions = (verified = []) => check(outside(verified));
+  globalThis.__jobsExtraInstructions = (verified = []) => {
+    // The same text nodes may be parts of one word or separated by a
+    // line break, nested markup or CSS. One DOM read covers both readings.
+    const widgets = new Set();
+    const blocks = Array.from(outside(verified, widgets));
+    return notices(blocks.map(parts => parts.join("")), Array.from(widgets, label => label.innerText)) ||
+      (blocks.some(parts => parts.length > 1) && check(blocks.map(parts => parts.join(" "))));
+  };
 }
