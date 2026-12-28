@@ -4,6 +4,7 @@ import net from "node:net";
 import { z } from "zod";
 import { load } from "cheerio/slim";
 import { directListing } from "./job-url";
+import { advertDocuments } from "./matching/documents";
 import { aiAvailable, generateStructured } from "./ai/client";
 import { UK_CONTEXT } from "./ai/prompts";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./sources/ats";
@@ -248,17 +249,21 @@ export async function importFromAts(url: URL): Promise<NormalisedJob | null> {
   return match ? { ...match, source: "manual", externalId: null, url: url.toString() } : null;
 }
 
-// The two supported workers compare all known description containers with
-// the saved text. Give manual preparation the same warning on a mismatch.
-export function checkBoardText(job: NormalisedJob, bodies: string[]): NormalisedJob {
+// Direct forms need an exact match. Other sites can include unrelated page
+// furniture, but a visible writing restriction still has to stop bulk drafting.
+export function checkAdvertText(job: NormalisedJob, bodies: string[]): NormalisedJob {
   const expected = advertWords(job.description);
-  return expected && bodies.length && bodies.every(text => advertWords(text) === expected)
-    ? job : { ...job, descriptionTruncated: true };
+  if (expected && bodies.length && bodies.every(text => advertWords(text) === expected)) return job;
+  if (!directListing(job.url) && !bodies.some(text => {
+    const policy = advertDocuments(text);
+    return policy.packets === "review" && policy.reason === "authorship";
+  })) return job;
+  return { ...job, descriptionTruncated: true };
 }
 
-function checkBoardPage(job: NormalisedJob, html: string) {
+function checkAdvertPage(job: NormalisedJob, html: string) {
   const target = directListing(job.url);
-  if (!target) return job;
+  if (!target) return checkAdvertText(job, [pageText(html)]);
   const $ = load(html);
   const css = target.site === "NIJobFinder" ? "#job-description .mds-prose"
     : "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText";
@@ -266,7 +271,7 @@ function checkBoardPage(job: NormalisedJob, html: string) {
     /^(?:how to apply|application instructions):?$/.test(advertWords($(el).text())) && !$(el).closest(css).length
   )) return { ...job, descriptionTruncated: true };
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
-  return checkBoardText(job, bodies);
+  return checkAdvertText(job, bodies);
 }
 
 export async function importFromUrl(url: string): Promise<NormalisedJob> {
@@ -275,9 +280,9 @@ export async function importFromUrl(url: string): Promise<NormalisedJob> {
   if (ats) return ats;
   const { html, finalUrl } = await fetchPage(url);
   const ld = parseJobPosting(html, finalUrl);
-  if (ld && ld.description.length > 200) return checkBoardPage({ ...ld, url: url.trim() }, html);
+  if (ld && ld.description.length > 200) return checkAdvertPage({ ...ld, url: url.trim() }, html);
   const text = pageText(html);
   if (text.length < 200) throw new Error("Couldn't read the advert from that page (it may need JavaScript or a login). Paste the advert text instead.");
   const job = await extractJobFromText(text, url.trim());
-  return checkBoardPage(ld ? { ...job, ...Object.fromEntries(Object.entries(ld).filter(([, v]) => v)), description: job.description } : job, html);
+  return checkAdvertPage(ld ? { ...job, ...Object.fromEntries(Object.entries(ld).filter(([, v]) => v)), description: job.description } : job, html);
 }

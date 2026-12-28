@@ -225,7 +225,7 @@ function toItem(r: ItemRow): BulkItem {
     scoreEstimated: r.match_score === null && r.estimate !== null,
     closingDate: r.closing_date,
     coverLetterRequested: policy.requested,
-    documentCheck: documentCheck(policy, applicationWarning(policy, r.url)),
+    documentCheck: documentCheck(policy, applicationWarning(policy, r.link)),
     link: r.link,
     applicationStatus: r.application_status,
     applied: !!r.applied,

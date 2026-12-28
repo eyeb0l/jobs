@@ -139,6 +139,14 @@ test("a visible instruction missing from the structured board advert marks the c
   }
 });
 
+test("an employer's structured data cannot hide visible restrictions on writing", async () => {
+  const description = ADVERT + " " + ADVERT;
+  const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Data Analyst", description })];
+  const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url: "https://example.invalid/jobs/1", jsonLd, text }));
+  assert.ok((await capture(description + " Do not use AI to write your application.")).descriptionTruncated);
+  assert.ok(!(await capture(description + " Employee benefits include free parking.")).descriptionTruncated);
+});
+
 test("a selected advert keeps the late instruction outside the metadata extractor's input", async () => {
   const text = ADVERT.padEnd(51_000, " ") + "No covering letters.";
   const before = process.env.JOBS_AI_PROVIDER;

@@ -215,7 +215,7 @@ function toJob(r: JobRow): Job {
     screenError: r.screen_error ?? null,
     screenReviewOnly: !!r.screen_review_only,
     documentPolicy,
-    documentWarning: applicationWarning(documentPolicy, r.url),
+    documentWarning: applicationWarning(documentPolicy, r.apply_url || r.url),
     coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
     createdAt: r.created_at,
     updatedAt: r.updated_at,

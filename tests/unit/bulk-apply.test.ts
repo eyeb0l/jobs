@@ -691,9 +691,19 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
   run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
   check(false);
   assert.equal(getJob(job)?.documentWarning, null);
-  run("UPDATE jobs SET url = ? WHERE id = ?", "https://www.nijobfinder.co.uk/job/2500001/adviser/", job);
+  const finder = "https://www.nijobfinder.co.uk/job/2500001/adviser/";
+  const company = "https://example.invalid/apply";
+  updateJobDetails(job, { url: finder });
   assert.match(getJob(job)!.documentWarning!, /NIJobFinder requires a message/);
   assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "instructions");
+  // A listing and the actual application form can be on different sites.
+  for (const [url, applyUrl] of [[finder, company], [company, finder]]) {
+    updateJobDetails(job, { url, applyUrl });
+    const item = getBulkPack(batch)!.items[0]!;
+    assert.equal(item.link, applyUrl);
+    assert.equal(!!getJob(job)!.documentWarning, applyUrl === finder);
+    assert.equal(item.documentCheck, applyUrl === finder ? "instructions" : null);
+  }
   updateJobDetails(job, { description: "Please send a covering letter." });
   check(true);
   assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, null);

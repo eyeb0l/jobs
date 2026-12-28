@@ -1,8 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable } from "./ai/client";
-import { checkBoardText, extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
-import { canonicalJobUrl, directListing } from "./job-url";
+import { checkAdvertText, extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
+import { canonicalJobUrl } from "./job-url";
 import { findByUrl, findDuplicate, insertJob } from "./jobs";
 import { prescore } from "./matching/heuristic";
 import { getCv, getProfile } from "./profile";
@@ -77,7 +77,7 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
       description,
     };
   }
-  if (!c.selection && directListing(url)) job = checkBoardText(job, [text]);
+  if (!c.selection) job = checkAdvertText(job, [text]);
   if (c.incomplete) job.descriptionTruncated = true;
   return {
     ...job,
