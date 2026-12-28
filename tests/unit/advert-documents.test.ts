@@ -38,6 +38,8 @@ test("the advert and the inspected field must agree on every attachment", () => 
     assert.deepEqual(fields.map(field => chooseDocuments(plan, field)), choices, text);
   }
   assert.deepEqual(advertDocuments("Do not attach a cover letter.", true), { requested: false, letterRefused: true, packets: "cv" });
+  const staged = advertDocuments("Please do not attach a cover letter at this stage.", true);
+  assert.ok(staged.letterRefused && !staged.requested && staged.packets === "review");
   assert.equal(advertDocuments("Applicants must upload a CV so cannot attach a cover letter.").packets, "review");
   assert.deepEqual(advertDocuments("See instructions.", true), { requested: true, letterRefused: false, packets: "review", reason: "assessment" });
   for (const notice of [
@@ -193,6 +195,10 @@ test("a statement and a letter retain separate evidence when the board loses pun
   assert.equal(advertDocuments("Do not send a cover letter. A supporting statement is optional.").requested, false);
   assert.equal(advertDocuments("Do not send a cover letter if you submitted a supporting statement.").letterRefused, false);
   assert.equal(advertDocuments("A cover letter is not required, but a supporting statement is.").requested, true);
+  for (const clause of ["instead submit a supporting statement", "submit a personal statement instead"]) {
+    const plan = advertDocuments("Do not send a cover letter, " + clause + ". Please send it by Friday.");
+    assert.ok(plan.packets === "review" && plan.requested && plan.letterRefused, clause);
+  }
 });
 
 test("an exclusive list needs a known object before it can rule out a letter", () => {

@@ -19,7 +19,7 @@ function instructionText(action: string) {
     .replace(/^applications (?:should|must) comprise /, "SEND ")
     .replace(applicantPrefix, "").replace(/^(?:please |simply )/, "")
     .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
-    .replace(/^DONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at (?:this|any) stage)?$/, "DONOT SEND LETTER")
+    .replace(/^DONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
     .replace(requestVerb, "ASK ")
@@ -255,7 +255,7 @@ function mixedEvidence(raw: string) {
   if (!raw.includes("LETTER") || !raw.includes("STATEMENT")) return;
   const pair = /^(.*?\b(?:LETTER|STATEMENT)(?: is (?:not required|required|optional))?) (?:but |and )?(.+)$/.exec(raw);
   if (!pair) return;
-  const parts = [pair[1], instructionText(pair[2])];
+  const parts = [pair[1], instructionText(pair[2].replace(/^instead /, ""))];
   const letter = parts.find(part => part.includes("LETTER"));
   const statement = parts.find(part => part.includes("STATEMENT"));
   if (!letter || !statement || letter === statement) return;
