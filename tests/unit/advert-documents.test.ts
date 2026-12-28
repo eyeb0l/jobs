@@ -119,6 +119,9 @@ test("job duties and notices cannot hide a second instruction when the board joi
 
 test("rejecting incomplete applications or a file arrangement does not reject the letter", () => {
   for (const pair of ["a cover letter and CV", "a CV and cover letter"]) {
+    const ban = advertDocuments(`Do not send ${pair}.`);
+    assert.equal(ban.letterRefused, true, pair);
+    assert.equal(ban.packets, "review", pair);
     for (const subject of ["Applications that", "Applications which", "Applicants who"]) {
       const text = `${subject} do not include ${pair} will not be considered.`;
       const plan = advertDocuments(text);

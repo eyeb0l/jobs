@@ -164,15 +164,16 @@ function workLetter(action: string) {
 // into the tracker when the instruction stands on its own. In particular,
 // "do not send a CV only" and limits on a letter still allow a letter.
 function separateRefusal(action: string) {
+  if (/^(?:please )?DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(action)) return true;
   if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
   const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
   const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
   if (/\b(?:if|unless|who|that|which|when|except)\b/.test(before) && !separateNotice(before)) return false;
   const rest = action.slice(ban.index + ban[0].length).replace(/^,?(?: and)? /, "");
-  // A second attachment can share a format limit. A retention notice
-  // about CVs, on the other hand, is independent of the prohibition.
-  if (/^CV\b/.test(rest)) return background(rest);
+  // A format limit can govern the pair. A CV with its own predicate
+  // ("CV must be PDF") starts a new instruction instead.
+  if (/^CV\b/.test(rest)) return background(rest) || /^CV (?:(?:only|alone)(?: please)?$|(?:is|must|should)\b)/.test(rest);
   if (ban[0].startsWith("DONOT") && (/^(?:to (?:your|this|the) application|at this stage|(?:or )?references)$/.test(rest)
     || /^(?:as|because) we (?:DONOT|will not|won't) (?:read|consider|accept|review) (?:it|them)$/.test(rest))) return true;
   return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);

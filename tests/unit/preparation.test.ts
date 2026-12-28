@@ -90,6 +90,8 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     ["board", "We offer training", "Please send a CV only\n"],
     ["board", "Do not attach a cover letter to your application.", ""],
     ["board", "Please do not send a cover letter at this stage.", ""],
+    ["board", "Do not send a cover letter, CV only.", ""],
+    ["stale form", "Do not send a cover letter and your CV should be no longer than two pages.", ""],
     ["stale form", "Do not send a cover letter as we do not read them.", ""],
     ["bulk pack", "Please do not include cover letters or references.", ""],
     ["board", "We ask applicants to send just a CV when they apply for this post.", "We offer training. "],
