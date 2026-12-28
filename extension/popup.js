@@ -1,3 +1,4 @@
+import { advertNotices } from "./advert.js";
 import { ApiError, call, loadConnection } from "./api.js";
 import { fillForm, scanForm } from "./autofill.js";
 
@@ -51,7 +52,10 @@ async function targetTab() {
 
 async function readPage(t) {
   try {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["advert.js", "capture.js"] });
+    const [page] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: advertNotices });
+    if (!page?.documentId || page.frameId !== 0) return null;
+    const target = { tabId: t.id, documentIds: [page.documentId] };
+    const [res] = await chrome.scripting.executeScript({ target, files: ["capture.js"] });
     return res?.result ?? null;
   } catch {
     return null;

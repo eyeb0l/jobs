@@ -1,3 +1,4 @@
+import { advertNotices } from "./advert.js";
 import { access, activeBoards, boards, call, loadConnection, runKeys } from "./api.js";
 import { niJobFinderStep } from "./nijobfinder.js";
 import { niJobsStep } from "./nijobs.js";
@@ -72,7 +73,7 @@ async function processOne(requestedSite) {
     async function execute(step, documentId, files = null) {
       if (!documentId && step !== "receipt") {
         // Pin the step and all subsequent rechecks to this isolated world.
-        const [page] = await chrome.scripting.executeScript({ target: { tabId }, files: ["advert.js"] });
+        const [page] = await chrome.scripting.executeScript({ target: { tabId }, func: advertNotices });
         if (page?.frameId !== 0 || !page.documentId) throw new Error("Advert not available.");
         documentId = page.documentId;
       }

@@ -503,7 +503,8 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     }>(`(async () => {
       const { niJobsStep } = await import(chrome.runtime.getURL("nijobs.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["advert.js"] });
+      const { advertNotices } = await import(chrome.runtime.getURL("advert.js"));
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: advertNotices });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobsStep,
         args: ${JSON.stringify([task, step, data ?? null])} });
       return frame.result;
@@ -531,10 +532,13 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await visit(base + "<strong>How to apply for this role?</strong><p>CVs will not be accepted.</p>")).reason).toBe("advert");
     expect((await visit(base + "<h2>How to apply your skills</h2>")).spec).toBeDefined();
     for (const html of ["<span>CVs will not be accepted.</span>", "<p>Please attach a portfolio.</p>",
+      "<p>Do not use</p><p>AI.</p>", "<p>Quote reference 817 when applying.</p>",
+      "<p>We cannot accept</p><p>covering letters.</p>", "<label>I wrote this application myself.</label>",
       "<details><summary>Applicants</summary>Do not use AI to write your application.</details>"]) {
       expect((await visit(base + html)).reason, html).toBe("advert");
     }
     expect((await visit(base + "<p>We do not use AI to shortlist applicants.</p>")).spec).toBeDefined();
+    expect((await visit(base + "<p>We use AI to forecast demand.</p>")).spec).toBeDefined();
     expect((await visit(base.replace("Apply for BI Analyst", "Apply for Legal Adviser"))).reason).toBe("mismatch");
     expect((await visit(base + '<p data-at="metadata-company-name">Different company</p>')).reason).toBe("mismatch");
     // Compare the packaged script against the importer's two decoding steps.
@@ -741,7 +745,8 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
     }>(`(async () => {
       const { niJobsApplication } = await import(chrome.runtime.getURL("nijobs-application.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["advert.js"] });
+      const { advertNotices } = await import(chrome.runtime.getURL("advert.js"));
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: advertNotices });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobsApplication,
         args: ${JSON.stringify([{ ...task, ...changes }, step, data ?? null])} });
       return frame.result;

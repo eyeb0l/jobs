@@ -291,7 +291,8 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     }>(`(async () => {
       const { niJobFinderStep } = await import(chrome.runtime.getURL("nijobfinder.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["advert.js"] });
+      const { advertNotices } = await import(chrome.runtime.getURL("advert.js"));
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: advertNotices });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobFinderStep,
         args: ${JSON.stringify([task, step, data ?? null])} });
       return frame.result;
@@ -314,6 +315,8 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
     expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
     expect((await visit(base + "<strong>How to apply for this role?</strong><p>CVs will not be accepted.</p>")).reason).toBe("advert");
+    expect((await visit(base + "<p>Do not use A<em>I</em> to draft your application.</p>")).reason).toBe("advert");
+    expect((await visit(base + "<p>When applying, state</p><p>your salary expectations.</p>")).reason).toBe("advert");
     expect((await visit(base.replace("<textarea ", '<textarea aria-description="Write this in your own words" '))).reason).toBe("question");
     // Capture decodes HTML entities in the structured heading and employer.
     const escaped = base.replace('"title":"BI Analyst"', '"title":"BI&#32;Analyst"')

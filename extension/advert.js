@@ -1,42 +1,71 @@
-// The listing hash covers only the verified description. Check other text
-// locally in Chrome's isolated world, including on the follow-on form. Never
-// return the page's contents or contact details to the worker.
-void (globalThis.__jobsExtraInstructions = (verified = []) => {
-  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
-  function extra(value) {
-    const s = value.toLowerCase().replace(/\s+/g, " ").trim();
+// Chrome serialises just this function for its isolated world. The URL
+// importer supplies plain text blocks to the same check. Neither returns
+// page contents or contact details. A hit can only stop an application.
+export function advertNotices(lines) {
+  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/;
+  const tool = /\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|(?:chat ?)?bots?|text generators?|(?:generative|writing) (?:tools?|assistants?|models?|software))\b/;
+  const documentName = /\b(?:c\.? ?v\.?s?|resumes?|curriculum vitae|cover(?:ing)?[ -]?(?:letters?|notes?|messages?)|letters? of (?:application|interest|motivation)|(?:personal|supporting|application) statements?|statement of (?:suitability|interest|support))\b/;
+  const direction = /\b(?:no|not|cannot|can't|don't|won't|only|without|leave|omit|skip|reject\w*|refus\w*|accept\w*|must|should|mandatory|please|send|supply|submit|include|attach|provide|enclose|keep|require[ds]?|maximum|pages?|words?|(?<!\w\.)(?:pdf|docx?))\b/;
+
+  function extra(s) {
     if (heading.test(s)) return true;
-    // Smart Apply validates this exact alert while its required CV slot is empty.
-    if (/^please upload your cv file[.!]?$/.test(s)) return false;
-    if (/\b(?:own (?:words|work)|unaided|unassisted|must be yours|(?:without|no) (?:outside )?(?:assistance|help)|(?:written|prepared|produced|drafted) on your behalf)\b/.test(s)) return true;
-    if (/\b(?:ai|a\. ?i|gen[ -]?ai|chat[ -]?gpt|llms?|language models?|artificial intelligence|copilot|gemini|claude|(?:chat ?)?bots?|(?:generative|writing) (?:tools?|assistants?|models?|software))\b/.test(s) &&
-        /\b(?:no|not|must|your|use[ds]?|using|generated|draft\w*|write|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only)\b/.test(s) &&
-        !/^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) return true;
-    if (/\b(?:apply|applications?) (?:only )?(?:by|via|through|at|using|in writing)\b/.test(s)) return true;
-    if (/\b(?:please|must|should|required|mandatory|provide|submit|state|specify|tell us|attach|include)\b/.test(s) &&
-        /\b(?:salary|notice period|availability|criteria|referees?|references?|portfolios?|samples?|certificates?|documents?|application forms?|questions?)\b/.test(s)) return true;
-    if (/\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s)) return true;
-    return /\b(?:c\.? ?v\.?s?|résumés?|cover(?:ing)?[ -](?:letters?|notes?|messages?)|(?:personal|supporting) statements?)\b/.test(s) &&
-      /\b(?:no|not|only|without|must|mandatory|please|send|submit|include|attach|provide|require[ds]?)\b/.test(s);
+    if (/\b(?:own (?:words|work)|unaided|unassisted|must be yours|(?:without|no) (?:outside )?(?:assistance|help)|(?:written|prepared|produced|drafted) on your behalf|(?:write|complete) (?:it|this) yourself|(?:wrote|drafted|prepared) .{0,55}myself)\b/.test(s)) return true;
+    if (tool.test(s) && /\b(?:no|not|don't|cannot|must|your|using|used|generated|draft\w*|writ\w*|permitted|prohibited|banned|allowed|declar\w*|disclos\w*|withdrawn|against|breach|steer clear|alone|only)\b/.test(s)) return true;
+    if (documentName.test(s) && direction.test(s)) return true;
+    if (/\b(?:apply|applications?(?: submitted| made)?) (?:only )?(?:by|via|through|at|using|in writing)\b/.test(s)) return true;
+    if (/\b(?:e-?mail (?:us|your application)|(?:call|telephone|phone|contact|visit) .{1,40} (?:before|prior to) applying)\b/.test(s)) return true;
+    if (/\b(?:quote (?:the |job )?ref(?:erence)?|(?:explain|describe|outline|state|tell us) (?:why|how|which|when|what)|address the (?:person specification|criteria)|(?:start|begin) .{1,40} with)\b/.test(s)) return true;
+    if (direction.test(s) || /\b(?:state|specify|tell us|remove|complete)\b/.test(s)) {
+      if (/\b(?:salary|notice period|availability|criteria|referees?|references?|portfolios?|samples?|certificates?|documents?|application forms?|questions?|your (?:name|address|contact details))\b/.test(s)) return true;
+    }
+    return /\b(?:use|complete|follow) (?:our|the|this) (?:attached |provided )?template\b/.test(s);
   }
 
-  // Walk text once. A restriction can be a raw sibling of the verified
-  // description, spread across inline elements or inside collapsed details.
-  const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let block;
-  let content = "";
-  for (let node; (node = text.nextNode());) {
-    const el = node.parentElement;
-    if (!el || !node.data.trim() || verified.some(body => body.contains(node))) continue;
-    if (el.closest("script,style,template,noscript,label,button,textarea,select,[hidden]")) continue;
-    if ((!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") && !el.closest("details:not([open])")) continue;
-    const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,form,main");
-    if (parent !== block) {
-      if (extra(content)) return true;
-      block = parent;
-      content = "";
+  function check(blocks) {
+    let previous = "";
+    for (const raw of blocks) {
+      const s = raw.normalize("NFKD").replace(/[\p{M}\u00ad\u200b-\u200d]/gu, "")
+        .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
+      if (!s) continue;
+      // Field labels are checked against the actual control. A complete
+      // employer screening notice describes the recruiter, not the writer.
+      if (s === "already uploaded your cv? sign in to apply instantly" || s === "action required" ||
+          /^please upload your cv file[.!]?$/.test(s) ||
+          /^we (?:do not |don't )?use (?:generative )?ai to (?:screen|assess|shortlist) (?:applicants|applications|candidates)[.!]?$/.test(s)) {
+        previous = "";
+        continue;
+      }
+      if (extra(s) || (previous && extra(previous + " " + s.slice(0, 180)))) return true;
+      // A layout break can separate a verb from its object. Bound both
+      // the lookback and the work per block, and stop at sentence ends.
+      previous = /[.!?;]$/.test(s) ? "" : (previous + " " + s.slice(-180)).trim().slice(-180);
     }
-    content += " " + node.data;
+    return false;
   }
-  return extra(content);
-});
+
+  if (lines) return check(lines);
+
+  // Install once in the worker's pinned document. Re-read visible text
+  // (and closed details) on each step, including immediately before submit.
+  function* outside(verified) {
+    const text = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let block;
+    let content = "";
+    for (let node; (node = text.nextNode());) {
+      const el = node.parentElement;
+      if (!el || verified.some(body => body.contains(node))) continue;
+      if (el.closest("script,style,template,noscript,button,textarea,select,[hidden]")) continue;
+      if (el.closest("label")?.control) continue;
+      if ((!el.getClientRects().length || getComputedStyle(el).visibility === "hidden") && !el.closest("details:not([open])")) continue;
+      const parent = el.closest("h1,h2,h3,h4,h5,h6,[role=heading],summary,dt,dd,p,li,div,section,article,aside,form,main");
+      if (parent !== block || node.previousSibling?.nodeName === "BR") {
+        if (content) yield content;
+        block = parent;
+        content = "";
+      }
+      content += node.data;
+    }
+    if (content) yield content;
+  }
+  globalThis.__jobsExtraInstructions = (verified = []) => check(outside(verified));
+}

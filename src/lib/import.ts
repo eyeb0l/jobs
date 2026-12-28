@@ -3,6 +3,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { z } from "zod";
 import { load } from "cheerio/slim";
+import { advertNotices } from "../../extension/advert.js";
 import { directListing } from "./job-url";
 import { advertDocuments } from "./matching/documents";
 import { aiAvailable, generateStructured } from "./ai/client";
@@ -270,16 +271,8 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
   // Read the text left outside the advert, including raw text nodes. Form
   // labels and values are checked against the live controls by the worker.
-  $(css + ",head,script,style,template,noscript,label,button,textarea,select,[hidden]").remove();
-  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/i;
-  const candidate = /\b(?:ai|a\. ?i|gen[ -]?ai|llms?|language models?|artificial intelligence|chat[ -]?gpt|copilot|gemini|claude|(?:chat ?)?bots?|(?:generative|writing) (?:tools?|assistants?|models?|software)|own (?:words|work)|unaided|unassisted|must be yours|(?:without|no) (?:outside )?(?:assistance|help)|on your behalf|cvs?|cover(?:ing)?[ -](?:letters?|messages?)|(?:personal|supporting) statements?|(?:apply|applications?) (?:only )?(?:by|through|at|via|using|in writing)|salary|notice period|criteria|portfolios?|referees?|references?|certificates?|documents?|templates?)\b/;
-  for (const line of htmlToText($.html()).split("\n")) {
-    const text = advertWords(line);
-    if (text === "already uploaded your cv? sign in to apply instantly") continue;
-    if (heading.test(text) || (candidate.test(text) && advertDocuments(text).packets !== "either")) {
-      return { ...job, descriptionTruncated: true };
-    }
-  }
+  $(css + ",head,script,style,template,noscript,label[for],label:has(input),button,textarea,select,[hidden]").remove();
+  if (advertNotices(htmlToText($.html()).split("\n"))) return { ...job, descriptionTruncated: true };
   return checkAdvertText(job, bodies);
 }
 
