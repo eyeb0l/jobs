@@ -248,6 +248,9 @@ function outsideSubmission(sentence: string, action: string, independent: boolea
   if (directed.test(sentence)) return false;
   if (laterTask(sentence, action)) return true;
   if (independent) return false;
+  const duties = /^(?:your )?(?:duties|responsibilities) (?:will )?SEND (?=\w+ing\b)/.exec(action);
+  if (duties && !duty.test(sentence) && !restriction.test(sentence) && !applying.test(sentence)
+    && !/\b(?:please|applicants?|you|your|us|SEND)\b/.test(action.slice(duties[0].length))) return true;
   if (/\b(?:invoice|customer|client|month-end|billing|expenses?)\b/.test(sentence)
     && /^(?:send|complete|coordinate|manage|prepare|process)\b/.test(sentence)
     && !/\b(?:you|your|us|must|applicants?|applications?|apply|candidates?)\b/.test(sentence)) return true;

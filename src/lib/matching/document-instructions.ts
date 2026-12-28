@@ -23,12 +23,13 @@ function instructionText(action: string) {
     .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
     .replace(/\bDONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at any stage| or a letter with it| or LETTER)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
+    .replace(/^(?:drop|pop) CV (?:in|over) HERE\b/, "SEND CV HERE")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
     .replace(send, "ASK ").replace(applyWith, "ASK ").replace(demand, "ASK ")
     .replace(/^ASK both /, "ASK ")
     .replace(/^ASK of the following(?: documents)?(?: when you apply(?: online)?)? (?:- )?(?=(?:CV|LETTER) and )/, "ASK ")
     .replace(/(?: please| for this (?:role|post|job|position|vacancy))$/, "")
-    .replace(/ or (?:ring|call|contact|phone) (?:the (?:office|team)|us) for (?:a )?(?:confidential|informal) (?:chat|discussion)(?: about the (?:role|post))?$/, "")
+    .replace(/ or (?:ring|call|contact|phone) (?:the (?:office|team|branch)|us) (?:for|if you'd prefer) (?:an? )?(?:confidential|informal) (?:chat|discussion)(?: about the (?:role|post)| first)?$/, "")
     .replace(/ (?:when (?:you apply|applying)|with your application|to apply|in the first instance|to be considered)$/, "")
     .replace(/^(only CV|(?:ASK )?CV only) for the initial (?:sift|stage)$/, "$1")
     .replace(/\b(?:mandatory|essential|compulsory)\b/g, "required")
@@ -39,7 +40,8 @@ function instructionText(action: string) {
 function requestObject(text: string) {
   if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
   return text.replace(/ and you(?:'ll| will) receive an? (?:acknowledgement|confirmation)(?: by e-?mail)?$/, "")
-    .replace(/ (?:for consideration|(?:for|to arrange) a (?:confidential|informal) (?:discussion|chat))$/, "")
+    .replace(/ and we(?:'ll| will) (?:call you|give you a (?:ring|call)|get in touch)$/, "")
+    .replace(/ (?:for consideration|(?:for|to arrange) (?:an? )?(?:(?:confidential|informal) )?(?:discussion|chat|call back)(?: with (?:our team|us|\w+))?)$/, "")
     .replace(deadline, "").replace(/ (?:in confidence|here|below|today|too|online|with us|(?:(?:to your application|please apply) )?HERE)$/, "");
 }
 
@@ -56,6 +58,7 @@ function rejectedObject(s: string) {
 // Strip a route only when the whole remaining instruction rejects that route.
 export function excludesOtherRoute(s: string) {
   if (/^no (?:(?:recruitment )?agency|agencies or third party) CV$/.test(s)) return true;
+  if (/^no (?:speculative |unsolicited )?CV from (?:other |recruitment )?agencies(?:,? please)?$/.test(s)) return true;
   const plain = s.replace(/ (?:by (?:e-?mail|post|(?:tele)?phone)|over the phone|(?:from|through|via) (?:an? )?(?:recruitment |recruiting )?agenc(?:y|ies))\b/, "");
   if (plain === s) return false;
   return plain === "DONOT SEND CV" || /^(?:CV|applications)$/.test(rejectedObject(plain.replace(/ take applications$/, " accept applications")) ?? "");
@@ -127,6 +130,18 @@ function direction(raw: string) {
     || /^LETTER (?:is |are )?not permitted$/.test(letter)
     || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application| to applications)?$/.test(letter)) return "refused";
   if (s.startsWith("CV only ")) return "unclear";
+  if (invitation(s, letter)) return "optional";
+  return "unclear";
+}
+
+// Recognise a complete invitation, including the common "CV is enough,
+// but ..." framing. Do not discard a condition or a reason to write.
+function invitation(s: string, letter: string) {
+  const offer = letter.replace(/^CV is all we need(?: to get (?:the ball rolling|the conversation started))? (?:though|but) /, "");
+  if (/^(?:you(?:'re| are) welcome|feel free) to SEND (?:LETTER|a letter)(?: if you wish)?$/.test(offer)) return true;
+  if (/^if you(?:'d| would) like to SEND LETTER there(?:'s| is) (?:space|room) for one$/.test(letter)) return true;
+  if (/^ASK CV(?: over)?(?: if you(?:'re| are) interested)? with or without LETTER$/.test(s)) return true;
+  if (/^LETTER (?:isn't|is not) required (?:although|but) (?:we(?:'re| are)|the (?:hiring )?manager is) happy to read one$/.test(letter)) return true;
   if (/^(?:we (?:can )?accept )?CV with or without LETTER(?: (?:is|are) accepted)?$/.test(s)
     || /^(?:(?:there is|there's) no need for LETTER|we (?:also )?accept LETTER (?:if|should) you wish(?: to SEND one)?|we DONOT require LETTER(?: or references)? at this (?:point|stage))$/.test(s)
     || /^(?:you )?can apply with CV alone or SEND LETTER$/.test(s)
@@ -136,14 +151,14 @@ function direction(raw: string) {
     || /^LETTER can be (?:helpful|useful)(?: when \w+ \w+)? but (?:including|sending|attaching) one is optional$/.test(letter)
     || /^(?:you )?(?:can|may) (?:skip|omit) LETTER(?: section)?(?: if you like)?$/.test(letter)
     || /^LETTER (?:is |are )?welcome$/.test(letter)
-    || /^(?:(?:if you wish )?(?:you )?(?:may|can) SEND|(?:feel free|you(?:'re| are) welcome) to SEND) LETTER(?: if you wish)?$/.test(letter)
+    || /^(?:if you wish )?(?:you )?(?:may|can) SEND LETTER(?: if you wish)?$/.test(letter)
     || /^(?:(?:you )?may leave LETTER blank|optional LETTER|if you wish LETTER|(?:whether you SEND )?LETTER is up to you)$/.test(letter)
     || /^there is no requirement for LETTER$/.test(letter)
     || /^no LETTER (?:is )?(?:required|needed|necessary)$/.test(letter)
     || /^LETTER (?:(?:(?:is|are) )?not|isn't|aren't) (?:required|necessary|needed)$/.test(letter)
     || /^LETTER (?:does not|DONOT) need to be (?:included|submitted|attached)$/.test(letter)
-    || /^(?:(?:there(?: is|'s) )?no need to (?:SEND|write)|(?:we )?DONOT (?:need to SEND|require|need)) LETTER$/.test(letter)) return "optional";
-  return "unclear";
+    || /^(?:(?:there(?: is|'s) )?no (?:need|obligation) to (?:SEND|write)|(?:we )?DONOT (?:need to SEND|require|need)) LETTER$/.test(letter)) return true;
+  return false;
 }
 
 // A person may need to write a specific response. Reuse the same grammar to

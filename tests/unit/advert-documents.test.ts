@@ -922,6 +922,30 @@ test("the tracker distinguishes explicit bans for this role from a restriction o
   }
 });
 
+test("voluntary correspondence and callback offers do not hide mandatory work", () => {
+  for (const text of [
+    "There’s no obligation to send a covering letter.",
+    "If you’d like to include a cover note, there’s space for one.",
+    "A CV is all we need, though you’re welcome to send a cover letter if you wish.",
+    "Send your CV over, with or without a covering letter.",
+    "A letter of application isn’t essential, but we’re happy to read one.",
+    "Apply here with a CV to arrange a chat with our team.",
+    "Upload your CV and we'll call you.",
+    "Duties include typing referral letters and organising appointments.",
+    "No speculative CVs from recruitment agencies, please.",
+  ]) {
+    assert.equal(advertDocuments(text).packets, "either", text);
+    const extended = text.slice(0, -1) + " and please attach two references.";
+    assert.equal(advertDocuments(extended).packets, "review", extended);
+  }
+  for (const task of [
+    "To arrange a chat call our team before applying.",
+    "A cover letter isn't essential, but you must explain why in the box below.",
+    "A CV is all we need for the interview. Complete the separate form first.",
+    "Send us your CV so we can check your references and also give your salary expectations.",
+  ]) assert.equal(advertDocuments(task).packets, "review", task);
+});
+
 test("an invitation, a refusal and a reminder have different effects on a named letter", () => {
   for (const [text, expected] of [
     ["If you wish, you can include a cover letter.", "either"],
