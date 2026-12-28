@@ -308,6 +308,10 @@ test("a request to address a topic or write a statement is visible without autho
     ["Please attach a cover letter explaining your interest.", true],
     ["Please write us a letter as part of your application explaining why you want this role.", true],
     ["What to submit\n• A CV\n• A covering letter (maximum 250 words).", true],
+    ["Please upload a CV and a statement showing how you meet the criteria.", true],
+    ["Use the form to write a statement in support of your application.", true],
+    ["Attach a CV and write a short letter to the selection panel.", true],
+    ["No covering letters will be accepted. Complete a supporting statement in the box instead.", true],
     ["CVs, cover letters and portfolios will not be considered.", false],
     ["Apply with a covering letter for this post with optional overtime.", true],
     ["Include a covering letter for the optional scheme.", false],
@@ -327,6 +331,23 @@ test("both document orders have the same meaning under a shared verb", () => {
     assert.equal(advertDocuments(`${first} and ${second} will not be accepted.`).packets, "review");
     assert.equal(advertDocuments(`Send ${first} or ${second}.`).packets, "review");
   }
+});
+
+test("an enumerated application list needs an explicit instruction covering both items", () => {
+  for (const items of ["a current CV\n• a covering letter", "a cover letter\n– your CV"]) {
+    for (const text of [
+      "Application requirements\n– " + items + "\nBoth documents are mandatory.",
+      "Please provide both of the following documents\n• " + items,
+    ]) {
+      assert.equal(advertDocuments(text).packets, "both", text);
+      for (const extra of [" and a portfolio", " in one upload", " if you are new to the organisation"]) {
+        assert.equal(advertDocuments(text.replace(items, items + extra)).packets, "review", extra);
+      }
+    }
+  }
+  assert.equal(advertDocuments("Please send both documents.").packets, "review");
+  assert.equal(advertDocuments("Your CV and covering letter are essential. Click Apply to send both.").packets, "both");
+  assert.equal(advertDocuments("A CV is required and a letter is optional. Upload both.").packets, "review");
 });
 
 test("a direct request for a written answer cannot be satisfied by standard attachments", () => {
@@ -753,6 +774,13 @@ test("an invitation, a refusal and a reminder have different effects on a named 
     ["Submit a CV and leave the covering letter section empty.", "cv"],
     ["Please omit the covering letter.", "cv"],
     ["Only a CV will be accepted.", "cv"],
+    ["The only document we accept is your CV.", "cv"],
+    ["Cover letters must be omitted from all applications.", "cv"],
+    ["No covering letters will be accepted.", "cv"],
+    ["There is no need for a cover letter.", "either"],
+    ["CVs with or without a covering letter are accepted.", "either"],
+    ["No covering letters will be accepted by email.", "review"],
+    ["Cover letters must be omitted from internal applications.", "review"],
     ["Don't forget to attach your covering letter.", "both"],
     ["A CV accompanied by a covering letter is required.", "both"],
     ["You may include a covering letter unless you are returning to work.", "review"],

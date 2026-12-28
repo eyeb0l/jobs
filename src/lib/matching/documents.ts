@@ -1,5 +1,5 @@
 import { excludesExtras, excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
-import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
+import { advertText, documentsIn, background, boardRoute, otherConstraint, processedByEmployer, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
  * so the tracker cannot infer one even if a different rule stops the form. */
@@ -93,6 +93,15 @@ function read(description: string) {
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     if (cvOnlyList === index - 1 && excludesExtras(action)) {
       record("refused");
+      continue;
+    }
+    // "Send both" is redundant only after a known, compulsory pair.
+    if (prior?.includes("CV") && prior.includes("LETTER") &&
+        /^(?:click apply(?: now)? to |please )?SEND both(?: documents)?(?: to us| HERE)?$/.test(boardRoute(action))) {
+      if (rules.get("required") !== index - 1) {
+        record("writing");
+        record("unclear");
+      }
       continue;
     }
     // "One" can carry a writing request across a sentence boundary.

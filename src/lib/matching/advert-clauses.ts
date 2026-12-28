@@ -24,10 +24,11 @@ export function documentsIn(text: string) {
     .replace(negations, "DONOT");
   if (!/\b(?:CV|cv|curricul|resum|cover|letter|statement)/.test(sentence)) return sentence;
   return sentence
-    .replace(/\bwrite (?:us )?(?:a |your )?(?:short |brief )?letter\b(?=.{0,55}\b(?:application|explaining|describing|stating|on why|saying why)\b)/g, "write STATEMENT")
+    .replace(/\bwrite (?:us )?(?:a |your )?(?:short |brief )?letter\b(?=.{0,55}\b(?:application|explaining|describing|stating|on why|saying why|to the (?:hiring|selection) panel)\b)/g, "write STATEMENT")
     .replace(/\b(?:cv'?s?|curricul(?:um|a) vitae|resumes?)\b/g, "CV")
     .replace(/\b(?:cover(?:ing)?[ -]?(?:letters?|notes?|messages?)|letters? of (?:application|interest|intent|introduction|motivation)|(?:application|motivation(?:al)?) letters?)\b/g, "LETTER")
     .replace(/\b(?:(?:application|supporting|personal|cover(?:ing)?|motivation(?:al)?)[ -]statements?|statements? (?:of (?:interest|suitability|motivation|support)|in support))\b/g, "STATEMENT")
+    .replace(/\bstatement (?=(?:showing|explaining|demonstrating|outlining|describing) (?:how|why|your)\b)/g, "STATEMENT ")
     .replace(/\b(?:cover(?:ing)? e-?mails?)\b/g, "EMAIL")
     .replace(/\b(?:up[- ]to[- ]date|current|updated|latest|(?:most )?recent) (?=CV)/g, "")
     .replace(/\b(?:brief|short|formal) (?=LETTER|STATEMENT|EMAIL)/g, "")
