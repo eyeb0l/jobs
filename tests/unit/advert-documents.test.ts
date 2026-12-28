@@ -123,3 +123,101 @@ test("a direct request for a written answer cannot be satisfied by standard atta
   ]) assert.equal(advertDocuments(duty + " Submit a CV.").packets, "either", duty);
   assert.equal(advertDocuments("Candidates must be able to explain figures. Send a cover letter.").packets, "both");
 });
+
+test("ordinary work and recruitment information do not change the document choice", () => {
+  for (const background of [
+    "The team handles customer letters and maintains the document management system.",
+    "You must be available one Saturday a month. You will send out application packs by post.",
+    "We provide video training. Experience of document control is essential.",
+    "We welcome applications from people who do not have a degree.",
+    "References will only be requested after an offer is made.",
+  ]) {
+    for (const request of ["Send your CV.", "CV only.", "Include a covering letter."]) {
+      assert.deepEqual(advertDocuments(background + " " + request), advertDocuments(request), background);
+    }
+  }
+});
+
+test("recognises the scope of direct instructions across ordinary advert layouts", () => {
+  for (const [text, packets] of [
+    ["How to apply\nSend a copy of your latest CV and a cover letter using the Apply button.", "both"],
+    ["We ask for a short covering letter. One Saturday shift a month is required.", "both"],
+    ["A covering letter is mandatory for all applicants.", "both"],
+    ["A cover letter is entirely optional. You don't need to include one.", "either"],
+    ["There is no requirement for a covering letter. Please upload your CV.", "either"],
+    ["Please attach your CV but leave the cover message blank.", "cv"],
+    ["Applications containing a cover letter will be rejected.", "cv"],
+    ["Cover letters should not be submitted with this application.", "cv"],
+    ["We ask that you enclose a covering letter with your CV.", "both"],
+  ] as const) {
+    assert.equal(advertDocuments(text).packets, packets, text);
+  }
+});
+
+test("a request that needs a particular response stays visible for manual preparation", () => {
+  for (const text of [
+    "How to apply\nEmail us your CV, cover letter and completed monitoring form.",
+    "Return the application form with a formal letter of application.",
+    "Please upload a CV and a covering letter of no more than two sides.",
+    "Submit your CV with a covering email saying which shift you prefer.",
+    "Application is by CV and supporting statement.",
+    "Forward your current CV and covering letter quoting the reference number.",
+  ]) {
+    const result = advertDocuments(text);
+    assert.equal(result.packets, "review", text);
+    assert.ok(result.requested, text);
+  }
+});
+
+test("separate instructions can require a person even without a document name", () => {
+  for (const extra of [
+    "Quote the vacancy number in the subject line.",
+    "Give us the names and addresses of two referees.",
+    "All materials must be your own work.",
+    "Only handwritten submissions are considered.",
+    "Use of generative AI will lead to disqualification.",
+    "A single combined file is essential.",
+    "Include a paragraph about your availability.",
+    "To be considered, tell us which office you prefer.",
+    "Apply on our recruitment platform.",
+    "You will be redirected to the employer's website.",
+    "Salary expectations must be supplied.",
+  ]) {
+    for (const base of ["Apply online.", "A cover letter is optional.", "Send a CV and cover letter."]) {
+      assert.equal(advertDocuments(base + " " + extra).packets, "review", extra);
+    }
+  }
+});
+
+test("a question or follow-up can change the meaning of an apparent refusal", () => {
+  assert.equal(advertDocuments("No cover letter? No interview.").packets, "both");
+  for (const time of ["today", "tomorrow", "by Friday"]) {
+    assert.equal(advertDocuments("No cover letter. We require one " + time + ".").packets, "review");
+  }
+});
+
+test("a bullet can introduce a new restriction but cannot remove a qualification", () => {
+  for (const restriction of [
+    "Return a signed monitoring form.",
+    "Quote job reference K12 on all correspondence.",
+    "Applicants must disclose any use of AI.",
+    "Do not give your name or contact details.",
+    "Indicate whether you want the early or late shift.",
+    "Apply online at example.org/jobs.",
+    "All others have to submit one.",
+  ]) {
+    assert.equal(advertDocuments("Cover letter optional. We provide training\n• " + restriction).packets, "review", restriction);
+  }
+  assert.equal(advertDocuments("Do not send\n• a CV and covering letter.").packets, "review");
+  assert.equal(advertDocuments("Send a CV and cover letter\n• only if you are external.").packets, "review");
+  assert.equal(advertDocuments("Experience using email is essential. No cover letters.").packets, "cv");
+});
+
+test("privacy and careers advice carry no authority over a separate request", () => {
+  const footer = "Your personal data may include information contained in your CV and covering letter.";
+  assert.equal(advertDocuments(footer).packets, "either");
+  assert.equal(advertDocuments(footer, true).packets, "review");
+  assert.equal(advertDocuments(footer + " Please attach a covering letter.").packets, "both");
+  assert.equal(advertDocuments("We offer CV advice. No cover letters.").packets, "cv");
+  assert.equal(advertDocuments("We offer CV advice but require a writing sample.").packets, "review");
+});
