@@ -1,4 +1,4 @@
-import { applicantPrefix, deadline, separateNotice } from "./advert-clauses";
+import { applicantPrefix, background, deadline, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -119,6 +119,10 @@ function writingHint(sentence: string, raw: string) {
   // the preceding list does not make the application statement optional.
   const prompt = raw.split(/\bhow to apply /).at(-1)!;
   const text = prompt.replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
+  // Rejecting applicants who omit the pair is evidence of a writing
+  // request in either order. Keep the full instruction for manual review.
+  const letter = text.replace(/\b(?:CV and LETTER|LETTER and CV)\b/, "LETTER");
+  if (letter !== text && applicationDecision(letter) === "required") return true;
   const voluntary = /\b(?:optional|at your discretion|unless|only if|may|DONOT|not|no(?! more than| longer than)|encourage|if you (?:want to(?! (?:apply|join|be part of)\b)|wish|choose to|decide to))\b/;
   if (!voluntary.test(text)) {
     if (/\b(?:please SEND(?: and SEND)?(?: us)?|would (?:like|love) to see|we(?:'ll| will)? need) (?:the following .{1,90}|CV (?:and )?)?LETTER\b/.test(text)) return true;
@@ -164,9 +168,14 @@ function separateRefusal(action: string) {
   const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
   const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
-  if (/\b(?:if|unless|who|when|except)\b/.test(before) && !separateNotice(before)) return false;
+  if (/\b(?:if|unless|who|that|which|when|except)\b/.test(before) && !separateNotice(before)) return false;
   const rest = action.slice(ban.index + ban[0].length).replace(/^,?(?: and)? /, "");
-  return !rest || separateNotice(rest) || /^(?:we|our|you|the|please|DONOT|SEND|CV|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
+  // A second attachment can share a format limit. A retention notice
+  // about CVs, on the other hand, is independent of the prohibition.
+  if (/^CV\b/.test(rest)) return background(rest);
+  if (ban[0].startsWith("DONOT") && (/^(?:to (?:your|this|the) application|at this stage|(?:or )?references)$/.test(rest)
+    || /^(?:as|because) we (?:DONOT|will not|won't) (?:read|consider|accept|review) (?:it|them)$/.test(rest))) return true;
+  return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
 }
 
 export function instruction(sentence: string, action: string) {

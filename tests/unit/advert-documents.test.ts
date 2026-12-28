@@ -117,6 +117,24 @@ test("job duties and notices cannot hide a second instruction when the board joi
   }
 });
 
+test("rejecting incomplete applications or a file arrangement does not reject the letter", () => {
+  for (const pair of ["a cover letter and CV", "a CV and cover letter"]) {
+    for (const subject of ["Applications that", "Applications which", "Applicants who"]) {
+      const text = `${subject} do not include ${pair} will not be considered.`;
+      const plan = advertDocuments(text);
+      assert.equal(plan.letterRefused, false, text);
+      assert.equal(plan.requested, true, text);
+      assert.equal(plan.packets, "review", text);
+    }
+    for (const limit of ["as separate files", "in one file", "by post"]) {
+      const text = `Do not send ${pair} ${limit}.`;
+      const plan = advertDocuments(text);
+      assert.equal(plan.letterRefused, false, text);
+      assert.equal(plan.packets, "review", text);
+    }
+  }
+});
+
 test("a request to address a topic or write a statement is visible without authorising a generic letter", () => {
   for (const [text, requested] of [
     ["Applications with no supporting statement will be rejected.", true],

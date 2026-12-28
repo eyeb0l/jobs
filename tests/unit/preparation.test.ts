@@ -88,6 +88,10 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     ["board", "Do not use AI to write your application."],
     ["stale form", "A signed application form is also required."],
     ["board", "We offer training", "Please send a CV only\n"],
+    ["board", "Do not attach a cover letter to your application.", ""],
+    ["board", "Please do not send a cover letter at this stage.", ""],
+    ["stale form", "Do not send a cover letter as we do not read them.", ""],
+    ["bulk pack", "Please do not include cover letters or references.", ""],
     ["board", "We ask applicants to send just a CV when they apply for this post.", "We offer training. "],
     ["stale form", "Do not include a covering letter", "You will write letters for clients\n"],
     ["board", "x".repeat(60_000)],
@@ -111,13 +115,20 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     "Please do not send a cover letter longer than one page.",
     "Do not attach your cover letter as an image.",
     "Send your CV only if you meet the criteria.",
+    "Applications that do not include a cover letter and CV will not be considered.",
+    "Please apply with a covering letter and CV. Applications that do not include a covering letter and CV will not be considered.",
+    "Please send a covering letter and CV. Do not send your cover letter and CV as separate files.",
+    "Do not attach a cover letter and CV in one file.",
+    "Please send your CV only to jobs@example.test. Please include a covering letter.",
   ]) {
     const { job, letter } = await drafts();
     updateJobDetails(job, { description });
     setStatus(job, "applied");
     const copy = submittedDocuments(job).find(d => d.kind === "cover_letter");
     assert.ok(copy?.source === "document" && copy.id === letter.id, description);
-    assert.equal(getJob(job)!.documentPolicy.packets, "review", description);
+    const policy = getJob(job)!.documentPolicy;
+    assert.equal(policy.packets, "review", description);
+    assert.notEqual(policy.reason, "conflict", description);
   }
 
   const { job, letter } = await drafts();
