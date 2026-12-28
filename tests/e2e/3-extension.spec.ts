@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test";
 import fs from "node:fs";
-import { launchExtension, watch } from "./fixtures/extension";
+import { launchExtension } from "./fixtures/extension";
 import type { Capture } from "../../src/lib/capture";
-import { expect, login, shot, test } from "./helpers";
+import { expect, login, shot, test, watch } from "./helpers";
 
 // Loads the real extension (unzipped from the app's own download) into headless Chromium and
 // drives it against pages served from fake job sites.
@@ -150,7 +150,9 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
   expect(download.status()).toBe(200);
   expect(download.headers()["content-disposition"]).toMatch(/jobs-extension-\d+\.\d+\.\d+\.zip/);
   const { ctx, ext, close } = await launchExtension(await download.body());
-  const errors: string[] = [];
+  // The wrong connection code and revoked token deliberately return 401.
+  const { errors, report } = watch(ctx, m =>
+    !!m.page()?.url().startsWith(ext + "/") && /401 \(Unauthorized\)/.test(m.text()));
   try {
     await ctx.route("https://careers.acme.test/**", (r) =>
       r.fulfill({ contentType: "text/html", body: new URL(r.request().url()).pathname.endsWith("/apply") ? APPLY_PAGE : new URL(r.request().url()).pathname.endsWith("/embedded") ? EMBED_PAGE : STRUCTURED_PAGE }),
@@ -162,14 +164,12 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
 
     // Before connecting, the popup asks you to connect.
     const popup = await ctx.newPage();
-    watch(popup, errors, [/401 \(Unauthorized\)/]);
     await popup.setViewportSize({ width: 360, height: 560 });
     await popup.goto(`${ext}/popup.html`);
     await expect(popup.getByRole("button", { name: "Connect to Jobs" })).toBeVisible();
 
     // Connect with the code.
     const options = await ctx.newPage();
-    watch(options, errors, [/401 \(Unauthorized\)/]); // the deliberate wrong-code attempt
     await options.goto(`${ext}/options.html`);
     await options.getByLabel("Connection code").fill("not a code");
     await options.getByRole("button", { name: "Connect" }).click();
@@ -188,7 +188,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
 
     // 1. A careers page with structured JobPosting data.
     const site = await ctx.newPage();
-    watch(site, errors);
     await site.goto("https://careers.acme.test/jobs/123?utm_source=linkedin");
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/*")}`);
     await expect(popup.getByLabel("Job title")).toHaveValue("Senior Data Analyst");
@@ -211,7 +210,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
 
     // 2. A board page with no structured data: highlight only the description, enter identity, save.
     const board = await ctx.newPage();
-    watch(board, errors);
     await board.goto("https://jobs.board.test/jobs?vjk=abc123&q=analyst");
     await select(board, "#advert");
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://jobs.board.test/*")}`);
@@ -239,7 +237,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     // 3. The page's first JSON-LD and visible heading describe a different vacancy.
     // Save the highlighted advert through the real extension without correcting any field.
     const mixed = await ctx.newPage();
-    watch(mixed, errors);
     await mixed.goto("https://mixed.board.test/jobs/selected");
     await selectAdvertText(mixed);
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://mixed.board.test/*")}`);
@@ -263,7 +260,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     // 4. Fill the advert's application form. The saved job is found from the /apply URL; contact
     // fields come from the profile, the open question from the CV, and sensitive fields are left alone.
     const apply = await ctx.newPage();
-    watch(apply, errors);
     await apply.goto("https://careers.acme.test/jobs/123/apply");
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/apply")}`);
     await expect(popup.getByText("Application form on this page").filter({ visible: true })).toBeVisible();
@@ -360,7 +356,6 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
 
     // A form embedded from another site that can't be read offers to open it on its own page.
     const embed = await ctx.newPage();
-    watch(embed, errors);
     await embed.goto("https://careers.acme.test/jobs/123/embedded");
     await popup.goto(`${ext}/popup.html?tab=${await tabIdFor("https://careers.acme.test/jobs/123/embedded")}`);
     await expect(popup.getByText("The form on this page comes from forms.ats.test").filter({ visible: true })).toBeVisible();
@@ -386,7 +381,7 @@ test("browser extension: connect, capture from any site, revoke", async ({ page,
     await expect(popup.getByRole("button", { name: "Connection settings" })).toBeVisible();
     await shot(popup, "extension-popup-revoked", project);
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify(report(), null, 2));
     await close();
   }
   expect(errors, "extension console errors").toEqual([]);
