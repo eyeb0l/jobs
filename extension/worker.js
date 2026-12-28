@@ -21,8 +21,10 @@ async function processOne(requestedSite) {
   const request = body => call(connection, "/api/extension/auto-apply", {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(25000), body: JSON.stringify({ ...body, advertChecks: 1 }),
   });
-  const { autoApply, autoApplySites = ["NIJobs"] } = await call(connection, "/api/extension/status", { redirect: "error", signal: AbortSignal.timeout(25000) });
+  const { autoApply, autoApplySites = ["NIJobs"], advertChecks } = await call(connection, "/api/extension/status", { redirect: "error", signal: AbortSignal.timeout(25000) });
   if (autoApply !== "check" && autoApply !== "send") return "Paused. Choose this browser in Jobs → Settings → Auto-apply.";
+  // The previous app accepts unknown request fields but hashes advert words differently.
+  if (advertChecks !== 1) return "Paused. Update the Jobs app before checking adverts.";
   const running = async board => {
     if (!board) return false;
     const current = await chrome.storage.local.get([board.run, "connection"]);

@@ -261,6 +261,21 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await page.getByRole("button", { name: "Recheck form" }).click();
     await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
 
+    // A rollback can leave this worker paired with a previous server.
+    // Simulate one old status response, then leave the real next check intact.
+    await worker.evaluate(() => {
+      const original = globalThis.fetch;
+      globalThis.fetch = async (url, init) => {
+        globalThis.fetch = original;
+        if (!String(url).endsWith("/api/extension/status")) throw new Error("Expected status before claiming a job.");
+        return Response.json({ ok: true, autoApply: "check", autoApplySites: ["NIJobs"] });
+      };
+    });
+    await check.click();
+    await expect(message).toContainText("Update the Jobs app");
+    await page.reload();
+    await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
+
     await delayTab(false);
     await check.click();
     await expect(message).toContainText("Nothing was filled or sent");
