@@ -1,4 +1,4 @@
-import { test as base, expect, type BrowserContext, type Page, type Request } from "@playwright/test";
+import { test as base, expect, type BrowserContext, type ConsoleMessage, type Page, type Request } from "@playwright/test";
 import fs from "node:fs";
 
 export const PASSPHRASE = "correct horse battery staple";
@@ -31,14 +31,20 @@ function expectedCancellation(request: Request) {
   }
 }
 
-export function watch(context: BrowserContext, errors: string[]) {
+export function watch(context: BrowserContext, ignoreConsole?: (message: ConsoleMessage) => boolean) {
+  const errors: string[] = [];
+  const pending = new Set<Request>();
   const cancellations: string[] = [];
   context.on("weberror", event => errors.push(`pageerror: ${event.error().message}`));
   context.on("console", m => {
-    // Playwright's own injected scripts are blocked inside the script-free preview iframe.
-    if (m.type() === "error" && !m.text().includes("Blocked script execution in 'about:srcdoc'")) errors.push(`console: ${m.text()}`);
+    if (m.type() === "error" && !ignoreConsole?.(m)) errors.push(`console: ${m.text()}`);
+  });
+  // Chromium does not always emit requestfailed when navigation cancels a write.
+  context.on("request", r => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(r.method())) pending.add(r);
   });
   context.on("requestfailed", r => {
+    pending.delete(r);
     const failure = r.failure()?.errorText ?? "";
     const message = `requestfailed: ${r.method()} ${r.resourceType()} ${r.url()} ${failure}`;
     const reason = failure === "net::ERR_ABORTED" && expectedCancellation(r);
@@ -46,19 +52,25 @@ export function watch(context: BrowserContext, errors: string[]) {
     else cancellations.push(`${reason}: ${message}`);
   });
   context.on("response", r => {
+    pending.delete(r.request());
     if (r.status() >= 500) errors.push(`HTTP ${r.status()}: ${r.url()}`);
   });
-  return cancellations;
+  function report() {
+    for (const r of pending) errors.push(`unanswered: ${r.method()} ${r.resourceType()} ${r.url()}`);
+    pending.clear();
+    return { errors, cancellations };
+  }
+  return { errors, cancellations, report };
 }
 
 export const test = base.extend<{ health: void }>({
   health: [
     async ({ context }, use, testInfo) => {
-      const errors: string[] = [];
-      const cancellations = watch(context, errors);
+      // Playwright's injected scripts are blocked inside the script-free preview iframe.
+      const health = watch(context, m => m.text().includes("Blocked script execution in 'about:srcdoc'"));
       await use();
-      fs.writeFileSync(testInfo.outputPath("browser-health.json"), JSON.stringify({ errors, cancellations }, null, 2));
-      expect(errors, "browser console/network errors").toEqual([]);
+      fs.writeFileSync(testInfo.outputPath("browser-health.json"), JSON.stringify(health.report(), null, 2));
+      expect(health.errors, "browser console/network errors").toEqual([]);
     },
     { auto: true },
   ],

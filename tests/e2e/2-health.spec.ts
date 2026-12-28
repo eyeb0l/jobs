@@ -8,13 +8,15 @@ test("browser health records sibling tab errors and cancelled fetches once", asy
   const context = await browser.newContext();
   try {
     await context.newPage();
-    const errors: string[] = [];
-    const cancellations = watch(context, errors);
+    const { errors, cancellations } = watch(context);
     await context.route("**/*", route => route.request().url().endsWith("/start")
       ? route.fulfill({ contentType: "text/html", body: "<p>Ready</p>" })
       : route.abort("aborted"));
+    await context.route("**/broken", route => route.fulfill({ status: 500, body: "Failed" }));
     const tab = await context.newPage();
     await tab.goto("https://health.test/start");
+    await tab.evaluate(async () => { await fetch("/broken"); });
+    expect(errors.filter(e => e.startsWith("HTTP "))).toEqual(["HTTP 500: https://health.test/broken"]);
     await tab.evaluate(() => console.error("secondary tab"));
     const uncaught = context.waitForEvent("weberror");
     await tab.evaluate(() => { setTimeout(() => { throw new Error("uncaught in sibling"); }, 0); });
@@ -59,8 +61,7 @@ test("a redirected component stream needs both prefetch headers and a same-origi
     for (const site of [server, other]) await once(site.listen(0, "127.0.0.1"), "listening");
     const page = await context.newPage();
     await page.goto(origin(server));
-    const errors: string[] = [];
-    const cancellations = watch(context, errors);
+    const { errors, cancellations } = watch(context);
     const both = { "next-router-prefetch": "1", rsc: "1" };
     const requests: [string, Record<string, string>, boolean][] = [
       ["/jobs", both, true],
@@ -88,6 +89,32 @@ test("a redirected component stream needs both prefetch headers and a same-origi
       site.close();
       site.closeAllConnections();
     }
+    await context.close();
+  }
+});
+
+test("browser health reports an unanswered write lost when navigating away", async ({ browser }) => {
+  const received = Promise.withResolvers<void>();
+  const server = createServer((req, res) => {
+    if (req.url === "/save") return received.resolve();
+    res.writeHead(200, { "Content-Type": "text/html" }).end("<p>Ready</p>");
+  });
+  const context = await browser.newContext();
+  try {
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const { report } = watch(context);
+    const page = await context.newPage();
+    await page.goto(origin);
+    await page.evaluate(() => { void fetch("/save", { method: "POST" }).catch(() => {}); });
+    await received.promise;
+    await page.goto(origin + "/next");
+    const errors = report().errors.filter(message => message.includes("POST fetch"));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(origin + "/save");
+  } finally {
+    server.close();
+    server.closeAllConnections();
     await context.close();
   }
 });

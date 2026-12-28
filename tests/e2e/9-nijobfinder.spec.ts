@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { expect, login, shot, test } from "./helpers";
-import { launchExtension, useTabFocus, watch } from "./fixtures/extension";
+import { expect, login, shot, test, watch } from "./helpers";
+import { launchExtension, useTabFocus } from "./fixtures/extension";
 import { company, description, extraConsent, guest, host, number, posting, success, title, url } from "./fixtures/nijobfinder";
 
 const blockDns = ["--host-resolver-rules=MAP *.nijobfinder.co.uk ~NOTFOUND, MAP *.nijobs.com ~NOTFOUND, MAP ats.example ~NOTFOUND"];
@@ -17,7 +17,7 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
   const headers = { Authorization: "Bearer " + code.split("#")[1] };
   const download = await page.request.get("/api/extension/download");
   const { ctx, ext, close } = await launchExtension(await download.body(), ["http://127.0.0.1/*", host + "/*", "https://www.nijobs.com/*"], blockDns);
-  const errors: string[] = [];
+  const { errors, report } = watch(ctx);
   const visits: string[] = [];
   const posts: FormData[] = [];
   const writes: string[] = [];
@@ -37,17 +37,12 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
   };
   try {
     ctx.on("page", p => {
-      watch(p, errors);
       const focus = () => {
         if (p.url().startsWith(host + "/")) void useTabFocus(p).catch(e => errors.push(String(e)));
       };
       p.on("domcontentloaded", focus);
       focus();
     });
-    ctx.on("console", m => {
-      if (m.type() === "error" && !m.page()) errors.push("Worker error: " + m.text());
-    });
-    ctx.on("weberror", e => errors.push(e.error().message));
     await ctx.exposeBinding("observeField", (_, name: string) => writes.push(name));
     await ctx.route("**/*", async route => {
       const req = route.request();
@@ -263,7 +258,7 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
     await expect(options.locator("#ni-state")).toHaveText("Stopped");
     await expect.poll(() => options.evaluate('chrome.alarms.get("nijobs").then(a => !!a)')).toBe(false);
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors, visits, posts: posts.length, writes }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ ...report(), visits, posts: posts.length, writes }, null, 2));
     await close();
   }
   expect(errors).toEqual([]);
@@ -274,10 +269,9 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
   await login(page);
   const download = await page.request.get("/api/extension/download");
   const { ctx, ext, close } = await launchExtension(await download.body(), [host + "/*"], blockDns);
-  const errors: string[] = [];
+  const { errors, report } = watch(ctx);
   let markup = "";
   try {
-    ctx.on("page", p => watch(p, errors));
     await ctx.route("**/*", route => {
       const req = route.request();
       if (req.url().startsWith(ext)) return route.continue();
@@ -446,7 +440,7 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     await visit(success);
     expect((await run("receipt")).confirmed).toBe(true);
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify(report(), null, 2));
     await close();
   }
   expect(errors).toEqual([]);

@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { decodeEntities, htmlToText } from "../../src/lib/text";
-import { expect, login, shot, test } from "./helpers";
-import { launchExtension, useTabFocus, watch } from "./fixtures/extension";
+import { expect, login, shot, test, watch } from "./helpers";
+import { launchExtension, useTabFocus } from "./fixtures/extension";
 import { signedInApplication, signedInReceipt } from "./fixtures/nijobs";
 
 const host = "https://www.nijobs.com";
@@ -125,7 +125,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
   const download = await page.request.get("/api/extension/download");
   const { ctx, ext, close } = await launchExtension(await download.body(), ["http://127.0.0.1/*", host + "/*"],
     ["--host-resolver-rules=MAP www.nijobs.com ~NOTFOUND, MAP ats.example ~NOTFOUND"]);
-  const errors: string[] = [];
+  const { errors, report } = watch(ctx);
   const uploads: number[] = [];
   const menuActions: string[] = [];
   const openedDrafts: number[] = [];
@@ -147,7 +147,6 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
 
   try {
     ctx.on("page", p => {
-      watch(p, errors);
       // A worker-created tab can finish its first navigation before
       // Playwright emits "page". Cover that document as well as later ones.
       const restoreFocus = () => {
@@ -156,10 +155,6 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
       p.on("domcontentloaded", restoreFocus);
       restoreFocus();
     });
-    ctx.on("console", m => {
-      if (m.type() === "error" && !m.page()) errors.push("Worker error: " + m.text());
-    });
-    ctx.on("weberror", e => errors.push(e.error().message));
     await ctx.route("**/*", async route => {
       const req = route.request();
       const url = new URL(req.url());
@@ -447,7 +442,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await expect(page.getByLabel("Connected browser", { exact: true })).toHaveValue("");
     expect((await request({ op: "next" })).status()).toBe(403);
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors, menuActions, uploads, sent: sent.map(s => s.jobId), openedDrafts, signedUploads }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ ...report(), menuActions, uploads, sent: sent.map(s => s.jobId), openedDrafts, signedUploads }, null, 2));
     await close();
   }
   expect(errors).toEqual([]);
@@ -459,11 +454,10 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
   const download = await page.request.get("/api/extension/download");
   const { ctx, ext, close } = await launchExtension(await download.body(), [host + "/*"],
     ["--host-resolver-rules=MAP www.nijobs.com ~NOTFOUND, MAP ats.example ~NOTFOUND"]);
-  const errors: string[] = [];
+  const { errors, report } = watch(ctx);
   let body = "";
   const draftUrl = host + "/job/00000000-0000-4000-8000-000000000001/application/example";
   try {
-    ctx.on("page", p => watch(p, errors));
     await ctx.route("**/*", route => {
       const req = route.request();
       if (req.url().startsWith(ext)) return route.continue();
@@ -601,7 +595,7 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("receipt")).confirmed).toBe(false);
     await expect(target.getByRole("button", { name: "Apply" })).toBeVisible();
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify(report(), null, 2));
     await close();
   }
   expect(errors).toEqual([]);
@@ -613,7 +607,7 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
   const download = await page.request.get("/api/extension/download");
   const { ctx, ext, close } = await launchExtension(await download.body(), [host + "/*"],
     ["--host-resolver-rules=MAP www.nijobs.com ~NOTFOUND, MAP ats.example ~NOTFOUND"]);
-  const errors: string[] = [];
+  const { errors, report } = watch(ctx);
   let markup = "";
   const app = applicationLink(1);
   const success = app.replace("smart-apply?", "confirmation/success?userFlow=ApplyExpress&");
@@ -623,7 +617,6 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
   const task = { id: "smart", mode: "send", title: "BI Analyst", company: companies[1], listing: listing(1),
     allowCvDeletion: true, applicationId: new URL(app).pathname.split("/")[2] };
   try {
-    ctx.on("page", p => watch(p, errors));
     await ctx.route("**/*", route => {
       const r = route.request();
       if (r.url().startsWith(ext)) return route.continue();
@@ -828,7 +821,7 @@ test("NIJobs auto-apply: Smart Apply validates questions, CV ownership and the c
       expect((await run("receipt")).confirmed).toBe(false);
     }
   } finally {
-    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify({ errors }, null, 2));
+    fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify(report(), null, 2));
     await close();
   }
   expect(errors).toEqual([]);

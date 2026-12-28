@@ -20,20 +20,6 @@ function extensionKey() {
   return { key: der.toString("base64"), id };
 }
 
-export function watch(p: Page, errors: string[], allow: RegExp[] = []) {
-  p.on("console", (m) => {
-    if (m.type() === "error" && !allow.some((a) => a.test(m.text()))) errors.push(`console: ${m.text()}`);
-  });
-  p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  p.on("requestfailed", (r) => {
-    const failure = r.failure()?.errorText ?? "";
-    if (!failure.includes("ERR_ABORTED")) errors.push(`requestfailed: ${r.method()} ${r.url()} ${failure}`);
-  });
-  p.on("response", (r) => {
-    if (r.status() >= 500) errors.push(`HTTP ${r.status()}: ${r.url()}`);
-  });
-}
-
 export async function launchExtension(download: Buffer, hosts = ["<all_urls>"], args: string[] = []) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-ext-e2e-"));
   fs.writeFileSync(path.join(tmp, "ext.zip"), download);
