@@ -16,7 +16,7 @@ export function advertNotices(lines, labels = []) {
     if (/\b(?:(?:re)?(?:writ(?:es?|ing|ten)|wrote)|draft(?:s|ed|ing)?|(?:compos|prepar|complet|produc|creat)(?:es?|ed|ing))\b/.test(s) &&
         /\b(?:on (?:your|their) behalf|myself|yourself|yourselves|themselves|by (?:you|them|the applicants?)|(?:no one|nobody|anyone|someone) else|another person|a (?:friend|relative)|must be the (?:person|one) who)\b/.test(s)) return true;
     if (/\b(?:no|without) automated (?:drafting|writing|assistance|help)\b/.test(s)) return true;
-    if (/\b(?:(?:someone else|another person) (?:to )?(?:complete|write|draft|prepare)|generated (?:answers?|responses?|content)|tool to (?:generate|draft|write))\b/.test(s)) return true;
+    if (/\b(?:generated (?:answers?|responses?|content)|tool to (?:generate|draft|write))\b/.test(s)) return true;
     if (!tool.test(s)) return false;
     const use = s.replace(/\bwe (?:do not |don't )?use (?:(?:generative )?ai|automated tools) to (?:screen|sift|assess|shortlist) (?:applicants|applications|candidates)\b/g, "")
       .replace(/\bno (?:prior |previous )?ai experience (?:is )?(?:necessary|required)\b/g, "");

@@ -44,7 +44,7 @@ export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|e
 // verb. A condition or a second instruction leaves the clause unresolved.
 function processedByEmployer(sentence: string) {
   sentence = sentence.replace(/^(?:after we receive CV, |for the (?:first|initial) round, |how we recruit )/, "");
-  if (screening.test(sentence)) return true;
+  if (employerScreening(sentence)) return true;
   const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
   if (!staff) return false;
   const operation = sentence.slice(staff[0].length).replace(/^uses? (?:an? )?(?:automated|ai) (?:tool|system) to /, "")
@@ -96,7 +96,16 @@ export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "res
 
 // Remove only the employer's specific use of a tool. A second mention,
 // or an instruction to applicants about using it, still needs checking.
-const screening = /^(?:we|our (?:(?:recruitment )?team|editors|recruiters)) (?:DONOT |does not |will not |may )?uses? (?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) (?:to (?:help )?(?:screen|sift|sort|review|assess|shortlist|assist) (?:(?:our|incoming) )?(?:recruiters?|applicants?|candidates?|(?:applications?|submissions?)(?: by department)?|CV(?: (?:and|or) LETTER)?|LETTER)|(?:when|for) (?:screening|shortlisting|sifting)(?: and every application will be read by (?:\w+ ){0,4}(?:team|panel|staff))?)$/;
+function employerScreening(sentence: string) {
+  const actor = /^(?:we|our (?:(?:recruitment )?team|editors|recruiters)) (?:DONOT |does not |will not |may )?uses? /.exec(sentence);
+  if (!actor) return false;
+  const tool = /^(?:automated decision[- ]making (?:or|and) )?(?:(?:generative )?(?:ai|artificial intelligence|automated)(?: tools)?|(?:large )?language models?) /.exec(sentence.slice(actor[0].length));
+  if (!tool) return false;
+  const purpose = sentence.slice(actor[0].length + tool[0].length);
+  return /^to (?:help )?(?:screen|sift|sort|review|assess|shortlist|assist) (?:(?:our|incoming) )?(?:recruiters?|applicants?|candidates?|(?:applications?|submissions?)(?: by department)?|CV(?: (?:and|or) LETTER)?|LETTER)$/.test(purpose)
+    || /^(?:when|for) (?:screening|shortlisting|sifting)(?: and every application will be read by (?:\w+ ){0,4}(?:team|panel|staff))?$/.test(purpose);
+}
+
 const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?))\b/g;
 const toolMentions = new RegExp(automated, "g");
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
@@ -110,6 +119,8 @@ const coaching = /^you(?: will|'ll) (?:help|teach) (?:adults|students|learners|c
 // that” after the permission must remain visible to the restriction check.
 export function informational(sentence: string, previous = "") {
   if (processedByEmployer(sentence) || coaching.test(sentence)) return true;
+  if (/^(?:(?:enhanced|higher|overtime|premium) )?rates? apply (?:on|at|for) (?:bank holidays|public holidays|weekends?|nights?|sundays?|saturdays?|overtime)$/.test(sentence)) return true;
+  if (/^(?:we|our (?:office|team)) will (?:only )?contact (?:your )?referees (?:only )?after (?:an? )?(?:conditional )?(?:offer|interview)$/.test(sentence)) return true;
   if (/^(?:the|your) interview (?:will )?includes? a (?:short )?written (?:exercise|test) (?:which|that) must be completed without (?:outside )?(?:help|assistance)$/.test(sentence)) return true;
   const permission = sentence.replace(waiver, "");
   return allowedHelp.test(permission || previous);
@@ -143,7 +154,7 @@ function personalWork(s: string) {
   if (/\b(?:without assistance|no (?:help|assistance) from (?:others|third parties)|received no (?:assistance|help))\b/.test(s)) return true;
   if (restriction.test(s) && /\b(?:(?:outside|external|third[- ]party) (?:help|assistance)|(?:help|assistance) from (?:a )?third party|ghostwriters?)\b/.test(s)) return true;
   if (!submissionText.test(s) && !/\b(?:write|complete|do|draft|prepare) (?:this|it|them)\b/.test(s)) return false;
-  return /\b(?:unaided|unassisted|without (?:any )?(?:assistance|help)|(?:outside|external|third[- ]party|no) (?:assistance|help)|must be (?:yours|(?:entirely )?(?:your|their) own)|entirely my own|(?:write|draft|prepare) .{1,50} yourself)\b/.test(s)
+  return /\b(?:unaided|unassisted|without (?:any )?(?:assistance|help)|(?:outside|external|third[- ]party|no) (?:assistance|help)|must be (?:yours|(?:entirely )?(?:your|their) own))\b/.test(s)
     || /\b(?:machine[- ]generated|automatically generated|generated (?:responses?|answers?|content)|tools? (?:(?:(?:was|were|is|are) )?used )?to (?:generate|write|draft|prepare))\b/.test(s);
 }
 
@@ -359,6 +370,9 @@ export function precedesInstruction(s: string, please: boolean) {
 }
 
 function requiresRoute(s: string) {
+  // "Messages we send to customers" describes a duty. Keep any separate
+  // destination in the same clause for the applicant checks below.
+  s = s.replace(/\bwe SEND (?=to (?:our )?(?:customers|clients|patients)\b)/g, "we send ");
   if (/^(?:if you wish,? you (?:can|may) arrange a visit|(?:please )?contact us if you have (?:any )?questions) before applying$/.test(s)) return false;
   if (/^for an? (?:confidential|informal) (?:chat|discussion) before (?:you apply|applying) you can (?:call|ring|contact) (?:us|the (?:\w+ )?office)$/.test(s)) return false;
   if (/\b(?:before|prior to) (?:you (?:apply|SEND)|applying|submitting)\b/.test(s) &&

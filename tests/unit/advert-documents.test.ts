@@ -766,6 +766,9 @@ test("a qualification, an access enquiry or a date can accompany an ordinary req
     "If you need this advert in large print, email access@example.test.",
     "At interview we will ask you to explain how you handled a complaint.",
     "After a conditional offer we will ask for contact details for two referees.",
+    "We will contact your referees only after an offer.",
+    "Enhanced rates apply on bank holidays.",
+    "You will manage the messages we send to our customers.",
     "If invited to interview, be ready to explain how you meet our criteria.",
     "If we make you an offer, we will ask for two referees.",
   ]) {
