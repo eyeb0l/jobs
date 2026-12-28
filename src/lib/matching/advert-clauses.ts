@@ -196,7 +196,7 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s = sent
   const obligation = restriction.test(s) || duty.test(s);
   if (hasDocument && followUp(s, obligation || /\bSEND\b/.test(s))) return "unclear";
   const extra = independentRequest(s);
-  const rule = extra ?? submissionConstraint(sentence, s, hasDocument, obligation);
+  const rule = submissionConstraint(sentence, s, hasDocument, obligation) ?? extra;
   return rule && !outsideSubmission(sentence, !!extra) ? rule : undefined;
 }
 
