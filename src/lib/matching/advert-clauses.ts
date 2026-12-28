@@ -66,19 +66,34 @@ function followUp(s: string, obligation: boolean) {
 
 export type Constraint = "unclear" | "delivery" | "format" | "authorship" | "response";
 
-function authorship(s: string) {
-  if (/\b(?:human[- ]written|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant))\b/.test(s)) return true;
-  if (/\b(?:responses?|answers?|applications?|LETTER|STATEMENT|CV|information supplied)\b/.test(s)
-    && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own)\b/.test(s)) return true;
-  if (/\bwrite (?:it|this) yourself\b/.test(s)) return true;
-  if (!automated.test(s)) return false;
+// Remove only the employer's specific use of a tool. A second mention,
+// or an instruction to applicants about using it, still needs checking.
+const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|tests?|testing)|ai (?:team|engineers?)|(?:we|our (?:recruitment )?team) (?:DONOT |does not |will not |may )?use (?:ai|automated tools) to (?:screen|review|assess|shortlist|assist) (?:our )?(?:recruiters?|applicants?|candidates?|applications?))\b/g;
+const toolMentions = new RegExp(automated, "g");
+const ownWork = /\b(?:human[- ]written|work must be (?:your|their) own|without assistance|(?:your|their|my|applicant's) own (?:work|words)|(?:written|drafted|prepared) (?:entirely |solely )?by (?:you|the applicant)|write (?:it|this) yourself)\b/;
+const submissionText = /\b(?:responses?|answers?|applications?|LETTER|STATEMENT|CV|information supplied)\b/;
+
+function writingRule(s: string): Constraint | undefined {
+  if (ownWork.test(s)) return "authorship";
+  if (submissionText.test(s) && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external) (?:assistance|help))\b/.test(s)) return "authorship";
+  if (!automated.test(s)) return;
   if (/\bduring (?:the |your )?(?:\w+ )?(?:test|interview|assessment)\b/.test(s)
-    && !/\b(?:only|apply|applying|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return false;
-  if (/^(?:experience (?:with|of|using)|working with|familiarity with) (?:generative )?(?:ai|chatgpt)(?: tools?)? (?:is )?(?:not required|optional|desirable)$/.test(s)) return false;
-  if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|must be (?:acknowledged|reported)|not permitted)\b/.test(s)) return true;
-  // A missing qualification and a ban on using a writing tool have
-  // different objects. Keep any second prohibition in the same clause.
-  return restriction.test(s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, ""));
+    && !/\b(?:only|apply|applying|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return;
+  if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|must be (?:acknowledged|reported)|not permitted|disallowed|unacceptable|discarded|exclusion)\b/.test(s)) return "authorship";
+  const context = s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, "");
+  if (!restriction.test(context)) return;
+  const remaining = context.replace(employerUse, "");
+  if (/\b(?:use (?:it|them|these)|you (?:must|may|DONOT)|your application|drafting|written by|generated|permitted|allowed|prohibited|banned|forbidden)\b/.test(remaining)) return "authorship";
+  if (!automated.test(remaining)) return;
+  // On flattened pages a remote negation can concern an unrelated duty.
+  // Keep the application on hold, but only block bulk writing for linked evidence.
+  for (const phrase of remaining.split(/,| (?:and|but|although) /)) {
+    for (const hit of phrase.matchAll(toolMentions)) {
+      const nearby = phrase.slice(Math.max(0, hit.index - 120), hit.index + hit[0].length + 120);
+      if (restriction.test(nearby)) return "authorship";
+    }
+  }
+  return "unclear";
 }
 
 const consent = /\b(?:agree|acknowledge|confirm|consent|certify|acceptance|declare|accept (?:the|our) terms)\b/;
@@ -184,7 +199,8 @@ function submissionConstraint(sentence: string, s: string, hasDocument: boolean,
 
 export function otherConstraint(sentence: string, hasDocument: boolean, s = sentence.replace(submissionVerbs, "SEND")): Constraint | undefined {
   if (standardRoute(s) || /^(?:(?:how )?to apply|application (?:process|requirements))[:]?$/.test(s)) return;
-  if (authorship(s)) return "authorship";
+  const writing = writingRule(s);
+  if (writing) return writing;
   if (/^we (?:keep|limit) our (?:\w+ )?(?:article|column|newsletter|report)s? to (?:a |one )/.test(s) && !applying.test(s) && !/\b(?:you|will|your|must|should|required|SEND)\b/.test(s)) return;
   if (format.test(s) || anonymity.test(s) || /\b(?:page (?:must|should)|name the file)\b/.test(s)) return "format";
   if (/\b(?:get in touch|request|ask for) .{0,55}(?:information|application) pack\b/.test(s)) return "delivery";
@@ -214,7 +230,7 @@ function independentRequest(s: string): Constraint | undefined {
 // holds, is not an instruction. Never skip an accompanying demand.
 export function background(s: string) {
   if (/^we(?: will|'ll) (?:ask for|request) (?:CV|LETTER|STATEMENT) (?:if you (?:progress|are shortlisted)|at (?:the )?(?:next stage|interview))$/.test(s)) return true;
-  if (restriction.test(s) || duty.test(s) || format.test(s) || directed.test(s) || authorship(s) ||
+  if (restriction.test(s) || duty.test(s) || format.test(s) || directed.test(s) || writingRule(s) ||
     /\b(?:please|apply|send|provide|supply|add|forward|also|if|unless|but|except|tell)\b/.test(s)) return false;
   if (/\b(?:profile|personal) data (?:may )?includes? .+ (?:contained|included) in CV(?: and LETTER)?$/.test(s)) return true;
   if (/\binclude\b/.test(s)) return false;

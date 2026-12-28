@@ -252,6 +252,8 @@ test("an authorship restriction takes priority even beside a qualification or an
     "Use of AI will invalidate your application.",
     "Do not use AI when applying or during the interview.",
     "I confirm that this response is my own work.",
+    "Work must be your own.",
+    "No third-party assistance with your application is permitted.",
     "All answers must be the applicant’s own work.",
     "Your cover letter must be drafted entirely by you.",
     "You must write your application yourself.",
@@ -261,6 +263,19 @@ test("an authorship restriction takes priority even beside a qualification or an
   }
   for (const sentence of ["Experience with AI is not essential.", "No prior experience in AI required.", "Do not use AI during the interview."]) {
     assert.equal(advertDocuments("Send a CV. " + sentence).packets, "either", sentence);
+  }
+});
+
+test("an employer's screening policy does not say who may draft a CV", () => {
+  for (const notice of [
+    "We do not use AI to screen candidates",
+    "No decisions about you will be made solely through automated processing",
+  ]) {
+    assert.equal(advertDocuments(notice).packets, "either", notice);
+    for (const separator of [". ", ", but ", "\n• "]) {
+      const plan = advertDocuments(notice + separator + "do not use AI to apply.");
+      assert.equal(plan.packets === "review" && plan.reason, "authorship");
+    }
   }
 });
 

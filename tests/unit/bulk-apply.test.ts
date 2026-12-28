@@ -708,6 +708,7 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
 test("bulk writing and quick exports check current authorship rules, including on a retry", async () => {
   const normal = addJob("General assistant");
   const restricted = addJob("Editorial assistant");
+  updateJobDetails(normal, { description: "We develop AI tools and do not expect you to know everything on day one." });
   const batch = createBulkBatch([normal, restricted]);
   // The advert changed after selection. A document conflict must not mask the writing rule.
   const description = "Do not use AI to write your application. No cover letter. Attach a cover letter.";
