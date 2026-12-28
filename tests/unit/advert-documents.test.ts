@@ -163,6 +163,24 @@ test("authorship controls also apply without naming a particular technology", ()
   assert.equal(advertDocuments("No prior AI experience is necessary.").packets, "either");
 });
 
+test("a restriction can refer back to tools in a permission or a screening notice", () => {
+  for (const first of ["We don't use AI to screen applicants.", "You may use AI to polish your CV."]) {
+    for (const next of [
+      "You must not use it either.", "You must declare it.", "Any use must be disclosed.",
+      "Please tell us whether you have used it.", "If you do so, say how.",
+    ]) {
+      const plan = advertDocuments(first + " " + next);
+      assert.equal(plan.packets === "review" && plan.reason, "authorship", next);
+    }
+  }
+  for (const text of [
+    "We allow applicants to use AI tools to edit their applications and there's no need to tell us if you do.",
+    "You may use AI to improve your CV. There is no need to tell us whether you've done so.",
+  ]) assert.equal(advertDocuments(text).packets, "either", text);
+  const only = advertDocuments("You may use AI to polish your CV only.");
+  assert.equal(only.packets === "review" && only.reason, "authorship");
+});
+
 test("the object of a refusal matters as much as the verb", () => {
   for (const [text, expected] of [
     ["We require a CV and a covering letter.", "both"],

@@ -42,7 +42,7 @@ export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|e
 
 // Check actor, operation and object before "add" becomes a submission
 // verb. A condition or a second instruction leaves the clause unresolved.
-export function processedByEmployer(sentence: string) {
+function processedByEmployer(sentence: string) {
   sentence = sentence.replace(/^(?:after we receive CV, |for the (?:first|initial) round, |how we recruit )/, "");
   if (screening.test(sentence)) return true;
   const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
@@ -101,9 +101,19 @@ const employerUse = /\b(?:automated (?:processing|decision[- ]making|decisions?|
 const toolMentions = new RegExp(automated, "g");
 const submissionText = /\b(?:responses?|answers?|applications?|submissions?|LETTER|STATEMENT|CV|information supplied)\b/;
 const drafting = /\b(?:compos(?:e|ing)|draft(?:ing)?|writ(?:e|ing)|prepar(?:e|ing)|generat(?:e|ing)) (?:the )?(?:it|them|either|yours|former|latter|both|text|content|documents?)\b/;
-const allowedHelp = /^you (?:can|may|are welcome to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:edit|improve|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|your application)(?: if that's helpful)?$/;
+const allowedHelp = /^(?:you (?:can|may|are welcome to)|we (?:allow|permit) (?:you|applicants|candidates) to) use (?:generative )?(?:(?:ai|artificial intelligence)(?: tools?)?|a writing assistant)(?:, including ai,)? (?:to (?:edit|improve|polish|proofread|tidy up)|when (?:writing|preparing)) (?:CV|LETTER|(?:your|their) applications?)(?: if that's helpful)?$/;
+const waiver = /(?:^| and )there(?: is|'s) no need to tell us (?:if you do|whether you(?:'ve| have) done so)$/;
 // An explicit teaching duty describes someone else's documents.
 const coaching = /^you(?: will|'ll) (?:help|teach) (?:adults|students|learners|clients|jobseekers) (?:to )?(?:write|prepare) CV(?: and LETTER)? in their own words(?:, including how to (?:spot|correct) (?:mistakes|errors) in ai-generated text)?$/;
+
+// These are whole-clause notices. In particular, “only” or “provided
+// that” after the permission must remain visible to the restriction check.
+export function informational(sentence: string, previous = "") {
+  if (processedByEmployer(sentence) || coaching.test(sentence)) return true;
+  const permission = sentence.replace(waiver, "");
+  return allowedHelp.test(permission || previous);
+}
+
 // Match the whole competency. A heading like "Experience" can run straight
 // into a separate instruction about writing the application without AI.
 const unaidedTask = /^(?:ability to|you (?:must|should) be able to) (?:write|test|debug|maintain) (?:code|software|(?:automated|unit|integration) tests?)(?: in \w+)?(?: and (?:check|verify) (?:the )?results)? without (?:using|relying on) (?:an? )?ai(?: (?:assistants?|tools?))?(?: is (?:essential|desirable))?$/;
@@ -135,10 +145,13 @@ function personalWork(s: string) {
 }
 
 export function writingRule(s: string, previous = ""): Constraint | undefined {
-  if (coaching.test(s)) return;
   if (personalWork(s)) return "authorship";
-  const refersBack = /\buse (?:it|them|these) to (?:apply|prepare|write|draft|compose|complete)\b/.test(s) && automated.test(previous);
-  if ((!automated.test(s) && !refersBack) || limitedToInterviewOrTest(s) || allowedHelp.test(s)) return;
+  if (automated.test(previous)) {
+    if (/\b(?:declare|disclose|acknowledge|report|explain|tell us about) (?:it|this|that|any use|your use)\b|\b(?:any use|this|it) must be (?:declared|disclosed|reported)\b/.test(s)) return "authorship";
+    if (/\b(?:use[ds]? (?:it|them|these)|do so)\b/.test(s) &&
+      (restriction.test(s) || /\b(?:to (?:apply|prepare|write|draft|compose|complete)|say|tell us|confirm)\b/.test(s))) return "authorship";
+  }
+  if (!automated.test(s) || limitedToInterviewOrTest(s)) return;
   if (/^our (?:editorial|company) (?:code|policy) (?:does not allow|prohibits) (?:the use of )?(?:generative )?ai to (?:write|produce) (?:articles|news stories|reports)$/.test(s)) return;
   // A tool linked to composing the submission needs inspection even if
   // the advert describes a consequence or appeals to the applicant.
@@ -429,7 +442,6 @@ function independentRequest(s: string): Constraint | undefined {
 // Advice about preparing a CV, or a list of personal data an employer
 // holds, is not an instruction. Never skip an accompanying demand.
 export function background(s: string) {
-  if (coaching.test(s) || allowedHelp.test(s)) return true;
   if (/^we(?: will|'ll) (?:ask for|request) (?:CV|LETTER|STATEMENT) (?:if you (?:progress|are shortlisted)|at (?:the )?(?:next stage|interview))$/.test(s)) return true;
   if (restriction.test(s) || duty.test(s) || directed.test(s) ||
     /\b(?:please|apply|send|provide|supply|add|forward|also|if|unless|but|except|tell)\b/.test(s)) return false;

@@ -1,5 +1,5 @@
 import { excludesExtras, excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
-import { advertText, documentsIn, background, boardRoute, otherConstraint, processedByEmployer, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
+import { advertText, documentsIn, background, boardRoute, otherConstraint, informational, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
  * so the tracker cannot infer one even if a different rule stops the form. */
@@ -82,14 +82,14 @@ function read(description: string) {
   let inRequiredList = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
-    if (!sentence || processedByEmployer(sentence)) continue;
+    const prior = parts[index - 1]?.sentence;
+    if (!sentence || informational(sentence, prior)) continue;
     const action = sentence.replace(/\bdata (?:may )?include\b/g, "data contains").replace(submissionVerbs, "SEND");
     const record = (signal: Signal | undefined) => {
       if (signal && !rules.has(signal)) rules.set(signal, index);
     };
     // An authorship restriction also controls bulk drafting. Evaluate it
     // independently of the document and route recognised in this clause.
-    const prior = parts[index - 1]?.sentence;
     record(writingRule(action, prior));
     // A written answer may be the statement itself. A simple screening
     // question still only triggers the narrower response warning.
