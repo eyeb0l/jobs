@@ -2,7 +2,7 @@
 // importer supplies plain text blocks to the same check. Neither returns
 // page contents or contact details. A hit can only stop an application.
 export function advertNotices(lines, labels = []) {
-  const heading = /^(?:(?:how (?:to|do i)|to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/;
+  const heading = /(?:(?:\bhow (?:to|do i)|^to) apply(?: for (?:this|the) (?:job|role|post|position|vacancy))?|^application (?:instructions|process|requirements|details))(?:\s*[:?!.–—-]|$)/;
   // This text wasn't used to assess or draft for the vacancy. Flag
   // evidence of a task here, even if the same instruction would be simple
   // to fulfil had it appeared inside the verified advert.
@@ -23,7 +23,7 @@ export function advertNotices(lines, labels = []) {
 
   function extra(s, previousTool) {
     if (!s) return false;
-    if (heading.test(s) || /\b(?:how to apply|signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
+    if (/\b(?:signed by hand|handwritten|hand[- ]written|(?:only|signed) applications|wet signature)\b/.test(s)) return true;
     if ((previousTool || tool.test(s)) && /\b(?:(?:not|don't|cannot) use (?:it|them)|(?:declare|disclose|acknowledge) (?:it|this|any use))\b/.test(s)) return true;
     if (authorship(s) || (documentName.test(s) && direction.test(s))) return true;
     if (material.test(s) && (direction.test(s) || /\b(?:add|return|state|specify|tell us|remove|complete|indicate|respond to|use|address|give|share)\b/.test(s))) return true;
@@ -45,7 +45,7 @@ export function advertNotices(lines, labels = []) {
         .toLowerCase().replace(/[’‘]/g, "'").replace(/[\s•]+/g, " ").trim();
       if (!s) continue;
       if (heading.test(s)) return true;
-      if (control && /^(?:(?:upload )?your cv|(?:add a )?cover(?:ing)? (?:letter|message))(?: \*| required| \(optional\))?$/.test(s)) continue;
+      if (control && /^(?:(?:upload )?your cv|(?:add a )?cover(?:ing)? (?:letter|message))(?: \*| required| \((?:required|optional)\))?$/.test(s)) continue;
       // These controls have separate label and state checks in the live
       // form. Never extend a heading or file name into the next widget.
       if (s === "already uploaded your cv? sign in to apply instantly" ||
@@ -59,6 +59,7 @@ export function advertNotices(lines, labels = []) {
       // Treat wrapping, including one word per block, like normal spaces.
       // Keep a bounded overlap through unusually long runs without stops.
       const text = pending ? pending + " " + s : s;
+      if (pending && heading.test(text)) return true;
       const end = /[.!?;]$/.test(s) && !/\b[ac]\.$/.test(s);
       if (end || text.length >= 480) {
         if (extra(text, previousTool)) return true;

@@ -167,7 +167,8 @@ test("URL import separates the guest form's standard terms from additional instr
     "<p>Explain why you want the role.</p>", "<p>Call us before applying.</p>"]) {
     assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
   }
-  for (extra of ["<p>We use AI to forecast demand.</p>", "<p>We don't use AI to shortlist applicants.</p>"]) {
+  for (extra of ["<p>We use AI to forecast demand.</p>", "<p>We don't use AI to shortlist applicants.</p>",
+    "<h2>How to apply your skills</h2>", "<label for='coverLetter'>Covering letter (required)</label>"]) {
     assert.ok(!(await importFromUrl(url)).descriptionTruncated, extra);
   }
 });
