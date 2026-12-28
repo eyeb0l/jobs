@@ -55,6 +55,8 @@ export async function niJobsStep(task, step, data) {
   // The first document must be the actual advert. Match the employer, title
   // and normalised text of the assessed vacancy, even on a reused listing URL.
   let direct = false;
+  let visibleText = [];
+  const employers = () => find('[data-at="metadata-company-name"],[data-testid=company-name],[itemprop=hiringOrganization]');
   if (here.advert) {
     const postings = [];
     function collect(value) {
@@ -98,7 +100,7 @@ export async function niJobsStep(task, step, data) {
     const title = post?.title ? plain(post.title) : find("h1")[0]?.innerText;
     const org = post?.hiringOrganization;
     const company = typeof org?.name === "string" ? decode(org.name) :
-      typeof org === "string" ? org : find('[data-at="metadata-company-name"],[data-testid=company-name],[itemprop=hiringOrganization]')[0]?.innerText;
+      typeof org === "string" ? org : employers()[0]?.innerText;
     if (postings.length > 1 || normal(title) !== normal(task.title) || normal(company) !== normal(task.company)) return fail("mismatch");
     if (post?.directApply === false || post?.directApply === "false") return fail("external");
     direct = post?.directApply === true;
@@ -112,12 +114,27 @@ export async function niJobsStep(task, step, data) {
       const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
       if (!Number.isFinite(Date.parse(expiry)) || (/^\d{4}-\d{2}-\d{2}$/.test(expiry) ? expiry < today : Date.parse(expiry) < Date.now())) return fail("closed");
     }
-    const description = post?.description ? plain(post.description) : find('[itemprop=description],[data-at=job-ad-description],[data-testid=job-description]')[0]?.innerText;
-    if (!description) return fail("advert");
-    const value = description.toLowerCase().replace(/[\s•]/g, "");
+    // Structured data can omit the application instructions at the end of the advert.
+    const rendered = () => find('[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText');
+    const words = s => normal(s.replace(/•/g, " "));
+    const value = words(post?.description ? plain(post.description) : rendered()[0]?.innerText ?? "");
+    if (!value) return fail("advert");
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-    if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash || location.href !== here.url) return fail("advert");
+    visibleText = rendered();
+    if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash || location.href !== here.url ||
+        !visibleText.length || visibleText.some(el => words(el.innerText) !== value)) return fail("advert");
   }
+  // A stale structured listing must not overrule a different visible vacancy.
+  const titles = [normal(task.title), "apply for " + normal(task.title)];
+  const headings = find('h1,[role=heading][aria-level="1"]');
+  const companies = employers();
+  if (headings.some(el => !titles.includes(normal(el.innerText))) ||
+      companies.some(el => normal(el.innerText) !== normal(task.company))) return fail("mismatch");
+  // Losing either visible identifier after inspection is itself a change.
+  const identity = [task.id, headings.length, companies.length].join(":");
+  if (examining) globalThis.__jobsNIIdentity = identity;
+  else if (identity !== globalThis.__jobsNIIdentity) return fail("mismatch");
+  if (globalThis.__jobsExtraInstructions(visibleText)) return fail("advert");
 
   // Only the signed-in, direct advert's specific navigation control is safe
   // to continue. Some adverts render the same control in three places.
@@ -190,6 +207,12 @@ export async function niJobsStep(task, step, data) {
   }
 
   const fields = new Map();
+  const names = new Map();
+  const fieldKey = value => normal(value).replace(/[*:()_-]|\b(?:optional|required|mandatory|your)\b/g, " ").replace(/\s+/g, " ").trim();
+  const letterKey = /^(?:(?:upload|attach|add|write) (?:a )?)?cover(?:ing)? ?letter$/;
+  const cvKey = /^(?:(?:upload|attach|add|choose) (?:a )?(?:new )?)?(?:cv|resume|curriculum vitae)$/;
+  const references = (el, attr) => el.hasAttribute(attr)
+    ? text(el.getAttribute(attr)).split(" ").map(id => text(document.getElementById(id)?.innerText)) : [];
   let bound = destination.bound;
   let required = false;
   let attachmentId = null;
@@ -205,16 +228,18 @@ export async function niJobsStep(task, step, data) {
       } else if (el.value && /cv|resume|cover.?letter|attachment|consent|declaration/i.test(el.name)) return fail("saved");
       continue;
     }
-    const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => document.getElementById(id)?.innerText).join(" ");
-    const label = normal(el.getAttribute("aria-label") || text(labelled) || text([...(el.labels || [])].map(l => l.innerText).join(" ")) || el.placeholder || el.name || el.id);
-    const key = label.replace(/[*:()_-]|\b(?:optional|required|your)\b/g, " ").replace(/\s+/g, " ").trim();
-    const isLetter = /^(?:(?:upload|attach|add|write) (?:a )?)?cover(?:ing)? ?letter$/.test(key);
+    const titles = references(el, "aria-labelledby");
+    if (titles.includes("")) return fail("question");
+    const labelled = titles.join(" ");
+    const labels = text([...(el.labels || [])].map(l => l.innerText).join(" "));
+    const label = normal(el.getAttribute("aria-label") || text(labelled) || labels || el.placeholder || el.name || el.id);
+    const key = fieldKey(label);
     let kind;
     if (el.type === "file") {
-      if (el.multiple || el.disabled) return fail("attachment");
-      if (/^(?:(?:upload|attach|add|choose) (?:a )?(?:new )?)?(?:cv|resume|curriculum vitae)$/.test(key)) kind = "cv";
-      else if (isLetter) kind = "letter";
-    } else if (el.type === "textarea" && isLetter) kind = "letter";
+      if (el.multiple) return fail("attachment");
+      if (cvKey.test(key)) kind = "cv";
+      else if (letterKey.test(key)) kind = "letter";
+    } else if (el.type === "textarea" && letterKey.test(key)) kind = "letter";
     else if (["text", "email", "tel"].includes(el.type)) {
       if (/^(?:first ?name|given ?name|forename)$/.test(key)) kind = "first";
       if (/^(?:last ?name|surname|family ?name)$/.test(key)) kind = "last";
@@ -222,8 +247,25 @@ export async function niJobsStep(task, step, data) {
       if (/^e ?mail(?: ?address)?$/.test(key)) kind = "email";
       if (/^(?:phone|telephone|mobile|contact)(?: ?number)?$/.test(key)) kind = "phone";
     }
-    if (!kind || fields.has(kind) || el.disabled || el.form !== form || !form.contains(el)) return fail("question");
-    if (kind === "letter") required = el.required || el.getAttribute("aria-required") === "true" || /\*|\brequired\b/.test(label);
+    if (!kind || fields.has(kind) || el.matches(":disabled,[aria-disabled=true]") || el.form !== form || !form.contains(el)) return fail("question");
+    if (kind === "cv" || kind === "letter") {
+      const pattern = kind === "cv" ? cvKey : letterKey;
+      if ([labelled, labels, el.placeholder, el.title].some(s => text(s) && !pattern.test(fieldKey(s)))) return fail("question");
+      const help = references(el, "aria-describedby");
+      if (el.hasAttribute("aria-description")) help.push(el.getAttribute("aria-description"));
+      // Only simple requirement markers are understood. A limit, prohibition
+      // or an additional task in the field's accessible help needs review.
+      for (const hint of help) {
+        const marker = /^(?:(?:(?:a|the|your) )?(.+?) (?:is )?)?(optional|required|mandatory)[.!]?$/.exec(normal(hint));
+        if (!marker || (marker[1] && !pattern.test(marker[1]))) return fail("question");
+      }
+      if (kind === "letter") {
+        const instructions = normal([label, labelled, labels, ...help].join(" "));
+        required = el.required || el.getAttribute("aria-required") === "true" || /\*|\b(?:required|mandatory)\b/.test(instructions);
+        if (required && /\boptional\b/.test(instructions)) return fail("question");
+      }
+    }
+    names.set(el, el.name);
     fields.set(kind, el);
   }
   if (!bound) return fail("mismatch");
@@ -249,7 +291,13 @@ export async function niJobsStep(task, step, data) {
   }
   const spec = { cv: format(cv), letter: format(letter), field: !letter ? "absent" : required ? "required" : "optional", replaceCv: selected };
   if ((cv && !spec.cv) || (letter && !spec.letter)) return fail("attachment");
-  if (examining) return { spec };
+  for (const field of [cv, letter]) {
+    if (field?.name && [...form.elements].some(el => el !== field && el.name === field.name)) return fail("attachment");
+  }
+  if (examining) {
+    globalThis.__jobsNIControls = names;
+    return { spec };
+  }
   if (task.mode !== "send" || document.hasFocus()) return fail("interrupted");
 
   function contactValues(contact) {
@@ -269,10 +317,14 @@ export async function niJobsStep(task, step, data) {
   }
 
   if (step === "edit") {
-    if (spec.replaceCv !== data.spec.replaceCv || spec.field !== data.spec.field || spec.letter !== data.spec.letter) return fail("mismatch");
+    const original = globalThis.__jobsNIControls;
+    if (original?.size !== names.size || [...names].some(([el, name]) => original.get(el) !== name)) return fail("mismatch");
+    // Chrome omits null properties from the arguments to executeScript.
+    if (spec.replaceCv !== data.spec.replaceCv || spec.field !== data.spec.field ||
+        spec.letter !== (data.spec.letter ?? null) || spec.cv !== (data.spec.cv ?? null)) return fail("mismatch");
     if (!contactValues(data.contact)) return fail("contact");
     const stage = { id: task.id, url: location.href, form, submit, destination: destination.url, menu, attachmentId, fields,
-      email: shownEmails[0], contact: data.contact };
+      email: shownEmails[0], contact: data.contact, field: spec.field, letter: spec.letter, cv: spec.cv, names };
     globalThis.__jobsNIForm = stage;
     if (!menu) return { spec };
     if (menu.button.form !== form || menu.button.disabled || menu.button.closest("a") ||
@@ -284,9 +336,12 @@ export async function niJobsStep(task, step, data) {
 
   const stage = globalThis.__jobsNIForm;
   if (!stage || stage.id !== task.id || stage.url !== location.href || stage.email !== shownEmails[0] || stage.form !== form || stage.submit !== submit ||
-      stage.destination !== destination.url) return fail("mismatch");
+      stage.destination !== destination.url || stage.field !== spec.field || stage.letter !== spec.letter) return fail("mismatch");
   for (const key of ["name", "first", "last", "email", "phone", "letter"]) {
     if (stage.fields.get(key) !== fields.get(key)) return fail("mismatch");
+  }
+  for (const [el, name] of stage.names) {
+    if (el.name !== name) return fail("mismatch");
   }
   if (step === "remove") {
     if (!menu || stage.menu?.button !== menu.button || stage.attachmentId !== attachmentId || stage.removed) return fail("saved");
@@ -309,9 +364,12 @@ export async function niJobsStep(task, step, data) {
   if (step === "upload") {
     if (!stage.removed || !cv || selected) return fail("saved");
     stage.fields = fields;
+    stage.names = names;
+    stage.cv = spec.cv;
     return { spec };
   }
 
+  if (cv && spec.cv !== stage.cv) return fail("attachment");
   if (step === "fill") {
     if (selected || !cv || stage.fields.get("cv") !== cv || (stage.menu && !stage.removed)) return fail("saved");
     if (!data.cv.name.endsWith("." + spec.cv) || (required && !data.letter) ||
@@ -332,8 +390,9 @@ export async function niJobsStep(task, step, data) {
     const controls = [...form.elements];
     for (const [el, value] of expected) {
       if (!value || el.value === value) continue;
-      if (!el.isConnected || el.form !== form || el.disabled || location.href !== stage.url || !submit.isConnected ||
+      if (!el.isConnected || el.form !== form || el.matches(":disabled,[aria-disabled=true]") || location.href !== stage.url || !submit.isConnected ||
           controls.length !== form.elements.length || controls.some((field, index) => form.elements[index] !== field ||
+            (names.has(field) && field.name !== names.get(field)) ||
             (field.type === "hidden" && jobKey.test(field.name) && field.value !== task.listing)) ||
           (submit.hasAttribute("formaction") ? submit.formAction : form.action) !== stage.destination) return fail("mismatch");
       if (el.type === "file") {
@@ -365,7 +424,7 @@ export async function niJobsStep(task, step, data) {
   // upload must already have a fresh verified attachment ID instead.
   if ((!selected && (!cv.name || encoding !== "multipart/form-data")) ||
       (letter && stage.expected.get(letter) && (!letter.name || (letter.type === "file" && encoding !== "multipart/form-data")))) return fail("attachment");
-  if (!form.checkValidity() || submit.disabled || submit.getAttribute("aria-disabled") === "true" ||
+  if (!form.checkValidity() || submit.matches(":disabled,[aria-disabled=true]") ||
       find('[aria-invalid="true"],[role=alert]', form).length) return fail("form");
   if (step === "submit") {
     if (!stage.valid || stage.verifiedId !== attachmentId) return fail("attachment");

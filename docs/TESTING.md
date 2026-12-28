@@ -65,13 +65,17 @@ Check saved selections in the visible **The advert** region. The collapsed CV ev
 
 ### NIJobs and NIJobFinder auto-apply (no spend)
 
+Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/advert-documents.test.ts`. When adding a rule, pair it with a similar advert that needs a different decision. Try both orders of conflicting instructions and check that folding bullets into spaces leaves the result unchanged. Check the writing hint separately from the files allowed on the form.
+
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
 
 ```sh
-node --conditions=react-server --import tsx --test tests/unit/auto-apply.test.ts
+node --conditions=react-server --import tsx --test tests/unit/{advert-documents,auto-apply,bulk-apply,capture,preparation}.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
-E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review'
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --workers=1 --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review|a clipped advert|bulk apply:'
 ```
+
+Check the job and pack warnings in `artifacts/nijobs/screens` and the browser health files. The tests cover replacing a clipped advert, following highlighted instructions, holding restricted drafts, stale application forms, a change during ZIP rendering and both sites’ final document checks. Run the full mock suite for changes spanning capture, drafting and submission.
 
 For just the duplicate review after the build, leave auto-apply off and run
 
@@ -84,6 +88,8 @@ The test captures two synthetic adverts through the local API, tracks one as Pre
 The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_FIXTURE=1` to exercise the send path with synthetic documents. Leave it unset elsewhere. Normal mock servers allow check mode only. Unit tests use DOCX and text exports so they run without a browser installed. The Chromium suite checks actual PDF generation and uploads for both the CV and letter. The browser tests reject external app URLs, load the extension in a temporary Chromium profile and intercept each job site. Chromium also blocks DNS for the tested board and the simulated external application site. No live account, employer or AI provider is involved.
 
 `8-auto-apply.spec.ts` checks the actual extension alarm, settings and stop controls, a preselected CV with a three-dot removal menu, PDF and DOCX fields, a required letter, optional omission, receipt handling and the application tracker. Negative cases include changed adverts, an immediate Apply button, profile deletion, unrelated menus, wrong identities, extra questions, modified files, external destinations and a missing receipt. Playwright normally emulates focus in every tab. The fixture disables that emulation after each NIJobs navigation so Chromium can test taking over the background tab, leaving it open and explicitly retrying. These fixtures model the interaction and do not establish that the current signed-in site matches the selectors.
+
+Board capture, native application and Smart Apply tests include instructions outside the saved description. When testing a page step directly, run `advertNotices` from `extension/advert.js` in the same isolated document first. Include that module in isolated URL import tests too. Check each new notice in both capture and import, with nested inline markup, a line break and an ordinary form label as a control. The browser tests also change field names and accessible help after filling and check that an older app or extension cannot claim a job.
 
 The first check keeps the new tab in the loading state for one extra poll. The worker must see it finish loading before navigating to the advert. The test restores the native tab methods at that first navigation.
 

@@ -8,7 +8,7 @@ import { canRetry, packCounts, pastPreparing, pollDelay, readyToSend, type BulkI
 import { jobHref, withJobList } from "@/lib/job-search";
 import { APPLICATION_STATUSES } from "@/lib/types";
 import { ActionForm, Spinner, SubmitButton } from "./forms";
-import { ClosingDate, statusTone } from "./job-meta";
+import { ClosingDate, DocumentBadges, statusTone } from "./job-meta";
 import { Badge, EmptyState, LinkButton, Notice, ScoreChip, buttonClass } from "./ui";
 
 /** The newest snapshot from either the server render (after an action) or the status API. */
@@ -68,6 +68,7 @@ function Retry({ batch, item, label }: { batch: string; item?: BulkItem; label: 
 }
 
 function StatusBadge({ item }: { item: BulkItem }) {
+  if (item.status === "held") return <Badge tone="warn">Writing on hold</Badge>;
   if (item.status === "queued") return <Badge>Queued</Badge>;
   if (item.status === "running") return <Badge tone="accent"><Spinner className="size-3" /> Tailoring CV…</Badge>;
   if (item.status === "failed") return <Badge tone="bad">Failed</Badge>;
@@ -83,6 +84,9 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
   const review = doc && withJobList(`/documents/${doc.id}`, from);
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {item.status === "held" && <LinkButton href={jobHref(item.jobId, from)} size="sm">
+        {item.documentCheck === "incomplete" ? "Check full advert" : "Check writing rules"}
+      </LinkButton>}
       {canRetry(item) && <Retry batch={batch} item={item} label="Retry" />}
       {doc && sendable && (
         <>
@@ -151,7 +155,7 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
           {item.company && <span className="text-ink-2">{item.company}</span>}
           {item.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{item.location}</span>}
           {item.closingDate && <ClosingDate date={item.closingDate} />}
-          {item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
+          <DocumentBadges requested={item.coverLetterRequested} check={item.documentCheck} held={item.status === "held"} />
         </div>
         {notes.length > 0 && <p className="mt-1.5 text-[0.84rem] text-muted">{notes.join(" · ")}</p>}
         {!!doc?.errors && (
@@ -216,7 +220,7 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
           </div>
         )}
         {counts.toCheck > 0 && counts.sendable > 0 && (
-          <p className="mt-3 text-sm text-muted">Downloads leave out {counts.toCheck === 1 ? "the CV" : `the ${counts.toCheck} CVs`} with statements to check.</p>
+          <p className="mt-3 text-sm text-muted">ZIP files exclude CVs on hold or with unresolved fact-check errors.</p>
         )}
       </section>
       {stopped && (

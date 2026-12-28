@@ -10,13 +10,13 @@ import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
 import { changeCopies, copyRequest } from "@/lib/duplicate-review";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
 import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
-import { changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
+import { advertInput, DESCRIPTION_LIMIT, changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
 import { assessJob, assessMany } from "@/lib/matching/assess";
 import { prepareConversation } from "@/lib/preparation";
 import { getConfig } from "@/lib/settings";
 import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
 import { inferRemote } from "@/lib/sources/http";
-import { dateInput, validDateInput } from "@/lib/text";
+import { advertWords, dateInput, validDateInput } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus, type NormalisedJob, type RemoteType, type Triage } from "@/lib/types";
 import { fastChoice } from "@/components/fast-mode";
 import type { ActionResult } from "@/components/forms";
@@ -136,15 +136,15 @@ export async function importUrlAction(_: ActionResult, fd: FormData): Promise<Ac
 
 export async function importTextAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
-  const text = String(fd.get("text") ?? "").trim();
+  const text = advertInput(String(fd.get("text") ?? ""));
   const url = String(fd.get("url") ?? "").trim() || null;
-  if (text.length < 80) return r(false, "Paste the full advert text.");
+  if (text.trim().length < 80) return r(false, "Paste the full advert text.");
   if (url && !advertUrl(url)) return r(false, "Enter a full link starting with http:// or https://");
   const existing = url && findByUrl(url);
   if (existing) return afterCreate({ id: existing.id, duplicate: true }, fd);
   let result: ReturnType<typeof saveImportedJob>;
   try {
-    result = saveImportedJob(await extractJobFromText(text.slice(0, 60_000), url));
+    result = saveImportedJob(await extractJobFromText(text, url, text));
   } catch (err) {
     return r(false, err instanceof Error ? err.message : "Couldn't read that advert.");
   }
@@ -164,7 +164,7 @@ function jobFromForm(fd: FormData): Partial<NormalisedJob> | null {
     url: s("url") || null,
     salaryText: s("salaryText") || null,
     contractType: s("contractType") || null,
-    description: s("description"),
+    description: advertInput(String(fd.get("description") ?? "")),
     closingDate: closing ? new Date(closing).toISOString() : null,
   };
 }
@@ -205,6 +205,12 @@ export async function updateJobAction(_: ActionResult, fd: FormData): Promise<Ac
   const other = f.url && f.url !== job.url && findByUrl(f.url);
   if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
   if (dateInput(f.closingDate) === dateInput(job.closingDate)) delete f.closingDate;
+  if (job.descriptionTruncated && fd.has("completeAdvert")) {
+    if (!f.description?.trim() || f.description.length >= DESCRIPTION_LIMIT || advertWords(f.description) === advertWords(job.description)) {
+      return r(false, "Replace the incomplete text with the full advert under 60,000 characters before marking it complete.");
+    }
+    f.descriptionTruncated = false;
+  }
   updateJobDetails(id, f);
   revalidatePath("/", "layout");
   return r(true, "Job details saved. Re-run the assessment if the description changed.");

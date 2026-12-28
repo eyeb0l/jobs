@@ -11,7 +11,8 @@ import { fileBaseName } from "./cv/render";
 import { all, get, now, run, tx } from "./db";
 import { getDocument, listDocuments } from "./documents";
 import { listingSite } from "./job-url";
-import { hasVacancy } from "./jobs";
+import { applicationWarning, documentCheck, documentPolicyFor, getJob, hasVacancy } from "./jobs";
+import type { AdvertDocuments } from "./matching/documents";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import { suggestedDocument, suggestedSelections } from "./submissions";
@@ -112,6 +113,14 @@ function next() {
   return claim();
 }
 
+// A missing part of the advert can contain the employer's writing rules.
+function writingHold(policy?: AdvertDocuments) {
+  if (policy?.packets !== "review") return null;
+  if (policy.reason === "incomplete") return "Check and confirm the full advert on the job before drafting or using a CV.";
+  if (policy.reason === "authorship") return "Check the employer’s rules on AI or outside help on the job before drafting or using a CV.";
+  return null;
+}
+
 async function write(item: Claim) {
   const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => run(
     "UPDATE bulk_apply_items SET status = ?, document_id = ?, error = ?, finished_at = ? WHERE batch_id = ? AND job_id = ?",
@@ -119,6 +128,11 @@ async function write(item: Claim) {
   );
   try {
     if (!hasVacancy(item.job_id)) throw new Error("There’s no advert to tailor this CV to. Add one to the job, then retry.");
+    const hold = writingHold(getJob(item.job_id)?.documentPolicy);
+    if (hold) {
+      finish("interrupted", null, hold);
+      return;
+    }
     const sinceQueued = get<{ id: string }>(
       "SELECT id FROM documents WHERE job_id = ? AND kind = 'cv' AND created_at > ? ORDER BY created_at DESC LIMIT 1",
       item.job_id, item.queued_at,
@@ -176,6 +190,8 @@ interface ItemRow {
   match_score: number | null;
   estimate: number | null;
   closing_date: string | null;
+  description: string;
+  description_truncated: number;
   cover_letter_requested: number | null;
   url: string | null;
   link: string | null;
@@ -195,7 +211,9 @@ function autoApplied(r: ItemRow): BulkItem["autoApply"] {
 }
 
 function toItem(r: ItemRow): BulkItem {
-  const doc = r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
+  const policy = documentPolicyFor(r);
+  const hold = r.status === "queued" || r.status === "running" ? null : writingHold(policy);
+  const doc = !hold && r.status === "ready" && r.document_id ? getDocument(r.document_id) : null;
   const errors = doc ? unresolvedFlags(doc.content) : 0;
   const deleted = r.status === "ready" && !doc;
   return {
@@ -206,14 +224,15 @@ function toItem(r: ItemRow): BulkItem {
     score: r.match_score ?? r.estimate,
     scoreEstimated: r.match_score === null && r.estimate !== null,
     closingDate: r.closing_date,
-    coverLetterRequested: !!r.cover_letter_requested,
+    coverLetterRequested: policy.requested,
+    documentCheck: documentCheck(policy, applicationWarning(policy, r.link)),
     link: r.link,
     applicationStatus: r.application_status,
     applied: !!r.applied,
     submissionRecorded: !!r.submission_recorded,
     autoApply: autoApplied(r),
-    status: deleted ? "failed" : r.status,
-    error: deleted ? "This CV was deleted." : r.error,
+    status: hold ? "held" : deleted ? "failed" : r.status,
+    error: hold ?? (deleted ? "This CV was deleted." : r.error),
     document: doc && {
       id: doc.id,
       version: doc.updatedAt,
@@ -231,7 +250,7 @@ export function getBulkPack(id: string): BulkPack | null {
   if (!batch) return null;
   const items = all<ItemRow>(
     `SELECT i.job_id, i.status, i.document_id, i.error, j.title, j.company, j.location, j.match_score,
-       COALESCE(j.screen_score, j.prescore) AS estimate, j.closing_date, j.cover_letter_requested,
+       COALESCE(j.screen_score, j.prescore) AS estimate, j.closing_date, j.description, j.description_truncated, j.cover_letter_requested,
        j.url, COALESCE(NULLIF(j.apply_url, ''), NULLIF(j.url, '')) AS link, a.status AS application_status,
        ${APPLIED} AS applied, ${SUBMISSION_RECORDED} AS submission_recorded
      FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id LEFT JOIN applications a ON a.job_id = j.id
@@ -273,6 +292,8 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
     const doc = row?.document_id ? getDocument(row.document_id) : null;
     if (!doc) throw new Error("This CV is no longer in the pack. Reload the page.");
     if (unresolvedFlags(doc.content)) throw new Error("Fix the statements to check in this CV first.");
+    const hold = writingHold(getJob(jobId)?.documentPolicy);
+    if (hold) throw new Error(hold);
     const { status, recorded } = get<{ status: ApplicationStatus | null; recorded: number }>(
       `SELECT a.status, ${SUBMISSION_RECORDED} AS recorded FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.id = ?`, jobId,
     )!;
@@ -287,9 +308,10 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
 
 /** One CV for quick download. Whatever the page showed, the content returned is the content checked. */
 export function packCv(batchId: string, documentId: string, version: string | null):
-  { content: DocContent; company: string | null } | { status: 404 | 409; message: string } {
-  const row = get<{ company: string | null }>(
-    `SELECT j.company FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
+  { content: DocContent; company: string | null; version: string } | { status: 404 | 409; message: string } {
+  const row = get<Pick<ItemRow, "company" | "description" | "description_truncated" | "cover_letter_requested">>(
+    `SELECT j.company, j.description, j.description_truncated, j.cover_letter_requested
+       FROM bulk_apply_items i JOIN jobs j ON j.id = i.job_id
        JOIN documents d ON d.id = i.document_id AND d.job_id = i.job_id AND d.kind = 'cv'
      WHERE i.batch_id = ? AND i.document_id = ? AND i.status = 'ready'`, batchId, documentId,
   );
@@ -297,7 +319,9 @@ export function packCv(batchId: string, documentId: string, version: string | nu
   if (!doc) return { status: 404, message: "This CV isn’t in the pack. Reload the pack for the latest version." };
   if (version !== null && version !== doc.updatedAt) return { status: 409, message: "This CV has changed. Reload the pack, then download it again." };
   if (unresolvedFlags(doc.content)) return { status: 409, message: "Fix or confirm the statements to check in this CV before downloading it from the pack." };
-  return { content: doc.content, company: row.company };
+  const hold = writingHold(documentPolicyFor(row));
+  if (hold) return { status: 409, message: hold };
+  return { content: doc.content, company: row.company, version: doc.updatedAt };
 }
 
 /** `_2` can't clash with a real name: fileBaseName never contains an underscore. Case is ignored, as on Windows and macOS. */
@@ -313,10 +337,17 @@ export function uniqueNames(names: string[]): string[] {
 /** Files for the pack's ZIP, in pack order. CVs with unresolved errors are left out: the warning wouldn't travel with the file. */
 export async function bulkPackFiles(pack: BulkPack, format: "pdf" | "docx"): Promise<{ name: string; data: Buffer }[]> {
   const ready = pack.items.filter(readyToSend).flatMap(item => {
-    const content = getDocument(item.document!.id)?.content;
-    return content && !unresolvedFlags(content) ? [{ content, company: item.company }] : [];
+    const { id, version } = item.document!;
+    const file = packCv(pack.id, id, version);
+    return "content" in file ? [{ id, version, content: file.content }] : [];
   });
   const contents = ready.map(r => r.content);
   const data = format === "pdf" ? await toPdfs(contents) : await Promise.all(contents.map(toDocx));
-  return uniqueNames(ready.map(r => fileBaseName(r.content, r.company))).map((name, i) => ({ name: `${name}.${format}`, data: data[i]! }));
+  // Rendering can take several seconds. Recheck the advert and revision
+  // before releasing bytes, keeping each file paired with its original index.
+  const files = ready.flatMap(({ id, version }, i) => {
+    const cv = packCv(pack.id, id, version);
+    return "content" in cv ? [{ name: fileBaseName(cv.content, cv.company), data: data[i]! }] : [];
+  });
+  return uniqueNames(files.map(f => f.name)).map((name, i) => ({ name: `${name}.${format}`, data: files[i]!.data }));
 }

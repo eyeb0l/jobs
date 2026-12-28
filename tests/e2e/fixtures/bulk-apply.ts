@@ -43,7 +43,8 @@ switch (command) {
         insertJob({
           source, externalId: String(i), title: job.title, company: job.company, location: "Belfast", remote: "hybrid",
           url: `https://careers.example/advert/${i}`, applyUrl: `https://careers.example/apply/${i}`, closingDate: job.closingDate,
-          description: "Synthetic vacancy for bulk-apply checks. Essential: SQL and Power BI.",
+          description: "Synthetic vacancy for bulk-apply checks. Essential: SQL and Power BI." +
+            (job.letter ? " Please attach a cover letter." : i === 1 ? " Please provide a supporting statement." : ""),
         }, { prescore: 80 - i, filterReason: null, coverLetterRequested: !!job.letter, locationOk: true });
       }
     });
@@ -57,6 +58,16 @@ switch (command) {
     break;
   case "failed":
     run("UPDATE bulk_apply_items SET status = 'failed', document_id = NULL, error = 'OpenAI rate limit or quota reached. Try again shortly.' WHERE rowid = ?", entry().rowid);
+    break;
+  case "no-ai":
+    run("UPDATE jobs SET description = 'Attach a cover letter. Do not use AI to write your application.' WHERE id = ?", job());
+    break;
+  case "warnings":
+    for (let i = 0; i < 4; i++) {
+      const text = (i % 2 ? "Attach a cover letter. " : "") + "Prepare weekly reports. ".repeat(i < 2 ? 1 : 1_710);
+      run("UPDATE jobs SET description = ?, description_truncated = ?, cover_letter_requested = NULL WHERE source = ? AND external_id = ?",
+        text, i < 2 ? 1 : 0, source, String(i));
+    }
     break;
   case "flag": {
     const doc = getDocument(entry().document_id!)!;

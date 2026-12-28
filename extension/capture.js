@@ -143,9 +143,20 @@
     typeof place === "string" ? place : place ? [place.addressLocality, place.addressRegion].filter((x) => typeof x === "string" && x.trim()).join(", ") : "";
 
   // 2. The advert text: what you selected, or the advert's container.
-  let bodyText = clean(first(SELECTORS.body)?.innerText);
-  if (bodyText.length < 300) bodyText = clean(document.body?.innerText);
-  const text = (useSelection ? selected : bodyText).slice(0, MAX_TEXT);
+  // Compare just the advert on supported boards, even for short listings.
+  // The generic fallback may include site navigation and application forms.
+  const board = /^(?:www\.)?nijobfinder\.co\.uk$/.test(location.hostname) ? "#job-description .mds-prose"
+    : /^(?:www\.)?nijobs\.com$/.test(location.hostname)
+      ? "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText" : "";
+  const descriptions = board ? [...document.querySelectorAll(board)].filter(visible) : [];
+  let bodyText = clean(descriptions[0]?.innerText || first(SELECTORS.body)?.innerText);
+  if (!descriptions.length && bodyText.length < 300) bodyText = clean(document.body?.innerText);
+  const sourceText = useSelection ? selected : bodyText;
+  const text = sourceText.slice(0, MAX_TEXT);
+  const incomplete = text.length < sourceText.length || Boolean(board && !useSelection && (
+    !descriptions.length || descriptions.some(el => clean(el.innerText) !== bodyText) ||
+    globalThis.__jobsExtraInstructions(descriptions)
+  ));
 
   const fields = {
     title: decode(posting?.title) || line(SELECTORS.title) || (useSelection ? "" : clean(document.title).split(/\s+[|–—-]\s+/)[0]) || "",
@@ -160,6 +171,7 @@
     jsonLd,
     text,
     selection: useSelection,
+    incomplete,
     fields,
     source: useSelection ? "selection" : posting ? "structured" : "page",
     words: text ? text.split(/\s+/).length : 0,

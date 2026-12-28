@@ -1,16 +1,18 @@
 import "server-only";
+import { JOB_TEXT_LIMIT } from "./ai/prompts";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, db, get, now, run, tx } from "./db";
 import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
-import { canonicalJobUrl, jobListing, linkKey, urlDedupeKey } from "./job-url";
+import { canonicalJobUrl, directListing, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
+import { advertDocuments, documentWarning, type AdvertDocuments } from "./matching/documents";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
 import { discoveryMatcher } from "./matching/transfer";
 import { keywordExclusion } from "./matching/heuristic";
-import { dateInput, ukDate } from "./text";
+import { advertWords, dateInput, ukDate } from "./text";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -54,6 +56,8 @@ export interface Job {
   screenError: string | null;
   screenReviewOnly: boolean;
   coverLetterRequested: boolean | null;
+  documentPolicy: AdvertDocuments;
+  documentWarning: string | null;
   createdAt: string;
   updatedAt: string;
   applicationStatus: string | null;
@@ -132,7 +136,47 @@ function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[]
   }
 }
 
+export const DESCRIPTION_LIMIT = 60_000;
+
+const normaliseLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
+
+// The browser may already have cut pasted text at maxlength. A trailing
+// space must not turn the clipped text into an apparently complete advert.
+export function advertInput(raw: string) {
+  const text = normaliseLineEndings(raw);
+  return text.length >= DESCRIPTION_LIMIT ? text : text.trim();
+}
+
+// Older rows can reach the storage limit without a truncation flag. An unseen
+// instruction could change what the employer accepts, even after assessment.
+export function documentPolicyFor(r: Pick<JobRow, "description" | "description_truncated" | "cover_letter_requested">): AdvertDocuments {
+  const policy = advertDocuments(r.description, r.cover_letter_requested === 1);
+  if (policy.packets === "review" && policy.reason === "authorship") return policy;
+  if (r.description_truncated || r.description.length >= DESCRIPTION_LIMIT) {
+    return { ...policy, packets: "review", reason: "incomplete" };
+  }
+  if (r.description.length > JOB_TEXT_LIMIT && policy.packets !== "review") {
+    return { ...policy, packets: "review", reason: "length" };
+  }
+  return policy;
+}
+
+// Finder's message field is compulsory. NIJobs tells us which control
+// it has only when the browser inspects the form.
+export function applicationWarning(policy: AdvertDocuments, url: string | null) {
+  if (policy.packets === "cv" && directListing(url)?.site === "NIJobFinder") {
+    return "NIJobFinder requires a message but the advert rules out a letter.";
+  }
+  return documentWarning(policy);
+}
+
+export function documentCheck(policy: AdvertDocuments, warning: string | null) {
+  if (policy.packets === "review" && (policy.reason === "incomplete" || policy.reason === "length")) return policy.reason;
+  return warning ? "instructions" as const : null;
+}
+
 function toJob(r: JobRow): Job {
+  const documentPolicy = documentPolicyFor(r);
   return {
     id: r.id,
     source: r.source,
@@ -152,7 +196,7 @@ function toJob(r: JobRow): Job {
     salaryText: r.salary_text,
     contractType: r.contract_type,
     description: r.description,
-    descriptionTruncated: !!r.description_truncated,
+    descriptionTruncated: !!r.description_truncated || r.description.length >= DESCRIPTION_LIMIT,
     postedAt: r.posted_at,
     closingDate: r.closing_date,
     triage: r.triage,
@@ -170,7 +214,9 @@ function toJob(r: JobRow): Job {
     screenedAt: r.screened_at ?? null,
     screenError: r.screen_error ?? null,
     screenReviewOnly: !!r.screen_review_only,
-    coverLetterRequested: r.cover_letter_requested === null ? null : !!r.cover_letter_requested,
+    documentPolicy,
+    documentWarning: applicationWarning(documentPolicy, r.apply_url || r.url),
+    coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     applicationStatus: r.application_status ?? null,
@@ -303,8 +349,8 @@ export function insertJob(
     j.salaryPeriod ?? null,
     j.salaryText ?? null,
     j.contractType ?? null,
-    j.description.slice(0, 60_000),
-    j.descriptionTruncated ? 1 : 0,
+    j.description.slice(0, DESCRIPTION_LIMIT),
+    j.descriptionTruncated || j.description.length >= DESCRIPTION_LIMIT ? 1 : 0,
     j.postedAt ?? null,
     j.closingDate ?? null,
     dedupeKeyOf(j),
@@ -336,14 +382,29 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     salary_min: j.salaryMin,
     salary_max: j.salaryMax,
     contract_type: j.contractType,
-    description: j.description,
+    description: j.description?.slice(0, DESCRIPTION_LIMIT),
     closing_date: j.closingDate,
   };
   tx(() => {
-    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "source">>(
-      "SELECT title, company, location, url, apply_url, external_id, source FROM jobs WHERE id = ?", id,
+    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "description">>(
+      "SELECT title, company, location, url, apply_url, external_id, description FROM jobs WHERE id = ?", id,
     );
     if (!current) throw new Error("Job not found.");
+    // The form sends LF even for legacy CRLF adverts. Keep the exact text
+    // used in the assessment hash when the words and line breaks match.
+    if (j.description !== undefined && normaliseLineEndings(j.description) === normaliseLineEndings(current.description)) {
+      delete map.description;
+    } else if (j.description !== undefined) {
+      // Even undoing the edit cannot restore the score without its letter hint.
+      map.cover_letter_requested = map.match_basis = null;
+      // Form submission trims trailing spaces, including those on legacy
+      // rows saved at the limit. Keep their incomplete status across edits.
+      if (j.descriptionTruncated === false && j.description.length < DESCRIPTION_LIMIT && advertWords(j.description) !== advertWords(current.description)) {
+        map.description_truncated = 0;
+      } else if (current.description.length >= DESCRIPTION_LIMIT || j.description.length >= DESCRIPTION_LIMIT) {
+        map.description_truncated = 1;
+      }
+    }
     if (j.title !== undefined || j.company !== undefined) {
       map.fingerprint = fingerprintOf({
         title: j.title ?? current.title,
@@ -566,24 +627,26 @@ export function deleteJob(id: string) {
   run("DELETE FROM jobs WHERE id = ?", id);
 }
 
-export function saveMatch(id: string, match: MatchResult, model: string, coverLetterRequested: boolean, basis: string | null = null) {
-  run(
+type AssessedAdvert = Pick<Job, "id" | "description">;
+
+export function saveMatch({ id, description }: AssessedAdvert, match: MatchResult, model: string, basis: string | null = null) {
+  return run(
     `UPDATE jobs SET match_score = ?, match_verdict = ?, match_json = ?, match_model = ?, matched_at = ?, match_error = NULL,
-       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ?`,
+       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ? AND description = ?`,
     Math.max(0, Math.min(100, Math.round(match.score))),
     match.verdict,
     sealJSON(match, `job.match:${id}`),
     model,
     now(),
-    coverLetterRequested ? 1 : 0,
+    match.coverLetterRequested ? 1 : 0,
     basis,
     now(),
-    id,
-  );
+    id, description,
+  ).changes === 1;
 }
 
-export function saveMatchError(id: string, error: string) {
-  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
+export function saveMatchError({ id, description }: AssessedAdvert, error: string) {
+  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ? AND description = ?", error.slice(0, 500), now(), id, description);
 }
 
 /** Above this probability of a hard blocker, a screened job isn't auto-assessed. */

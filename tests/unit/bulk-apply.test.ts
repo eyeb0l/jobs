@@ -21,7 +21,7 @@ const { bulkBlocker, bulkPackFiles, createBulkBatch, followRevision, getBulkPack
 const { MAX_BULK_JOBS, packCounts, pollDelay } = await import("../../src/lib/bulk-pack");
 const { reviseCv, tailorCv } = await import("../../src/lib/cv/generate");
 const { deleteDocument, getDocument, jobsWithCv, listDocuments, updateDocument } = await import("../../src/lib/documents");
-const { deleteJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
+const { deleteJob, getJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
 const { saveCv, saveProfile } = await import("../../src/lib/profile");
 const { saveConfig, setSecret } = await import("../../src/lib/settings");
 const { cleanupStaleRuns } = await import("../../src/lib/sources");
@@ -675,4 +675,135 @@ test("a pack warns about automatic applications the employer may already have", 
 
 test("status checks slow down while Jobs can't be reached", () => {
   assert.deepEqual([0, 1, 2, 3, 4, 5, 500].map(pollDelay), [1200, 2400, 4800, 9600, 19200, 30000, 30000]);
+});
+
+test("the vacancy and bulk pack follow edits and correct stale letter hints", () => {
+  const job = addJob("Adviser");
+  const batch = createBulkBatch([job]);
+  const check = (expected: boolean) => {
+    assert.equal(!!getJob(job)?.coverLetterRequested, expected);
+    assert.equal(getBulkPack(batch)?.items[0]?.coverLetterRequested, expected);
+  };
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  check(true);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "instructions");
+  updateJobDetails(job, { description: "Do not send a covering letter." });
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  check(false);
+  assert.equal(getJob(job)?.documentWarning, null);
+  const finder = "https://www.nijobfinder.co.uk/job/2500001/adviser/";
+  const company = "https://example.invalid/apply";
+  updateJobDetails(job, { url: finder });
+  assert.match(getJob(job)!.documentWarning!, /NIJobFinder requires a message/);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "instructions");
+  // A listing and the actual application form can be on different sites.
+  for (const [url, applyUrl] of [[finder, company], [company, finder]]) {
+    updateJobDetails(job, { url, applyUrl });
+    const item = getBulkPack(batch)!.items[0]!;
+    assert.equal(item.link, applyUrl);
+    assert.equal(!!getJob(job)!.documentWarning, applyUrl === finder);
+    assert.equal(item.documentCheck, applyUrl === finder ? "instructions" : null);
+  }
+  updateJobDetails(job, { description: "Please send a covering letter." });
+  check(true);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, null);
+  run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
+  updateJobDetails(job, { description: "Apply online." });
+  check(false);
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", job);
+  assert.equal(getJob(job)?.documentPolicy.packets, "review");
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "incomplete");
+});
+
+test("employer screening and ordinary duties leave bulk writing available", async () => {
+  const jobs = ["AI is not used to make hiring decisions.", "Applications are reviewed by people, not AI.",
+    "You must be able to work without assistance.", "You will help other people write CVs.",
+    "We may use artificial intelligence (AI) tools to support parts of the hiring process, such as reviewing applications…",
+  ].map((description, i) => {
+    const id = addJob("Assistant " + i);
+    updateJobDetails(id, { description });
+    return id;
+  });
+  const batch = createBulkBatch(jobs);
+  await runBulkQueue();
+  assert.deepEqual(statuses(batch), jobs.map(() => "ready"));
+});
+
+test("bulk writing and quick exports check current authorship rules, including on a retry", async () => {
+  const normal = addJob("General assistant");
+  const restricted = addJob("Editorial assistant");
+  updateJobDetails(normal, { description: "We develop AI tools and do not expect you to know everything on day one." });
+  const batch = createBulkBatch([normal, restricted]);
+  // The advert changed after selection. A document conflict must not mask the writing rule.
+  const description = "Do not use AI to write your application. No cover letter. Attach a cover letter.";
+  updateJobDetails(restricted, { description });
+  await runBulkQueue();
+  const snapshot = getBulkPack(batch)!;
+  assert.deepEqual(statuses(batch), ["ready", "held"]);
+  assert.equal(calls("cv_tailor"), 1);
+  assert.deepEqual(packCounts(snapshot.items), { total: 2, ready: 1, sendable: 1, toCheck: 1, retryable: 0, finished: 2, applied: 0 });
+  assert.equal((await bulkPackFiles(snapshot, "docx")).length, 1);
+
+  const doc = snapshot.items[0]!.document!;
+  updateJobDetails(normal, { description: "You may use AI for research but must do the writing yourself." });
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  assert.throws(() => markPackApplied(batch, normal, doc.version), /outside help/);
+  updateJobDetails(normal, { description });
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", normal);
+  assert.deepEqual(statuses(batch), ["held", "held"]);
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  const download = packCv(batch, doc.id, doc.version);
+  assert.ok("status" in download && download.status === 409);
+  assert.throws(() => markPackApplied(batch, normal, doc.version), /outside help/);
+  assert.deepEqual(statuses(createBulkBatch([normal], true)), ["held"]);
+  retryBulkBatch(batch);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 1);
+
+  updateJobDetails(restricted, { description: "Please attach a CV." });
+  assert.equal(retryBulkBatch(batch), 1);
+  await runBulkQueue();
+  assert.deepEqual(statuses(batch), ["held", "ready"]);
+  assert.equal(calls("cv_tailor"), 2);
+});
+
+test("an incomplete advert can hide a writing restriction from bulk actions", async () => {
+  const job = addJob("Assistant");
+  const batch = createBulkBatch([job]);
+  await runBulkQueue();
+  const snapshot = getBulkPack(batch)!;
+  const doc = snapshot.items[0]!.document!;
+  run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", job);
+  const fresh = createBulkBatch([job]);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 1);
+  for (const id of [batch, fresh, createBulkBatch([job], true)]) {
+    assert.deepEqual(statuses(id), ["held"]);
+    assert.equal(getBulkPack(id)!.items[0]!.document, null);
+  }
+  assert.deepEqual(await bulkPackFiles(snapshot, "docx"), []);
+  assert.ok("status" in packCv(batch, doc.id, doc.version));
+  assert.throws(() => markPackApplied(batch, job, doc.version), /full advert/);
+  assert.equal(getApplication(job), null);
+
+  updateJobDetails(job, { description: "The full advert. Please attach a CV.", descriptionTruncated: false });
+  assert.equal(retryBulkBatch(fresh), 1);
+  await runBulkQueue();
+  assert.deepEqual(statuses(fresh), ["ready"]);
+});
+
+test("a new restriction while rendering a ZIP cannot release the wrong CV under another name", async () => {
+  const first = addJob("Analyst", "Harbour");
+  const batch = createBulkBatch([first, addJob("Adviser", "Orchard")]);
+  await runBulkQueue();
+  const second = getBulkPack(batch)!.items[1]!.document!;
+  const cv = getDocument(second.id)!.content as TailoredCv;
+  cv.summary.text = "Prepared for Orchard";
+  updateDocument(second.id, cv);
+  const rendering = bulkPackFiles(getBulkPack(batch)!, "docx");
+  updateJobDetails(first, { description: "Do not use AI to write your application." });
+  const files = await rendering;
+  assert.deepEqual(files.map(f => f.name), ["Test-Candidate-CV-Orchard.docx"]);
+  const xml = unzip(files[0]!.data).find(f => f.name === "word/document.xml")!;
+  assert.match(xml.data.toString(), /Prepared for Orchard/);
 });

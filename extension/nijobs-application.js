@@ -74,6 +74,7 @@ export function niJobsApplication(task, step, data) {
   }
   if (path[2] !== "smart-apply" || !sameListing(document.referrer) || url.searchParams.size > 1 ||
       [...url.searchParams].some(([k, v]) => k !== "locale" || !/^en(?:[-_](?:gb|ie))?$/i.test(v))) return fail("mismatch");
+  if (globalThis.__jobsExtraInstructions()) return fail("advert");
   const links = all("main a[href]").filter(a => /^\/job\//i.test(a.pathname) || label(a) === norm(task.title));
   if (links.some(a => !sameListing(a.href))) return fail("mismatch");
   const submitters = find('button,[role=button],input[type=submit],a[href]').filter(el =>
@@ -230,6 +231,7 @@ export function niJobsApplication(task, step, data) {
       buttons.some(b => ![submit, cv?.menu, other?.menu, picker, add].includes(b))) return fail("question");
   const inputs = all("input[type=file]");
   if (!inputs.length || inputs.length > 2 || inputs.some(el => el.form || el.multiple || el.disabled || el.required ||
+      el.matches("[aria-description],[aria-describedby]") ||
       (main.contains(el) && !inCv(el) && !inOther(el)))) return fail("attachment");
   const cvInputs = inputs.filter(inCv);
   const external = inputs.filter(el => !main.contains(el));
@@ -297,7 +299,7 @@ export function niJobsApplication(task, step, data) {
 
   if (step === "edit") {
     if (stage.contact || data.spec.replaceCv !== !!cv || data.spec.field !== spec.field ||
-        data.spec.cv !== format || data.spec.letter !== letter) return fail("mismatch");
+        data.spec.cv !== format || (data.spec.letter ?? null) !== letter) return fail("mismatch");
     stage.contact = data.contact;
     if (!cv) return { spec };
     if (disabled(cv.menu) || cv.menu.getAttribute("aria-expanded") === "true") return fail("saved");

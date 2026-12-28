@@ -1,10 +1,10 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable } from "./ai/client";
-import { extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
+import { checkAdvertText, extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
 import { canonicalJobUrl } from "./job-url";
 import { findByUrl, findDuplicate, insertJob } from "./jobs";
-import { detectsCoverLetterRequest, prescore } from "./matching/heuristic";
+import { prescore } from "./matching/heuristic";
 import { getCv, getProfile } from "./profile";
 import { inferRemote } from "./sources/http";
 import type { NormalisedJob } from "./types";
@@ -29,6 +29,7 @@ export const CaptureSchema = z.object({
   /** Selected text if there was a selection, otherwise the text of the advert's container. */
   text: z.string().max(200_000).optional().default(""),
   selection: z.boolean().optional().default(false),
+  incomplete: z.boolean().optional(),
   /** Shown to you in the extension before saving (and possibly edited). Empty means "work it out". */
   fields: z.object({ title: field, company: field, location: field }).optional().default({ title: "", company: "", location: "" }),
 });
@@ -55,7 +56,7 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
     // The fields shown in the extension come from the page's own heading/top card, so they're given as context.
     const header = [title, [company, location].filter(Boolean).join(", ")].filter(Boolean).join("\n");
     const input = title && !text.startsWith(title) ? `${header}\n\n${text}` : text;
-    const extracted = await extractJobFromText(input.slice(0, 60_000), url);
+    const extracted = await extractJobFromText(input, url, c.selection ? text : undefined);
     job = ld ? { ...extracted, ...filled(ld), description: extracted.description } : extracted;
   }
   if (!job) {
@@ -73,9 +74,11 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
       company: ld?.company ?? null,
       location: ld?.location ?? null,
       remote: ld?.remote ?? inferRemote(jobTitle, description),
-      description: description.slice(0, 60_000),
+      description,
     };
   }
+  if (!c.selection) job = checkAdvertText(job, [text]);
+  if (c.incomplete) job.descriptionTruncated = true;
   return {
     ...job,
     source: "manual",
@@ -100,7 +103,7 @@ export function saveImportedJob(j: NormalisedJob): { id: string; duplicate: bool
     locationOk: true,
     filterReason: null,
     prescore: p.score,
-    coverLetterRequested: detectsCoverLetterRequest(j.description) || null,
+    coverLetterRequested: null,
   });
   return { id, duplicate: false };
 }

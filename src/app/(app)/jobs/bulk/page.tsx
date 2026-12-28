@@ -32,7 +32,7 @@ export default async function BulkPacksPage() {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {pack.active > 0 && <Badge tone="accent">Generating</Badge>}
-                    <Badge tone={pack.ready === total ? "good" : "neutral"}>{pack.ready} of {total} ready</Badge>
+                    <Badge tone={pack.ready === total ? "good" : "neutral"}>{pack.ready} of {total} written</Badge>
                     {missing > 0 && <Badge tone="warn">{missing} not written</Badge>}
                     {pack.applied > 0 && <Badge>{pack.applied} applied</Badge>}
                     <ArrowRight size={16} aria-hidden className="ml-1 text-faint max-sm:hidden" />

@@ -1,3 +1,4 @@
+import { advertNotices } from "./advert.js";
 import { ApiError, call, loadConnection } from "./api.js";
 import { fillForm, scanForm } from "./autofill.js";
 
@@ -51,7 +52,10 @@ async function targetTab() {
 
 async function readPage(t) {
   try {
-    const [res] = await chrome.scripting.executeScript({ target: { tabId: t.id }, files: ["capture.js"] });
+    const [page] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: advertNotices });
+    if (!page?.documentId || page.frameId !== 0) return null;
+    const target = { tabId: t.id, documentIds: [page.documentId] };
+    const [res] = await chrome.scripting.executeScript({ target, files: ["capture.js"] });
     return res?.result ?? null;
   } catch {
     return null;
@@ -178,10 +182,10 @@ $("view-form").addEventListener("submit", async (e) => {
   show("loading");
   $("loading-text").textContent = capture.source === "structured" ? "Saving…" : "Reading the advert and saving…";
   try {
-    const { jsonLd, pageTitle, selection, text, url } = capture;
+    const { jsonLd, pageTitle, selection, text, url, incomplete } = capture;
     const job = await call(connection, "/api/extension/capture", {
       method: "POST",
-      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields }),
+      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields, incomplete }),
     });
     $("saved-text").textContent = job.duplicate ? "This job was already in Jobs." : "Saved to Jobs.";
     $("saved-title").textContent = job.title;

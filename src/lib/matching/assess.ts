@@ -5,7 +5,8 @@ import { sha256 } from "../crypto";
 import { getJob, saveMatch, saveMatchError, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
 import type { Cv, NormalisedJob, Profile } from "../types";
-import { detectsCoverLetterRequest, prescore } from "./heuristic";
+import { advertDocuments } from "./documents";
+import { prescore } from "./heuristic";
 import { MatchSchema, type MatchResult } from "./schema";
 
 function verdictFor(score: number): MatchResult["verdict"] {
@@ -24,7 +25,6 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
   if (!aiAvailable("job_match")) return { ok: false, error: "No API key for the job-matching model. Add one in Settings." };
   const profile = getProfile();
   const { cv } = getCv();
-  const heuristicCL = detectsCoverLetterRequest(job.description);
 
   try {
     const { data, model } = await generateStructured({
@@ -53,16 +53,18 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
           locationNote: job.location ?? "Location not stated",
           seniorityFit: "match",
           salaryNote: null,
-          coverLetterRequested: heuristicCL,
+          coverLetterRequested: advertDocuments(job.description).requested,
           applicationNotes: null,
         };
       },
     });
-    saveMatch(jobId, data, model, data.coverLetterRequested || heuristicCL, matchBasis(job, profile, cv));
+    if (!saveMatch(job, data, model, matchBasis(job, profile, cv))) {
+      return { ok: false, error: "The advert changed during assessment. Reassess the updated advert." };
+    }
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    saveMatchError(jobId, msg);
+    saveMatchError(job, msg);
     return { ok: false, error: msg };
   }
 }

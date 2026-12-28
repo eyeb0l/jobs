@@ -162,6 +162,39 @@ The employer, role, places, hours and contract types must be compatible as above
 
 **Additional questions.** Up to two unambiguous Yes/No prompts in the additional questions section can use the profile's UK work eligibility, visa sponsorship and full driving licence choices. The extension sends only the recognised keys to Jobs. Unknown or negated questions, missing facts, declarations, conflicting selections and controls without a readable checked state require review. The extension verifies the pre-filled contact fields and the selected answers again before submission.
 
+**Advert instructions.** Jobs reads the saved text again when showing a vacancy, building a bulk pack or checking the queue. New imports leave the assessment flag unset. A model flag can prompt a human check, but cannot grant permission to send anything. Changing the advert text invalidates the assessment for auto-apply and clears its letter flag, even after undo. An assessment can only save against the description it read. Older flags can include bare mentions, so an explicit refusal in the text takes precedence.
+
+Extension 1.5.3 checks for `advertChecks: 2` on the status response before requesting a job. The app checks the same value on requests, while still allowing older clients to stop attempts and report receipts. On the listing page, the visible description must match the saved advert and any structured description. Whitespace and list bullets separate words. The URL importer and extension share `advertNotices` in `extension/advert.js`. The importer supplies text blocks. Chrome installs the same function in the isolated world of the inspected document and checks the live text again at each step, including on Smart Apply. A notice outside the verified description can only stop automation. It cannot authorise a different attachment. The check reads form labels separately and tries both joined and spaced readings of inline text, since markup can split a single word or separate two words.
+
+A native NIJobs form also checks the visible vacancy, labels and accessible field guidance. The letter requirement, format and field names must survive editing, validation and the final click. A disabled fieldset can exclude an attachment even if its input still contains the right file.
+
+Both workers attach a CV. `matching/advert-clauses.ts` recognises document names and constraints such as a separate application form. `matching/document-instructions.ts` matches the action to its object. Rejecting applications **without** a letter requires one. Rejecting those **with** a letter rules it out. `matching/documents.ts` combines the evidence across the advert, preserves the source passages for display and checks the result against the form. A later invitation cannot cancel an earlier restriction.
+
+| Advert permits | No letter field | Optional field | Required field |
+| --- | --- | --- | --- |
+| CV only | CV | CV | Review |
+| CV with letter | Review | Both | Both |
+| Either | CV | CV | Both |
+| Neither or unclear | Review | Review | Review |
+
+Recognised conflicts, separate delivery or formatting instructions, unsupported documents, requests for specific answers and unresolved references require review. A supporting statement can be worth preparing manually even when the employer prohibits a letter. The tracker keeps an explicit refusal separate from the primary warning, so it skips that letter when inferring what was sent. Explicit choices and previously recorded submissions take precedence.
+
+For an unclear instruction, auto-apply stops. A rule for internal candidates can leave a separate letter request for external applicants. If the wording supports that reading, Jobs keeps the prompt from the assessment. The prompt cannot authorise an attachment.
+
+The tracker looks for a direct ban before leaving a draft out of the inferred record. “Many applicants do not include a letter” describes behaviour. When an employer asks for a separate upload, a restriction on what goes inside the CV applies to that file alone. A long sentence or a board joining paragraphs without punctuation can still lead the tracker to include or omit a letter incorrectly. Check **Submitted documents** on the job before recording what you sent.
+
+“Nothing else” closes the list immediately before it. After a request for just a CV, it rules out a letter. After a request for both documents, the letter remains part of the list. If the next sentence limits the rule to a group of applicants, Jobs leaves the decision to you.
+
+A signature, a declaration or a separate proposal requires a person. If the proposal has a length limit, the job shows both instructions. Only a letter or supporting statement should trigger the letter prompt. Permission to use tools solely for spelling or grammar still restricts who can draft the application.
+
+The actor and timing matter. A panel converting files after receipt imposes no format requirement on the applicant. A question reserved for interview needs no written answer today. Jobs only makes those exceptions when it recognises the action and its scope. A job duty and an instruction to applicants can share a line, so a heading or a sentence beginning “You will” cannot exempt the rest of the text.
+
+An authorship restriction or an incomplete advert also holds bulk drafting, quick downloads and **Mark as applied**. Jobs checks again after rendering a file or ZIP. A person can still review the instructions and work on the individual job. The recogniser covers a subset of English. Incidental mentions can stop a valid application and unfamiliar instructions can go undetected.
+
+**Completeness.** Pasted and selected text survives metadata extraction. Extraction from an unstructured page sees at most 50,000 characters and marks a clipped result incomplete. Visible authorship restrictions missing from structured data, known excerpts, mismatched board descriptions and text at the 60,000-character storage limit require review, even on older rows without a truncation flag. To clear that warning, replace the incomplete text and confirm it is complete. A separate 40,000-character prompt limit applies to assessment and drafting. Longer descriptions cannot qualify for auto-apply even if storage preserved every word.
+
+The warning on the vacancy and in the pack follows the application link when it differs from the listing URL. NIJobFinder requires a message. NIJobs checks the actual control. A live attempt binds the inspected packet to the advert and profile when writing starts. This includes letters required only by the form. A check-only attempt retains its original identity to avoid repeat checks. Jobs checks it again on resume, before editing or sharing files and before granting a click. An unfinished attempt from the previous policy needs a fresh check. An uncertain submission remains uncertain.
+
 **Documents.** Only a supported inspection in automatic mode starts the shared tailoring, letter and verification tasks, always at standard speed (see [Fast mode](#fast-mode)). Each draft set started counts towards the daily limit, including held drafts. Days use Europe/London time. The usual monthly AI budget applies to each call and a single call may cross that budget. Missing or duplicated verdicts, errors and flags block automatic hand-off. The extension can resume a ready packet after a delay, but only one worker may begin editing.
 
 If the browser loses access to a site, the next poll for another active site holds the inaccessible ready draft for review and lets the queue continue. A one-off check of a single site preserves ready work on any other site the browser can still access.

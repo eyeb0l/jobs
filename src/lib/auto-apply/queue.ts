@@ -9,8 +9,9 @@ import { getDocument, type DocumentRecord } from "../documents";
 import { directListing, listingSite, type ApplySite } from "../job-url";
 import { AutoApplySchema, getConfig, saveConfig, type AutoApplyRule } from "../settings";
 import { storeSubmission, submittedCopy, type SubmittedDocument } from "../submissions";
-import { ukDayStart } from "../text";
-import { advertNeedsLetter, candidateFor, candidates, inputs, setupIssue } from "./eligibility";
+import { advertWords, ukDayStart } from "../text";
+import { chooseDocuments, type LetterField } from "../matching/documents";
+import { candidateFor, candidates, inputs, setupIssue } from "./eligibility";
 
 export const states = {
   checking: "Checking form", checked: "Direct form found", deferred: "Form not opened", writing: "Writing documents", ready: "Documents ready",
@@ -127,6 +128,10 @@ export function forReview(id: string, reason: string) {
   run(`UPDATE auto_apply_attempts SET state = 'review', reason = ?, updated_at = ? WHERE id = ? AND state IN ${beforeSend}`, reason, now(), id);
 }
 
+// Check-only attempts keep the vacancy basis, so a dry run can skip a checked
+// listing. A live draft must also match the packet agreed at form inspection.
+const preparedBasis = (basis: string, letter: boolean) => sha256(JSON.stringify([basis, letter]));
+
 /** Revalidate after each asynchronous operation and immediately before sharing
  * documents or granting the single submit click. Caller holds BEGIN IMMEDIATE. */
 export function activeAttempt(browser: string, id: string, expected: State) {
@@ -141,17 +146,22 @@ export function activeAttempt(browser: string, id: string, expected: State) {
   const c = candidateFor(a.job_id, context);
   const issue = setupIssue(context);
   if (a.rule !== rule.revision || browser !== rule.browserId || !c || !rule.sites.includes(c.site) ||
-      c.listing !== a.listing || c.basis !== a.basis || c.reason || issue) {
+      c.listing !== a.listing || c.reason || issue) {
     forReview(id, issue ?? c?.reason ?? changed);
+    return null;
+  }
+  const basis = expected === "checking" ? c.basis : preparedBasis(c.basis, !!a.letter);
+  if (basis !== a.basis) {
+    forReview(id, changed);
     return null;
   }
   return { a, candidate: c, rule };
 }
 
-function task(a: Pick<Attempt, "id" | "state">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
+function task(a: Pick<Attempt, "id" | "state" | "letter">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
   return { id: a.id, ready: a.state === "ready", mode: rule.mode, site: c.site, listing: c.listing, url: c.url,
-    letterRequested: advertNeedsLetter(c.job),
-    title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]/g, "")) };
+    letterRequested: !!a.letter,
+    title: c.job.title, company: c.job.company, descriptionHash: sha256(advertWords(c.job.description)) };
 }
 
 /** A successful dry check is not an application. Live mode will always inspect
@@ -198,15 +208,14 @@ export function nextTask(browser: string, sites?: ApplySite[], requestedSite?: A
       if (c.previous) run("UPDATE auto_apply_attempts SET state = 'archived' WHERE listing = ? AND state IN ('checked','deferred')", c.listing);
       const id = newId();
       const ts = now();
+      const letter = c.documents.packets === "both" ? 1 : 0;
       run(`INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, letter, started_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)`, id, c.job.id, c.listing, browser, rule.revision, c.basis, advertNeedsLetter(c.job) ? 1 : 0, ts, ts);
-      return { task: task({ id, state: "checking" }, c, rule) };
+        VALUES (?, ?, ?, ?, ?, ?, 'checking', ?, ?, ?)`, id, c.job.id, c.listing, browser, rule.revision, c.basis, letter, ts, ts);
+      return { task: task({ id, state: "checking", letter }, c, rule) };
     }
     return { message: "No eligible saved jobs waiting." };
   });
 }
-
-export type LetterField = "absent" | "optional" | "required";
 
 /** Opening the signed-in form can save an incomplete application on NIJobs.
  * Check mode must stay on the advert. A later send always starts a new check. */
@@ -246,16 +255,17 @@ export function formChecked(browser: string, id: string, field: LetterField, rep
   return tx(() => {
     const valid = activeAttempt(browser, id, "checking");
     if (!valid) return null;
-    const { a, rule } = valid;
+    const { rule } = valid;
     if (valid.candidate.site === "NIJobFinder" && (field !== "required" || replaceCv)) {
       forReview(id, "NIJobFinder needs a guest form with an empty CV upload and a required cover message.");
       return "review";
     }
-    const letter = !!a.letter || field === "required";
-    if (letter && field === "absent") {
-      forReview(id, "The advert requests a letter but there is no supported field for it.");
+    const packet = chooseDocuments(valid.candidate.documents, field);
+    if (packet === "review") {
+      forReview(id, "The form and the advert disagree about the cover letter.");
       return "review";
     }
+    const letter = packet === "both";
     const writing = rule.mode === "send";
     if (writing && valid.candidate.site === "NIJobFinder" && !/\S\s+\S/.test(getProfile().fullName)) {
       forReview(id, "NIJobFinder requires both a first and last name. Check your profile before trying again.");
@@ -267,13 +277,15 @@ export function formChecked(browser: string, id: string, field: LetterField, rep
     }
     const state = writing ? "writing" : "checked";
     const reason = !writing && replaceCv ? "A CV is preselected. Automatic mode will need to replace it on this form." : null;
-    run("UPDATE auto_apply_attempts SET state = ?, letter = ?, reason = ?, writing_at = ?, updated_at = ? WHERE id = ?",
-      state, letter ? 1 : 0, reason, writing ? now() : null, now(), id);
+    run("UPDATE auto_apply_attempts SET state = ?, letter = ?, basis = ?, reason = ?, writing_at = ?, updated_at = ? WHERE id = ?",
+      state, letter ? 1 : 0, writing ? preparedBasis(valid.candidate.basis, letter) : valid.candidate.basis,
+      reason, writing ? now() : null, now(), id);
     return state;
   });
 }
 
 export function documentsFor(a: Attempt) {
+  if (!a.letter && a.letter_id) return null;
   const cv = a.cv_id && getDocument(a.cv_id);
   const letter = a.letter_id && getDocument(a.letter_id);
   if (!cv || cv.jobId !== a.job_id || cv.kind !== "cv" || (a.letter && (!letter || letter.jobId !== a.job_id || letter.kind !== "cover_letter"))) return null;
@@ -288,8 +300,7 @@ export function beginEditing(browser: string, id: string, field: LetterField) {
   return tx(() => {
     const valid = activeAttempt(browser, id, "ready");
     if (!valid || valid.rule.mode !== "send") return null;
-    const needsLetter = field === "required" || advertNeedsLetter(valid.candidate.job);
-    if (needsLetter !== !!valid.a.letter || (needsLetter && field === "absent") ||
+    if (chooseDocuments(valid.candidate.documents, field) !== (valid.a.letter ? "both" : "cv") ||
         (valid.candidate.site === "NIJobFinder" && field !== "required")) {
       forReview(id, "The cover letter requirements changed after the documents were prepared.");
       return null;
@@ -363,7 +374,7 @@ export const stopReasons = {
   open: "Apply may immediately send the saved CV. Jobs couldn’t find a separate form or a verified upload control.",
   destination: "The form has no clear, single NIJobs submission step.",
   saved: "Couldn’t safely replace the preselected attachment on this application. Check the CV and letter on NIJobs.",
-  advert: "The live advert differs from the saved text. Update the job and reassess it.",
+  advert: "Couldn’t match the full visible advert to the saved text. Check the original before applying.",
   question: "The form has extra questions, choices or declarations for you.",
   answers: "Check the Yes/No answers on NIJobs and your profile. Jobs couldn’t verify a match.",
   deletion: "Replacing the attached CV requires Delete on NIJobs. Allow replacement in Auto-apply settings or finish it yourself.",

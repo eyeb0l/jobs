@@ -1,4 +1,5 @@
 import type { ApplySite } from "./job-url";
+import type { documentCheck } from "./jobs";
 import type { ApplicationStatus } from "./types";
 
 /** Client-safe shape of a bulk-apply pack, shared by the page, the status API and the server code. */
@@ -15,6 +16,7 @@ export interface BulkItem {
   scoreEstimated: boolean;
   closingDate: string | null;
   coverLetterRequested: boolean;
+  documentCheck: ReturnType<typeof documentCheck>;
   /** Where to apply, or the advert if no separate application link is known. */
   link: string | null;
   applicationStatus: ApplicationStatus | null;
@@ -24,7 +26,8 @@ export interface BulkItem {
   submissionRecorded: boolean;
   /** An automatic application the employer has, or may have, received, unless it is already tracked as applied. */
   autoApply: { site: ApplySite; label: string; message: string } | null;
-  status: BulkItemStatus;
+  /** A current writing restriction overrides a previously ready CV, including in an old pack. */
+  status: BulkItemStatus | "held";
   error: string | null;
   document: {
     id: string;
@@ -63,8 +66,9 @@ export function packCounts(items: BulkItem[]) {
   const ready = count(i => i.status === "ready");
   const sendable = count(readyToSend);
   const retryable = count(canRetry);
+  const held = count(i => i.status === "held");
   return {
-    total: items.length, ready, sendable, toCheck: ready - sendable, retryable, finished: ready + retryable,
+    total: items.length, ready, sendable, toCheck: ready - sendable + held, retryable, finished: ready + retryable + held,
     applied: count(i => i.applied),
   };
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectsCoverLetterRequest, prescore } from "../../src/lib/matching/heuristic";
+import { advertDocuments } from "../../src/lib/matching/documents";
+import { prescore } from "../../src/lib/matching/heuristic";
 import { CvSchema, emptyProfile, type NormalisedJob } from "../../src/lib/types";
 
 const cv = CvSchema.parse({ skills: ["SQL", "Power BI", "Excel", "Python"].map((name, i) => ({ id: `s${i}`, name, category: "" })) });
@@ -32,7 +33,7 @@ test("exclude keywords are the user's choice", () => {
 });
 
 test("cover letter detection", () => {
-  assert.ok(detectsCoverLetterRequest("Please send your CV and a covering letter to…"));
-  assert.ok(detectsCoverLetterRequest("Applicants must submit a supporting statement."));
-  assert.ok(!detectsCoverLetterRequest("Apply with your CV."));
+  assert.ok(advertDocuments("Please send your CV and a covering letter to…").requested);
+  assert.ok(advertDocuments("Applicants must submit a supporting statement.").requested);
+  assert.ok(!advertDocuments("Apply with your CV.").requested);
 });

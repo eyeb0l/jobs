@@ -29,6 +29,18 @@ API keys are entered in the app (Settings) and stored encrypted. `OPENAI_API_KEY
 
 ## Deploy or update
 
+### Updating auto-apply with extension 1.5.3
+
+If auto-apply is in use, stop new work before updating either component. Let any authorised click finish and reconcile uncertain submissions against the board or receipt before retrying. **Stop checks** in extension options also removes site access. Stopping cannot recall an upload or a click already authorised.
+
+After the app update, download the extension from **Settings → Browser extension**, replace the unpacked files and reload it in Chrome. Check the version on the extension card. For a previously enabled browser, select **Check forms only** in Jobs before restarting site checks. Verify **Recent activity** and compare any review warnings with the original advert. Leave automatic sending off until separately authorised.
+
+During the check, compare the visible description with the saved text on each board. A heading or table can make two copies differ, but so can a missing application instruction. If the saved text is complete and the warning persists, check the original and apply manually. Do not change the wording just to clear the warning.
+
+The new app and worker pause when paired with an older counterpart. If both are rolled back, the earlier rules apply again, including to previously saved adverts. Keep checks stopped during rollback. No database migration enforces the new restrictions on an old app.
+
+### Release the app
+
 PDF exports require the matching Playwright Chromium headless shell and its system libraries. After a restore or Playwright upgrade, install the locked dependencies with `pnpm install --frozen-lockfile`, then run `PLAYWRIGHT_SKIP_BROWSER_GC=1 pnpm exec playwright install --only-shell chromium` as the service account with its default browser cache. Use that variable for other Playwright installs sharing this cache too. Garbage collection can remove the browser needed by an active or rollback release. The release runs a synthetic CV through the PDF exporter before it changes the unit. An unavailable browser stops the release while the old service is still in place.
 
 ```sh

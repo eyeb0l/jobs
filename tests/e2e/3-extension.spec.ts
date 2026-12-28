@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import fs from "node:fs";
+import { advertNotices } from "../../extension/advert.js";
 import { launchExtension } from "./fixtures/extension";
 import type { Capture } from "../../src/lib/capture";
 import { expect, login, shot, test, watch } from "./helpers";
@@ -41,7 +42,10 @@ const EMBED_PAGE = `<!doctype html><html><head><title>Apply | Acme Careers</titl
 <iframe src="https://forms.ats.test/acme/123" width="600" height="400" title="Application form"></iframe></body></html>`;
 const APPLY_PAGE = fs.readFileSync(new URL("./fixtures/application-form.html", import.meta.url), "utf8");
 const CAPTURE_SCRIPT = fs.readFileSync(new URL("../../extension/capture.js", import.meta.url), "utf8");
-const capturePage = (page: Page) => page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
+async function capturePage(page: Page) {
+  await page.evaluate(advertNotices);
+  return page.evaluate<Capture & { source: string }>(CAPTURE_SCRIPT);
+}
 
 async function select(page: Page, selector: string) {
   await page.locator(selector).evaluate((el) => {
@@ -63,6 +67,37 @@ async function selectAdvertText(page: Page) {
     getSelection()!.addRange(range);
   });
 }
+
+test("board capture catches instructions outside the job description", async ({ page }) => {
+  for (const host of ["www.nijobs.com", "www.nijobfinder.co.uk"]) {
+    const url = "https://" + host + "/job/9876543";
+    await page.route(url, route => route.fulfill({ contentType: "text/html",
+      body: '<section id="job-description"><div class="mds-prose">' + ADVERT + '</div></section>' }));
+    await page.goto(url);
+    expect((await capturePage(page)).incomplete).toBe(false);
+    await page.locator("section").evaluate(el => el.insertAdjacentHTML("afterend",
+      "<footer>If you have any questions, please contact us.</footer><a href='#apply'>Apply now</a>"));
+    expect((await capturePage(page)).incomplete).toBe(false);
+    await page.reload();
+    for (const html of [
+      "<footer>Please quote the job reference on your CV.</footer>",
+      "<dl><dt>Cover letter?</dt><dd>Required</dd></dl>", "<dl><dt>Can I use AI?</dt><dd>No.</dd></dl>",
+      "<dl><dt>CV?</dt><dd>Not accepted.</dd></dl>", "<dl><dt>Email subject</dt><dd>Job reference 123456</dd></dl>",
+      "<p><strong>How to apply for this role?</strong></p><p>Use our own form.</p>",
+      "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
+      "<p>Do not</p><p>use</p><p>AI.</p>", "<p>Resist the temptation to get a bot to draft it.</p>",
+      "<span style='display:block'>Do not use</span><span style='display:block'>AI</span>",
+      "<p>Do not use<br><em>AI</em></p>", "<p>Please do not use A.<br>I.</p>",
+      "<aside><p>How to</p><p>apply</p><p>Arrange a meeting with HR.</p></aside>",
+      "<label for='notice'>Do not use AI.</label><input id='notice'>",
+      "<div>Please do not use Chat<em>GPT</em>.</div>",
+    ]) {
+      await page.locator("section").evaluate((el, content) => el.insertAdjacentHTML("afterend", content), html);
+      expect((await capturePage(page)).incomplete, html).toBe(true);
+      await page.reload();
+    }
+  }
+});
 
 test("selection identity comes only from highlighted elements", async ({ page }) => {
   await page.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));

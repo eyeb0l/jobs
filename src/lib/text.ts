@@ -1,3 +1,8 @@
+/** Match the extension's comparison without joining adjacent words. */
+export function advertWords(text: string) {
+  return text.toLowerCase().replace(/[\s•]+/g, " ").trim();
+}
+
 const ENTITIES: Record<string, string> = {
   amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", pound: "£", euro: "€", ndash: "–", mdash: "—",
   hellip: "…", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", bull: "•", middot: "·", copy: "©", reg: "®", trade: "™",
@@ -14,7 +19,7 @@ export function decodeEntities(s: string): string {
 }
 
 /** Convert HTML to readable plain text, keeping paragraphs and list structure. */
-export function htmlToText(html: string | null | undefined): string {
+export function htmlToText(html: string | null | undefined, inlineSeparator: "" | " " = ""): string {
   if (!html) return "";
   let s = html;
   // Some APIs (Greenhouse) return entity-escaped HTML.
@@ -26,7 +31,7 @@ export function htmlToText(html: string | null | undefined): string {
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|section|article|h[1-6]|ul|ol|tr|table|header|footer|blockquote)>/gi, "\n")
     .replace(/<(p|div|section|article|h[1-6]|ul|ol|tr|table|header|footer|blockquote)[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, "");
+    .replace(/<[^>]+>/g, inlineSeparator);
   s = decodeEntities(s)
     .replace(/\r/g, "")
     .replace(/[ \t ]+/g, " ")

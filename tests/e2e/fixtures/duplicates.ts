@@ -35,9 +35,9 @@ if (command === "seed") {
   ids.snippet = add("adzuna", "Operations Analyst - Belfast (Hybrid)", "Harbour Mills Northern Ireland Ltd", FULL, { ...snippet(FULL), location: "Belfast, County Antrim" }, "new", 71);
   ids.reed = add("reed", "Operations Analyst", "The Harbour Mills Group", FULL, {}, "saved");
   ids.assessed = add("greenhouse", "Operations Analyst (Ref: OPS-114)", "Harbour Mills", FULL);
-  saveMatch(ids.assessed, { score: 82, verdict: "strong", headline: "Your reporting work fits this role.", strengths: [], gaps: [], hardBlockers: [],
+  saveMatch({ id: ids.assessed, description: FULL }, { score: 82, verdict: "strong", headline: "Your reporting work fits this role.", strengths: [], gaps: [], hardBlockers: [],
     requirementsListed: 5, requirementsEvidenced: 4, locationFit: "good", locationNote: "Belfast", seniorityFit: "match", salaryNote: null,
-    coverLetterRequested: false, applicationNotes: null }, "mock", false);
+    coverLetterRequested: false, applicationNotes: null }, "mock");
   // A separate vacancy: the same title and employer in another city.
   ids.derry = add("reed", "Operations Analyst", "Harbour Mills", FULL, { location: "Derry" });
   ids.tracked = add("adzuna", "Payroll Officer", "Lough Logistics", PAYROLL, snippet(PAYROLL));

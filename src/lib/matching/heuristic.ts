@@ -1,13 +1,6 @@
 import { tokens } from "../text";
 import type { Cv, NormalisedJob, Profile } from "../types";
 
-export const COVER_LETTER_MENTION = /\b(?:cover(?:ing)?\s+letter|letter of application|(?:supporting|personal) statement|motivation(?:al)? letter|statement of (?:interest|suitability))\b/i;
-
-/** True when the advert appears to ask for a cover letter or supporting statement. */
-export function detectsCoverLetterRequest(description: string): boolean {
-  return COVER_LETTER_MENTION.test(description);
-}
-
 const TITLE_NOISE = new Set(["senior", "junior", "lead", "principal", "staff", "head", "mid", "level", "i", "ii", "iii", "iv", "graduate", "trainee", "associate", "remote", "hybrid", "uk", "ni", "belfast", "x", "f", "m"]);
 
 function titleTokens(s: string): Set<string> {

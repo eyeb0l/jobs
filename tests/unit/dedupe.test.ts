@@ -409,7 +409,7 @@ test("pasted adverts without a link are matched, but recruiter calls stay separa
 
 test("a match returns the stored job without changing its assessment, triage or history", () => {
   const id = add({}, "saved");
-  saveMatch(id, { score: 91, verdict: "excellent" } as never, "mock", false, "basis");
+  saveMatch(getJob(id)!, { score: 91, verdict: "excellent" } as never, "mock", "basis");
   setStatus(id, "applied");
   const read = () => JSON.stringify([get("SELECT * FROM jobs WHERE id = ?", id), getApplication(id)]);
   const before = read();
@@ -432,7 +432,7 @@ test("groups suggest the copy with your work, then the fullest and best assessed
   const best = () => { const [g] = duplicateGroups(); return [g!.keep.id, g!.reason]; };
   assert.deepEqual(best(), [full, "Has the full advert"]);
   const assessed = add({ source: "greenhouse", externalId: "3" });
-  saveMatch(assessed, { score: 40, verdict: "long_shot" } as never, "mock", false);
+  saveMatch(getJob(assessed)!, { score: 40, verdict: "long_shot" } as never, "mock");
   assert.deepEqual(best(), [assessed, "Fit has been assessed"]);
   createDocument(snippet, masterCv(emptyCv(), emptyProfile()), null);
   assert.deepEqual(best(), [snippet, "Has documents you’ve drafted"]);

@@ -71,17 +71,19 @@ export async function niJobFinderStep(task, step, data) {
   // Match the rendered advert as well as the structured one used by capture.
   const descriptions = find("#job-description .mds-prose");
   if (descriptions.length !== 1 || typeof post.description !== "string") return fail("advert");
-  const compact = s => s.toLowerCase().replace(/[\s•]/g, "");
+  const compact = s => normal(s.replace(/•/g, " "));
   const text = compact(descriptions[0].innerText);
   // jobFromJsonLd decodes entities before htmlToText strips the markup.
   // Keep literal tags as text during that first pass, including mixed HTML.
   const decode = s => plain(s.replaceAll("<", "&lt;"));
   let html = decode(post.description);
   if (/&lt;\/?[a-z]/i.test(html) && !/<\/?[a-z]/i.test(html)) html = decode(html);
-  if (!text || compact(plain(html)) !== text) return fail("advert");
+  // textContent otherwise joins adjacent paragraphs into a single word.
+  const separated = html.replace(/<\/?(?:p|li|br|div|section|article|h[1-6]|ul|ol|tr|table|header|footer|blockquote)\b[^>]*>/gi, " ");
+  if (!text || compact(plain(separated)) !== text) return fail("advert");
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash ||
-      compact(descriptions[0].innerText) !== text || !sameListing(location.href)) return fail("advert");
+      !descriptions[0].isConnected || compact(descriptions[0].innerText) !== text || !sameListing(location.href)) return fail("advert");
 
   const anchors = [...document.querySelectorAll('[data-hook="apply-button"]')];
   if (!anchors.length || anchors.some(el => !el.matches('a[href="#application-form"]') ||
@@ -154,6 +156,17 @@ export async function niJobFinderStep(task, step, data) {
       (post.identifier?.value && inputs.get("jobReference")?.value !== String(post.identifier.value))) return fail("mismatch");
   const cv = inputs.get("cv");
   const letter = inputs.get("coverLetter");
+  for (const field of [cv, letter]) {
+    const labels = [field.ariaLabel, field.placeholder, field.title];
+    if (field.hasAttribute("aria-labelledby")) {
+      const nodes = field.getAttribute("aria-labelledby").trim().split(/\s+/).map(id => document.getElementById(id));
+      if (nodes.some(node => !node?.textContent.trim())) return fail("question");
+      labels.push(nodes.map(node => node.textContent).join(" "));
+    }
+    if (labels.some(s => s && normal(s).replace(/\s*(?:required|\*)$/, "") !== fields[field.name][1])) return fail("question");
+  }
+  if (letter.matches("[aria-description],[aria-describedby]") || cv.hasAttribute("aria-description") ||
+      (cv.hasAttribute("aria-describedby") && cv.getAttribute("aria-describedby") !== "cv-help-text")) return fail("question");
   const formats = cv.accept.toLowerCase().split(",").map(s => s.trim());
   const format = formats.includes(".pdf") ? "pdf" : formats.includes(".docx") ? "docx" : null;
   if (cv.multiple || !format || !/no larger than 1\s*mb\b/i.test(form.querySelector("#cv-help-text")?.innerText || "")) return fail("attachment");
@@ -184,6 +197,7 @@ export async function niJobFinderStep(task, step, data) {
   if (normal(section.innerText).replace("drag and drop choose a file", "choose a file") !== expectedText ||
       links.length !== agreement.length || agreement.some(([label, path], i) =>
         normal(links[i].innerText) !== label || links[i].href !== origin + path)) return fail("question");
+  if (globalThis.__jobsExtraInstructions([...descriptions, section])) return fail("advert");
   if (step === "inspect") return { spec };
   if (task.mode !== "send" || document.hasFocus() || globalThis.__jobsFinderSent) return fail("interrupted");
 

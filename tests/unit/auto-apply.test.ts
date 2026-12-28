@@ -24,9 +24,10 @@ const { canonicalJobUrl, directListing, niJobsListing } = await import("../../sr
 const { jobFromJsonLd } = await import("../../src/lib/import");
 const { assessJob } = await import("../../src/lib/matching/assess");
 const { getDocument, listDocuments, updateDocument, deleteDocument } = await import("../../src/lib/documents");
-const { candidateFor, inputs, advertNeedsLetter } = await import("../../src/lib/auto-apply/eligibility");
+const { advertDocuments } = await import("../../src/lib/matching/documents");
+const { candidateFor, inputs } = await import("../../src/lib/auto-apply/eligibility");
 const { submissionHistory } = await import("../../src/lib/auto-apply/duplicates");
-const { applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
+const { documentHash, applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
 const { collectDocuments, prepareDocuments } = await import("../../src/lib/auto-apply/documents");
 
 const browser = createApiToken("Home", { autofill: true }).id;
@@ -151,7 +152,7 @@ test("both boards share a fit-ordered queue, constrained by the browser's site p
   const low = await save("https://www.nijobs.com/job/2061049");
   for (const [id, score] of [[high, 95], [low, 90]] as const) {
     const j = getJob(id)!;
-    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+    saveMatch(j, { ...j.match!, score }, j.matchModel!, j.matchBasis);
   }
   configure("check", { sites: ["NIJobs", "NIJobFinder"] });
   run("UPDATE jobs SET apply_url = ? WHERE id = ?", getJob(low)!.url, high);
@@ -679,7 +680,7 @@ test("strict full fit, fresh evidence and preference filters, never estimated or
   configure("check", { above: 50 });
   run("UPDATE jobs SET match_json = NULL, screen_score = 100 WHERE id = ?", id);
   assert.match(why()!, /full fit/);
-  saveMatch(id, { ...original.match!, hardBlockers: ["Licence"] }, "mock", false, original.matchBasis!);
+  saveMatch(original, { ...original.match!, hardBlockers: ["Licence"] }, "mock", original.matchBasis);
   assert.match(why()!, /blocker/);
   assert.ok((await assessJob(id)).ok);
   run("UPDATE jobs SET screen_review_only = 1");
@@ -960,8 +961,145 @@ test("a preselected CV is left alone after a stale check, revoked permission, ch
   assert.equal(getApplication(jobId), null);
 });
 
+test("editing a saved job preserves the assessed text when only line endings differ", async () => {
+  const original = advert + "\r\nApply online.";
+  const id = await save(url, original);
+  const job = getJob(id)!;
+  assert.ok(job.matchBasis);
+  const description = original.replace("\r\n", "\n");
+  updateJobDetails(id, { description });
+  assert.equal(getJob(id)!.description, original);
+  assert.equal(candidateFor(id, inputs())!.blocked, null);
+  saveMatch(job, { ...job.match!, coverLetterRequested: true }, "mock", job.matchBasis);
+  updateJobDetails(id, { salaryText: "£32,000", description });
+  assert.equal(getJob(id)!.coverLetterRequested, true);
+  assert.match(candidateFor(id, inputs())!.blocked!, /Reassess/);
+});
+
+test("restoring the advert cannot clear an assessment warning and reuse its score", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  for (const board of [url, finder]) {
+    const id = await save(board);
+    const job = getJob(id)!;
+    saveMatch(job, { ...job.match!, coverLetterRequested: true }, "mock", job.matchBasis);
+    assert.match(candidateFor(id, inputs())!.blocked!, /possible letter/);
+    updateJobDetails(id, { description: advert + " More detail." });
+    updateJobDetails(id, { description: advert });
+    assert.match(candidateFor(id, inputs())!.blocked!, /Reassess/);
+  }
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+});
+
+test("an assessment finishing after an edit cannot restore the old letter request", async () => {
+  const id = await save(url, advert + " Attach a covering letter.");
+  const pending = assessJob(id);
+  updateJobDetails(id, { description: advert });
+  assert.equal((await pending).ok, false);
+  assert.equal(getJob(id)!.documentPolicy.packets, "either");
+  assert.equal(getJob(id)!.matchBasis, null);
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())!.blocked, null);
+});
+
+test("instructions lost at the storage limit cannot authorise an application", async () => {
+  configure();
+  const id = await save(url, advert.padEnd(60_000, " ") + "No CVs.");
+  assert.equal(getJob(id)!.descriptionTruncated, true);
+  // Older rows could be clipped without recording that fact.
+  run("UPDATE jobs SET description_truncated = 0 WHERE id = ?", id);
+  assert.equal(getJob(id)!.description.length, 60_000);
+  assert.equal(candidateFor(id, inputs())?.blocked, "Incomplete advert.");
+  assert.ok(!nextTask(browser)?.task);
+  // Trimming a clipped row must not silently clear the hold.
+  updateJobDetails(id, { description: advert, descriptionTruncated: false });
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())?.blocked, "Incomplete advert.");
+  updateJobDetails(id, { description: advert + " Apply online.", descriptionTruncated: false });
+  assert.equal(getJob(id)!.descriptionTruncated, false);
+  assert.equal(getJob(id)!.matchBasis, null);
+  assert.ok((await assessJob(id)).ok);
+  assert.equal(candidateFor(id, inputs())?.blocked, null);
+});
+
+test("an assessment missing the end of a long advert cannot qualify for automatic preparation", async () => {
+  configure();
+  const id = await save(url, advert.padEnd(40_001, " "));
+  assert.equal(getJob(id)!.descriptionTruncated, false);
+  assert.deepEqual(getJob(id)!.documentPolicy, { packets: "review", requested: false, letterRefused: false, reason: "length" });
+  assert.ok(!nextTask(browser)?.task);
+});
+
+test("a separate application channel can block both boards without a document mention", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  await save(url, advert + " Applications by email only.");
+  await save(finder, advert + " Please apply using our company portal.");
+  assert.deepEqual([...queuePreview(inputs())].map(row => row.documents),
+    Array(2).fill({ requested: false, letterRefused: false, packets: "review", reason: "delivery" }));
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+  assert.equal(usedToday(), 0);
+});
+
+test("manual-only adverts are visible in settings and never reach either worker", async () => {
+  configure("send", { sites: ["NIJobs", "NIJobFinder"] });
+  const cvBan = await save(url, advert + " CVs will not be accepted.");
+  const letterBan = await save(finder, advert + " Please do not attach a covering letter.");
+  const preview = [...queuePreview(inputs())];
+  assert.equal(preview.length, 2);
+  for (const row of preview) {
+    assert.equal(row.canSend, false);
+    assert.match(row.reason!, row.job.id === cvBan ? /document instructions/ : /NIJobFinder requires a message/);
+  }
+  assert.ok(!nextTask(browser, ["NIJobs", "NIJobFinder"])?.task);
+  assert.equal(usedToday(), 0);
+  for (const id of [cvBan, letterBan]) {
+    assert.deepEqual(listDocuments(id), []);
+    assert.equal(getApplication(id), null);
+  }
+});
+
+test("a required NIJobs field cannot override the advert’s refusal, even in check mode", async () => {
+  const id = await save(url, advert + " Cover letters will not be accepted.");
+  for (const mode of ["check", "send"] as const) {
+    configure(mode);
+    const task = claim();
+    assert.equal(formChecked(browser, task.id, "required"), "review");
+    assert.equal(usedToday(), 0);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.ok(retryCheck(task.id, getConfig().autoApply.revision));
+  }
+  assert.deepEqual(listDocuments(id), []);
+});
+
+for (const from of ["form", "advert"]) {
+  test(`a valid CV hash cannot replace the documents required by the ${from} at submission`, async () => {
+    const advertRule = from === "advert";
+    const id = await save(url, advertRule ? advert + " Please include a covering letter." : advert);
+    configure();
+    const attempt = await editing(!advertRule);
+    const spec = advertRule ? form : { ...form, field: "required" } as const;
+    assert.ok((await collectDocuments(browser, attempt, spec))?.letter);
+    const cv = getDocument(currentAttempt(listing)!.cv_id!)!;
+    run("UPDATE auto_apply_attempts SET letter = 0, letter_id = NULL, documents_hash = ? WHERE id = ?", documentHash([cv]), attempt);
+    assert.equal(grantSubmit(browser, attempt), false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(getApplication(id), null);
+  });
+}
+
+test("a ready packet cannot resume with an unrequested extra document", async () => {
+  await save();
+  configure();
+  const { id } = claim();
+  assert.equal(formChecked(browser, id, "required"), "writing");
+  await prepareDocuments(browser, id);
+  assert.equal(currentAttempt(listing)?.state, "ready");
+  run("UPDATE auto_apply_attempts SET letter = 0 WHERE id = ?", id);
+  assert.equal(continueApplication(browser, id, true).allowed, false);
+  assert.equal(currentAttempt(listing)?.state, "review");
+});
+
 test("optional wording is scoped to the letter, including adverts with multiple mentions", () => {
-  const needs = (description: string) => advertNeedsLetter({ description, coverLetterRequested: true });
+  const needs = (description: string) => advertDocuments(description, true).requested;
   assert.equal(needs("Apply with a covering letter for this post with optional overtime."), true);
   assert.equal(needs("Driving is not required but please send a supporting statement."), true);
   assert.equal(needs("CV and personal statement (optional)."), false);
@@ -991,7 +1129,7 @@ test("only the highest qualifying copy of a listing is queued, and existing appl
   const second = await save(url.replace(listing, "108765433"), otherDuties);
   for (const [id, score] of [[first, 89], [duplicate, 96], [second, 88]] as const) {
     const j = getJob(id)!;
-    saveMatch(id, { ...j.match!, score }, j.matchModel!, false, j.matchBasis!);
+    saveMatch(j, { ...j.match!, score }, j.matchModel!, j.matchBasis);
   }
   configure();
   const preview = [...queuePreview(inputs())];

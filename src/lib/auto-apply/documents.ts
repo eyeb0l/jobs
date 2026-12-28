@@ -5,7 +5,8 @@ import { tailorCv, writeCoverLetter } from "../cv/generate";
 import { fileBaseName, renderPlainText } from "../cv/render";
 import { now, run, tx } from "../db";
 import { getDocument, type DocumentRecord } from "../documents";
-import { activeAttempt, documentHash, documentsFor, forReview, type LetterField } from "./queue";
+import { chooseDocuments, type LetterField } from "../matching/documents";
+import { activeAttempt, documentHash, documentsFor, forReview } from "./queue";
 
 function verified(doc: DocumentRecord, advert: string) {
   const content = doc.content;
@@ -62,7 +63,8 @@ export async function collectDocuments(browser: string, id: string, form: FormSp
   const valid = tx(() => activeAttempt(browser, id, "editing"));
   if (!valid || valid.rule.mode !== "send") return null;
   const docs = documentsFor(valid.a);
-  if (!docs || (valid.a.letter ? !form.letter || form.field === "absent" : form.field === "required") ||
+  if (!docs || (valid.a.letter && !form.letter) ||
+      chooseDocuments(valid.candidate.documents, form.field) !== (valid.a.letter ? "both" : "cv") ||
       (valid.candidate.site === "NIJobFinder" && (form.field !== "required" || form.letter !== "text"))) {
     forReview(id, "The form or the prepared documents changed.");
     return null;

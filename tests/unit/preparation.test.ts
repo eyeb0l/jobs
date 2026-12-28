@@ -5,6 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { addNote, applicationStats, getApplication, setStatus, updateApplicationDetails } from "../../src/lib/applications";
 import { defaultConversation } from "../../src/lib/application-defaults";
+import { createBulkBatch, getBulkPack, markPackApplied } from "../../src/lib/bulk-apply";
+import { writeCoverLetter } from "../../src/lib/cv/generate";
 import { masterCv } from "../../src/lib/cv/master";
 import { createDocument, deleteDocument, getDocument, updateDocument } from "../../src/lib/documents";
 import { saveImportedJob } from "../../src/lib/capture";
@@ -12,7 +14,7 @@ import { db, get } from "../../src/lib/db";
 import { findDuplicate, getJob, insertJob, unscoredCandidates, unscreenedCandidates, updateJobDetails } from "../../src/lib/jobs";
 import { getPreparation, listPreparations, prepareConversation, preparationSources } from "../../src/lib/preparation";
 import { getCv, getProfile, saveCv, saveProfile } from "../../src/lib/profile";
-import { submittedDocuments, suggestedDocument } from "../../src/lib/submissions";
+import { submissionRecords, submittedDocuments, suggestedDocument, suggestedSelections } from "../../src/lib/submissions";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-preparation-"));
 process.env.JOBS_DATA_DIR = dir;
@@ -59,6 +61,200 @@ test("preparing defers automatic snapshots until the board marks the application
   setStatus(job, "applied");
   const [copy] = submittedDocuments(job);
   assert.ok(copy.source === "document" && copy.id === final);
+});
+
+test("CV-only adverts suppress inferred letters on the board, job and bulk pack without changing explicit choices", async t => {
+  const profile = getProfile(), cv = getCv().cv;
+  t.after(() => { saveProfile(profile); saveCv(cv); });
+  saveProfile({ ...profile, fullName: "Test Applicant" });
+  saveCv({ ...cv, headline: "Analyst", summary: "I prepare reports." });
+
+  async function drafts() {
+    const job = addJob();
+    const id = createDocument(job, masterCv(getCv().cv, getProfile()), null);
+    const letter = getDocument(await writeCoverLetter(job))!;
+    const defaults = suggestedSelections(job);
+    assert.ok(defaults.cover_letter);
+    return { job, id, letter, defaults };
+  }
+  const cvOnly = (job: string) => updateJobDetails(job, { description: "Send your CV only." });
+
+  // A separate reason to pause the application must not hide the refusal
+  // when we infer what was sent. Bulk actions also check writing restrictions.
+  for (const [flow, extra, instruction = "Send your CV only. "] of [
+    ["board", ""],
+    ["stale form", ""],
+    ["bulk pack", ""],
+    ["board", "Do not use AI to write your application."],
+    ["stale form", "A signed application form is also required."],
+    ["board", "Nothing else.", "Please send your CV. "],
+    ["stale form", "No other documents will be accepted.", "Please upload a CV. "],
+    ["bulk pack", "Please include nothing else.", "Send us a CV. "],
+    ["board", "We offer training", "Please send a CV only\n"],
+    ["board", "Do not attach a cover letter to your application.", ""],
+    ["board", "Please do not send a cover letter at this stage.", ""],
+    ["board", "Do not send a cover letter, CV only.", ""],
+    ["board", "Please do not send a cover letter", "We are a charity that supports families\n"],
+    ["stale form", "Please do not send a cover letter", "We are looking for candidates whose experience includes SQL\n"],
+    ["board", "Please do not send a cover letter", "We want applicants whose values match ours\n"],
+    ["board", "Do not send a cover letter", "We are a place where people thrive.\n"],
+    ["board", "Please note that applicants should not include a cover letter, our panel shortlists from CVs.", ""],
+    ["board", "We kindly ask that you do not include a cover letter.", ""],
+    ["bulk pack", "Please be aware that you should not include a cover letter.", ""],
+    ["stale form", "Because we shortlist from CVs, please do not send a cover letter.", ""],
+    ["board", "Please send your CV only", "We are a charity that supports families\n"],
+    ["board", "Applicants for this role should not send a cover letter.", ""],
+    ["stale form", "Closing date: 9 January 2027\nCandidates should not include a covering letter.", ""],
+    ["bulk pack", "Only shortlisted candidates will be contacted, please do not send a letter of application.", ""],
+    ["board", "We offer training\nCandidates should not send a cover letter.", ""],
+    ["bulk pack", "We only read CVs, so please do not send a cover letter.", ""],
+    ["board", "We only read CVs, so do not send a cover letter.", ""],
+    ["board", "We only read CVs, so do not send a cover letter, and we are a small team so cannot reply to everyone.", ""],
+    ["board", "We only accept CVs. Internal applicants do not need a cover letter. Others should send a CV and letter.", ""],
+    ["board", "We offer CV advice, so do not send a cover letter.", ""],
+    ["stale form", "To save you time, please do not send a cover letter.", ""],
+    ["board", "Location: Belfast\nPlease do not send a cover letter.", ""],
+    ["board", "You will work as part of a team\nPlease do not send a cover letter.", ""],
+    ["bulk pack", "Knowledge of SQL\nPlease do not send a cover letter.", ""],
+    ["stale form", "Please let us know if you need any support\nPlease do not send a cover letter.", ""],
+    ["board", "You will learn new skills\nPlease do not send a cover letter.", ""],
+    ["board", "We are an equal opportunities employer\nPlease do not send a cover letter.", ""],
+    ["board", "You must be able to drive, and you must not include a cover letter.", ""],
+    ["bulk pack", "You must be available at weekends and you should not send a cover letter.", ""],
+    ["stale form", "If you need this advert in large print, please contact us\nDo not send a cover letter.", ""],
+    ["stale form", "If you need this advert in large print, please contact our HR team\nDo not send a cover letter.", ""],
+    ["bulk pack", "If you need this advert in another format, please get in touch\nPlease do not send a cover letter.", ""],
+    ["board", "If you need this advert in another format, contact Human Resources but please do not send a cover letter.", ""],
+    ["board", "If you need this advert in large print contact our HR team\nDo not send a cover letter.", ""],
+    ["board", "If you need this advert in large print, contact our recruitment staff\nDo not send a cover letter.", ""],
+    ["bulk pack", "CVs will be reviewed by the panel", "Do not send a cover letter\n"],
+    ["stale form", "You can expect a reply within two weeks", "Do not send a cover letter\n"],
+    ["stale form", "Do not send a cover letter and your CV should be no longer than two pages.", ""],
+    ["stale form", "Do not send a cover letter as we do not read them.", ""],
+    ["bulk pack", "Please do not include cover letters or references.", ""],
+    ["board", "We ask applicants to send just a CV when they apply for this post.", "We offer training. "],
+    ["stale form", "Do not include a covering letter", "You will write letters for clients\n"],
+    ["board", "x".repeat(60_000)],
+    ["bulk pack", "x".repeat(40_001)],
+  ]) {
+    const { job, id, defaults } = await drafts();
+    updateJobDetails(job, { description: instruction + extra });
+    if (flow === "bulk pack") {
+      const pack = createBulkBatch([job], true);
+      markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!.version);
+    } else if (flow === "stale form") setStatus(job, "applied", { submissions: defaults });
+    else setStatus(job, "applied");
+    const copies = submissionRecords(job);
+    assert.equal(copies.length, 1, flow + " " + extra.slice(0, 60));
+    assert.ok(copies[0].source === "document" && copies[0].id === id, flow);
+  }
+
+  for (const description of [
+    "Please do not send a CV only. Include a covering letter.",
+    "Send your CV. Nothing else is permitted. This applies to internal candidates only.",
+    "Send your CV and cover letter. Nothing else.",
+    "Applicants who send a CV only will not be considered.",
+    "Please do not send a cover letter longer than one page.",
+    "Do not attach your cover letter as an image.",
+    "Send your CV only if you meet the criteria.",
+    "Applications that do not include a cover letter and CV will not be considered.",
+    "We will not consider applications where you do not include a cover letter.",
+    "Please send a covering letter and CV. We will not consider applications where you do not include a covering letter.",
+    "Applications will be rejected where candidates do not attach a cover letter.",
+    "We will not shortlist candidates whose applications do not include a cover letter.",
+    "The panel rejects entries which do not include a covering letter.",
+    "Applicants that work here should not send a cover letter.",
+    "We will not consider applications in which you do not include a cover letter.",
+    "Please send a CV and cover letter. We will not consider applications in which you do not include a cover letter.",
+    "We will not consider CVs that arrive late or do not include a cover letter.",
+    "In the event that you do not include a cover letter, we will not consider your application.",
+    "We often find that applicants do not include a cover letter. Please attach yours.",
+    "We are a charity that finds many people do not send a cover letter. Please include one.",
+    "Staff that already work here should not send a cover letter.",
+    "We ask that candidates who already work here please do not send a cover letter.",
+    "We request that staff who already work here please do not include a cover letter.",
+    "We ask that applicants whose references we already hold please do not send a cover letter.",
+    "We have a separate route for staff who already work here, please do not send a cover letter.",
+    "Many applicants do not include a cover letter. Please attach yours.",
+    "In case you do not include a cover letter, we will contact you to ask for one.",
+    "Internal candidates should not send a cover letter. External candidates must include one.",
+    "The most common mistake is applicants do not include a cover letter.",
+    "Graduates should not send a cover letter.",
+    "Closing date: 9 January 2027\nInternal candidates should not include a covering letter.",
+    "Shortlisted candidates will be contacted and should not send a letter of application.",
+    "We offer training because many students do not attach a covering letter.",
+    "You will help students who do not include a cover letter.",
+    "We are a charity, for graduates please do not send a cover letter.",
+    "We offer CV advice to applicants who do not include a cover letter.",
+    "We offer CV advice but do not provide cover letters.",
+    "We offer CV advice, so cannot provide a cover letter.",
+    "We offer CV advice, and do not supply cover letters.",
+    "We can help with CV writing but cannot provide a cover letter.",
+    "We can help with CV writing, and cannot provide a cover letter.",
+    "Please let us know if you require adjustments and cannot provide a cover letter.",
+    "If you need this advert in another format and cannot provide a cover letter, please contact us.",
+    "If you need this advert in large print, or if you cannot provide a cover letter, please call us.",
+    "If you need this advert in another format or for any reason cannot provide a cover letter, please contact us.",
+    "If you need this advert in another format or feel you cannot provide a cover letter, please contact us.",
+    "If you need this advert in another format, please contact our HR team if you cannot provide a cover letter.",
+    "If you need this advert in large print, please contact our HR team\nGraduates should not send a cover letter.",
+    "If you need this advert in large print, please contact the office\nTemporary staff should not send a cover letter.",
+    "If you need this advert in large print, please contact the office\nNew applicants should not send a cover letter.",
+    "We only accept CVs from direct applicants.",
+    "If you need this advert by email or cannot provide a cover letter, please call us.",
+    "Your CV should not include a cover letter. Upload the cover letter separately.",
+    "Attach your cover letter as a separate file. The CV must not include a covering letter.",
+    "You will manage the rota\nExisting staff should not send a cover letter. New applicants must include one.",
+    "We can help with CV writing for candidates who do not submit a cover letter.",
+    "We offer CV writing advice because many candidates do not include a cover letter. Please attach yours.",
+    "Your CV will be kept on file for six months\nInternal candidates should not send a cover letter. External candidates must include one.",
+    "Please let us know if you require adjustments or cannot provide a cover letter.",
+    "Please let us know if you need extra time or if you cannot attach a letter of application.",
+    "We can help with CV writing, current employees should not send a cover letter.",
+    "We offer training as many students do not attach a covering letter.",
+    "You will find many students do not include a cover letter.",
+    "You will find students do not include a cover letter.",
+    "Experience in retail is desirable\nExisting staff should not send a cover letter. New applicants must include one.",
+    "We offer full training\nGraduates should not send a cover letter.",
+    "We are a charity\nReturning volunteers, please do not send a cover letter.",
+    "Your application will not be considered where your supporting documents do not include a cover letter.",
+    "We reject some applications because candidates do not include a cover letter.",
+    "Do not send a cover letter you can find online.",
+    "Do not send a cover letter and CV alone; a completed application form is also required.",
+    "Please do not submit a cover letter and CV only. You must also complete the application form.",
+    "Please apply with a covering letter and CV. Applications that do not include a covering letter and CV will not be considered.",
+    "Please send a covering letter and CV. Do not send your cover letter and CV as separate files.",
+    "Do not attach a cover letter and CV in one file.",
+    "Please send your CV only to jobs@example.test. Please include a covering letter.",
+  ]) {
+    const { job, letter } = await drafts();
+    updateJobDetails(job, { description });
+    setStatus(job, "applied");
+    const copy = submittedDocuments(job).find(d => d.kind === "cover_letter");
+    assert.ok(copy?.source === "document" && copy.id === letter.id, description);
+    const policy = getJob(job)!.documentPolicy;
+    assert.equal(policy.packets, "review", description);
+    assert.notEqual(policy.reason, "conflict", description);
+  }
+
+  const { job, letter } = await drafts();
+  cvOnly(job);
+  const choice = `${letter.id}|${letter.updatedAt}`;
+  setStatus(job, "applied", { submissions: { cover_letter: { choice } } });
+  const [copy] = submittedDocuments(job);
+  assert.ok(copy.source === "document" && copy.id === letter.id);
+
+  for (const choice of ["paste", "remove", "previously applied"]) {
+    const { job } = await drafts();
+    if (choice === "previously applied") setStatus(job, "applied");
+    else setStatus(job, "preparing", { submissions: { cover_letter: { choice, text: "My own letter" } } });
+    const recorded = () => submissionRecords(job).find(d => d.kind === "cover_letter");
+    const before = recorded();
+    assert.ok(before);
+    cvOnly(job);
+    setStatus(job, "applied");
+    assert.deepEqual(recorded(), before, choice);
+  }
 });
 
 test("later status changes preserve an absent historical submitted copy", () => {

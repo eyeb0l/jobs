@@ -30,7 +30,7 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
   const tracked = (i: number) => url(i) + "?TrackID=2310&pcid=example#application-form";
   const status = async (url: string) => (await page.request.get("/api/extension/status", { headers, params: { url } })).json();
   const capture = async (i: number, href = tracked(i)) => {
-    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)] } })).json();
+    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)], text: description } })).json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });
     await expect.poll(async () => (await job(saved.id)).matchScore).toBeGreaterThan(80);
     return saved;
@@ -284,13 +284,15 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     const options = await ctx.newPage();
     await options.goto(ext + "/options.html");
     const task = { id: "finder", site: "NIJobFinder", listing: "nijobfinder:" + number(0), title, company: company(0), mode: "send",
-      descriptionHash: createHash("sha256").update(description.toLowerCase().replace(/\s/g, "")).digest("hex") };
+      descriptionHash: createHash("sha256").update(description.toLowerCase()).digest("hex") };
     // Invoke the downloaded function in its isolated world with no token.
     const run = (step: string, data?: unknown) => options.evaluate<{
       reason?: string; spec?: { cv: string; field: string; letter: string }; filled?: boolean; valid?: boolean; confirmed?: boolean;
     }>(`(async () => {
       const { niJobFinderStep } = await import(chrome.runtime.getURL("nijobfinder.js"));
       const [tab] = await chrome.tabs.query({ url: ${JSON.stringify(host + "/*")} });
+      const { advertNotices } = await import(chrome.runtime.getURL("advert.js"));
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: advertNotices });
       const [frame] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: niJobFinderStep,
         args: ${JSON.stringify([task, step, data ?? null])} });
       return frame.result;
@@ -304,12 +306,22 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     };
     const spec = (await visit()).spec;
     expect(spec).toEqual({ field: "required", letter: "text", cv: "pdf", replaceCv: false });
+    const facts = "<dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd>";
+    const listing = base.replace("</dl>", facts + "</dl>") + "<footer>If you have any questions, please contact us.</footer>";
+    expect((await visit(listing)).spec).toEqual(spec);
+    expect((await visit(listing.replace(facts, "<dt>Please quote</dt>" + facts))).reason).toBe("advert");
     await visit("<p>Thank you</p>");
     expect((await run("receipt")).confirmed).toBe(false);
     for (const role of ["status", "alert"]) {
       await visit(`<div role="${role}">You have successfully applied for this job</div>`);
       expect((await run("receipt")).confirmed).toBe(false);
     }
+    expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
+    expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
+    expect((await visit(base + "<strong>How to apply for this role?</strong><p>CVs will not be accepted.</p>")).reason).toBe("advert");
+    expect((await visit(base + "<p>Do not use A<em>I</em> to draft your application.</p>")).reason).toBe("advert");
+    expect((await visit(base + "<p>When applying, state</p><p>your salary expectations.</p>")).reason).toBe("advert");
+    expect((await visit(base.replace("<textarea ", '<textarea aria-description="Write this in your own words" '))).reason).toBe("question");
     // Capture decodes HTML entities in the structured heading and employer.
     const escaped = base.replace('"title":"BI Analyst"', '"title":"BI&#32;Analyst"')
       .replace('"name":"Linen Exchange"', '"name":"Linen&#32;Exchange"');
@@ -406,6 +418,12 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     await link("terms and conditions", "/terms-and-conditions");
     await link("contact us", "/contact-us");
     await expect(target.locator(submit)).not.toHaveAttribute("data-clicked", "yes");
+    for (const attribute of ["aria-label", "placeholder"]) {
+      const message = target.locator("#coverLetter");
+      await message.evaluate((el, key) => el.setAttribute(key, "State your salary expectations"), attribute);
+      expect((await run("submit")).reason).toBe("question");
+      await message.evaluate((el, key) => el.removeAttribute(key), attribute);
+    }
     for (const [selector, value, reason] of [
       ["#firstName", "Bob", "attachment"], ["#email", "bob@example.com", "attachment"], ["#coverLetter", "Other", "attachment"],
     ]) {
@@ -456,7 +474,7 @@ test("cross-board duplicate review links to the tracked vacancy with auto-apply 
   const headers = { Authorization: "Bearer " + code.split("#")[1] };
   const capture = async (url: string, title: string) => {
     const response = await page.request.post("/api/extension/capture", { headers, data: {
-      url, jsonLd: [posting(0)], fields: { title, company: "Dockside Analytics" },
+      url, jsonLd: [posting(0)], text: description, fields: { title, company: "Dockside Analytics" },
     } });
     const saved = await response.json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });

@@ -74,6 +74,8 @@ export function factBase(cv: Cv): string {
   return out.join("\n").trim();
 }
 
+export const JOB_TEXT_LIMIT = 40_000;
+
 export function jobBlock(job: { title: string; company: string | null; location: string | null; remote: string; salaryText?: string | null; salaryMin?: number | null; salaryMax?: number | null; contractType?: string | null; description: string; descriptionTruncated?: boolean }): string {
   const salary =
     job.salaryText || (job.salaryMin || job.salaryMax ? `${job.salaryMin ?? "?"} – ${job.salaryMax ?? "?"}` : null);
@@ -87,7 +89,7 @@ export function jobBlock(job: { title: string; company: string | null; location:
     job.contractType ? `Contract: ${job.contractType}` : null,
     job.descriptionTruncated ? "(Note: the source only provided a truncated description.)" : null,
     "",
-    job.description.slice(0, 40_000),
+    job.description.slice(0, JOB_TEXT_LIMIT),
     "</job_advert>",
   ]
     .filter((l) => l !== null)

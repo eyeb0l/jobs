@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import dns from "node:dns/promises";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { guest, url as finderUrl } from "../e2e/fixtures/nijobfinder";
 
 process.env.JOBS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-unit-"));
 process.env.JOBS_AI_PROVIDER = "";
@@ -12,6 +14,7 @@ for (const k of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
 const { canonicalJobUrl } = await import("../../src/lib/job-url");
 const { dedupeKeyOf } = await import("../../src/lib/jobs");
 const { CaptureSchema, jobFromCapture, saveImportedJob } = await import("../../src/lib/capture");
+const { importFromUrl } = await import("../../src/lib/import");
 const { createApiToken, listApiTokens, revokeApiToken, tokenFromRequest } = await import("../../src/lib/api-tokens");
 const { zip } = await import("../../src/lib/zip");
 const { db, run } = await import("../../src/lib/db");
@@ -125,4 +128,89 @@ test("migration 3 rewrites old URL dedupe keys, keeping the old key on a clash",
   assert.equal(key(b).dedupe_key, "url:https://www.linkedin.com/jobs/view/555");
   assert.equal(key(c).dedupe_key, "url:https://www.linkedin.com/jobs/search");
   assert.equal(findByUrl("https://uk.indeed.com/viewjob?jk=old1")?.id, a);
+});
+
+test("a visible instruction missing from the structured board advert marks the capture incomplete", async () => {
+  const description = ADVERT + " " + ADVERT;
+  const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Data Analyst", description })];
+  for (const url of ["https://www.nijobs.com/job/108765432", "https://www.nijobfinder.co.uk/job/2061049/data-analyst/"]) {
+    const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text }));
+    assert.equal(!!(await capture(description.replaceAll(" ", "\n"))).descriptionTruncated, false);
+    assert.ok((await capture(description + " Include a personal statement.")).descriptionTruncated);
+    assert.ok((await capture("")).descriptionTruncated);
+    assert.ok((await jobFromCapture(CaptureSchema.parse({ url, jsonLd, text: description, incomplete: true }))).descriptionTruncated);
+  }
+});
+
+test("URL import separates the guest form's standard terms from additional instructions", async t => {
+  const url = finderUrl(0);
+  let extra = "";
+  t.mock.method(dns, "lookup", async () => [{ address: "192.0.2.1", family: 4 }]);
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    assert.equal(String(input), url);
+    return new Response(guest(0).replace("</section>", "</section>" + extra));
+  });
+  assert.ok(!(await importFromUrl(url)).descriptionTruncated);
+  for (extra of ["<span>CVs will not be accepted.</span>", "<strong>How to apply?</strong><p>Call the manager.</p>",
+    "<p>Include the</p><dl><dt>Job reference</dt><dd>123456</dd></dl>",
+    "<p>Job reference 123456</p><p>must be quoted on your application.</p>",
+    "<p>Mark your CV with job reference 123456</p>",
+    "<p>Job reference</p><p>123456</p><p>on all correspondence.</p>",
+    "<p>Mention the</p><p>job reference 123456</p>",
+    "<dl><dt>Email subject</dt><dd>Job reference 123456</dd></dl>", "<p>Always cite</p><p>Job reference 123456</p>",
+    "<dl><dt>Cover letter?</dt><dd>Required</dd></dl>", "<dl><dt>CV?</dt><dd>Not accepted.</dd></dl>",
+    "<dl><dt>Can I use AI?</dt><dd>No.</dd></dl>",
+    "<p>Salary</p><p>Not disclosed</p><p>Please state your salary expectations.</p>",
+    "<p>If you have any questions, please contact us before applying.</p>",
+    "<p>Auto-generated applications will be binned.</p>", "<p>Written applications to The Manager.</p>", "<p>Text 'JOB' to 12345.</p>",
+    "<p>Please attach a portfolio.</p>", "<details><summary>Applicants</summary>Do not use AI.</details>",
+    "<p>Use the attached template.</p>", "<p>Disclose any use of Copilot.</p>",
+    "<label>I confirm that I wrote this application myself.</label>",
+    "<div>Do not use</div><p>AI.</p>", "<p>Disclose the use of<br>any writing assistant.</p>",
+    "<p>We cannot accept</p><p>covering letters.</p>", "<p>Attach a<br>portfolio.</p>",
+    "<p>Only applications signed by hand will be considered.</p>", "<p>Use a maximum of 900 characters.</p>",
+    "<span style='display:block'>Do not use</span><span style='display:block'>AI</span>",
+    "<p>Do not use<br><em>AI</em></p>", "<p>Please do not use A.<br>I.</p>",
+    "<aside><p>How to</p><p>apply</p><p>Arrange a meeting with HR.</p></aside>",
+    "<label for='notice'>Do not use AI.</label>",
+    "<p>We do not use AI to shortlist applicants.</p><p>You must not use it either.</p>",
+    "<p>Applicants must confirm their answers were written by them alone.</p>",
+    "<p>We cannot accept answers prepared by a consultant on your behalf.</p>",
+    "<p>No one else may compose your application for you.</p>",
+    "<p>Other people must not write your application for you.</p>",
+    "<p>Any use of AI needs to be flagged.</p>", "<p>No automated drafting.</p>",
+    "<p>You must be the sole author of every answer.</p>",
+    "<p>Explain why you want the role.</p>", "<p>Call us before applying.</p>"]) {
+    assert.ok((await importFromUrl(url)).descriptionTruncated, extra);
+  }
+  for (extra of ["<p>We use AI to forecast demand.</p>", "<p>We don't use AI to shortlist applicants.</p>",
+    "<dl><dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd></dl>",
+    "<p>Job reference: 123456</p>", "<footer>If you have any questions, please contact us.</footer>",
+    "<p>You will send text messages to 500 customers a week.</p>", "<p>Respond to written applications to the council.</p>",
+    "<h2>How to apply your skills</h2>", "<label for='coverLetter'>Covering letter (required)</label>"]) {
+    assert.ok(!(await importFromUrl(url)).descriptionTruncated, extra);
+  }
+});
+
+test("an employer's structured data cannot hide visible restrictions on writing", async () => {
+  const description = ADVERT + " " + ADVERT;
+  const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Data Analyst", description })];
+  const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url: "https://example.invalid/jobs/1", jsonLd, text }));
+  assert.ok((await capture(description + " Do not use AI to write your application.")).descriptionTruncated);
+  assert.ok(!(await capture(description + " Employee benefits include free parking.")).descriptionTruncated);
+});
+
+test("a selected advert keeps the late instruction outside the metadata extractor's input", async () => {
+  const text = ADVERT.padEnd(51_000, " ") + "No covering letters.";
+  const before = process.env.JOBS_AI_PROVIDER;
+  try {
+    process.env.JOBS_AI_PROVIDER = "mock";
+    const job = await jobFromCapture(CaptureSchema.parse({
+      url: "https://boards.example/job/17", fields: { title: "Analyst" }, text, selection: true,
+    }));
+    assert.equal(job.description, text);
+    assert.equal(!!job.descriptionTruncated, false);
+  } finally {
+    process.env.JOBS_AI_PROVIDER = before;
+  }
 });
