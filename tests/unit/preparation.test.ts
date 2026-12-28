@@ -5,6 +5,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { addNote, applicationStats, getApplication, setStatus, updateApplicationDetails } from "../../src/lib/applications";
 import { defaultConversation } from "../../src/lib/application-defaults";
+import { createBulkBatch, getBulkPack, markPackApplied } from "../../src/lib/bulk-apply";
+import { writeCoverLetter } from "../../src/lib/cv/generate";
 import { masterCv } from "../../src/lib/cv/master";
 import { createDocument, deleteDocument, getDocument, updateDocument } from "../../src/lib/documents";
 import { saveImportedJob } from "../../src/lib/capture";
@@ -12,7 +14,7 @@ import { db, get } from "../../src/lib/db";
 import { findDuplicate, getJob, insertJob, unscoredCandidates, unscreenedCandidates, updateJobDetails } from "../../src/lib/jobs";
 import { getPreparation, listPreparations, prepareConversation, preparationSources } from "../../src/lib/preparation";
 import { getCv, getProfile, saveCv, saveProfile } from "../../src/lib/profile";
-import { submittedDocuments, suggestedDocument } from "../../src/lib/submissions";
+import { submissionRecords, submittedDocuments, suggestedDocument, suggestedSelections } from "../../src/lib/submissions";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-preparation-"));
 process.env.JOBS_DATA_DIR = dir;
@@ -59,6 +61,55 @@ test("preparing defers automatic snapshots until the board marks the application
   setStatus(job, "applied");
   const [copy] = submittedDocuments(job);
   assert.ok(copy.source === "document" && copy.id === final);
+});
+
+test("CV-only adverts suppress inferred letters on the board, job and bulk pack without changing explicit choices", async t => {
+  const profile = getProfile(), cv = getCv().cv;
+  t.after(() => { saveProfile(profile); saveCv(cv); });
+  saveProfile({ ...profile, fullName: "Test Applicant" });
+  saveCv({ ...cv, headline: "Analyst", summary: "I prepare reports." });
+
+  async function drafts() {
+    const job = addJob();
+    const id = createDocument(job, masterCv(getCv().cv, getProfile()), null);
+    const letter = getDocument(await writeCoverLetter(job))!;
+    const defaults = suggestedSelections(job);
+    assert.ok(defaults.cover_letter);
+    return { job, id, letter, defaults };
+  }
+  const cvOnly = (job: string) => updateJobDetails(job, { description: "Send your CV only." });
+
+  for (const flow of ["board", "stale form", "bulk pack"]) {
+    const { job, id, defaults } = await drafts();
+    cvOnly(job);
+    if (flow === "bulk pack") {
+      const pack = createBulkBatch([job], true);
+      markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!.version);
+    } else if (flow === "stale form") setStatus(job, "applied", { submissions: defaults });
+    else setStatus(job, "applied");
+    const copies = submissionRecords(job);
+    assert.equal(copies.length, 1, flow);
+    assert.ok(copies[0].source === "document" && copies[0].id === id, flow);
+  }
+
+  const { job, letter } = await drafts();
+  cvOnly(job);
+  const choice = `${letter.id}|${letter.updatedAt}`;
+  setStatus(job, "applied", { submissions: { cover_letter: { choice } } });
+  const [copy] = submittedDocuments(job);
+  assert.ok(copy.source === "document" && copy.id === letter.id);
+
+  for (const choice of ["paste", "remove", "previously applied"]) {
+    const { job } = await drafts();
+    if (choice === "previously applied") setStatus(job, "applied");
+    else setStatus(job, "preparing", { submissions: { cover_letter: { choice, text: "My own letter" } } });
+    const recorded = () => submissionRecords(job).find(d => d.kind === "cover_letter");
+    const before = recorded();
+    assert.ok(before);
+    cvOnly(job);
+    setStatus(job, "applied");
+    assert.deepEqual(recorded(), before, choice);
+  }
 });
 
 test("later status changes preserve an absent historical submitted copy", () => {

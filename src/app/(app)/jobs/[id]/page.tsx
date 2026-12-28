@@ -456,7 +456,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                 pickers={(["cv", "cover_letter"] as const).map(kind => {
                   const record = records.find(d => d.kind === kind);
                   const available = docs.filter(d => d.kind === kind);
-                  const suggested = !record && suggestedDocument(available);
+                  const suggested = !record && (kind === "cv" || job.documentPolicy.packets !== "cv") && suggestedDocument(available);
                   return {
                     kind, recorded: !!record && record.source !== "none", omitted: record?.source === "none",
                     revision: record?.source === "none" ? "none" : record?.revision ?? "",
