@@ -32,25 +32,40 @@ export function documentWarning(plan: AdvertDocuments) {
     : "Check the advert’s document instructions before applying.";
 }
 
-// Only strip framing that cannot change the subject or the scope of a
-// refusal. Keep conjunctions until the entire object has been recognised.
+// Consume only recognised framing, anchored to the ends of the instruction.
+// A condition, different channel, or third object must survive this step.
+const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) apply\?|interested\?|applications(?= CV (?:is |required))|(?:our )?(?:application|recruitment|hiring) (?:process|requirements)|(?:first step|stage (?:one|1))|the first step is to|for your application to go forward|when (?:you apply|applying)(?: below)?|for this (?:role|post|position|vacancy|round of recruitment)|at this stage|to get started|to be considered|what to SEND|what do i need to SEND\?|closing date) (?:(?:-|:) )?/;
+const button = /\b(?:the )?(?:online )?(?:(?:apply(?: now)? )?(?:button|link))(?: (?:above|below|provided|on this page))?\b/g;
+const requestVerb = /^(?:SEND(?: us| in)?|drop us|apply(?: here| below| now| online)? (?:with|using)|we (?:require|need|request|ask for)|(?:apply|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
+
 function instructionText(sentence: string) {
   return sentence.replace(submissionVerbs, "SEND")
-    .replace(/^interested\? /, "").replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
-    .replace(/^(?:(?:how )?to apply(?: in confidence)?|for this (?:role|post|position)|what to SEND|what do i need to SEND\?|closing date)[:,]? /, "")
-    .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
-    .replace(/^(?:use the link below and |we ask that )/, "").replace(applicantPrefix, "")
-    .replace(/^(?:please |simply )/, "").replace(/(?:,? please| for this (?:role|post|job))$/, "")
+    .replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
-    .replace(/^(?:click|use) (?:the )?apply(?: now)?(?: button)?(?: below)? to (?:e-?mail|SEND) /, "SEND ")
+    .replace(heading, "").replace(heading, "")
+    .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
+    .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
+    .replace(button, "BUTTON")
+    .replace(/^(?:click|use) BUTTON to e-?mail /, "SEND ")
+    .replace(/^(?:(?:click|use|select) (?:BUTTON|apply(?: now)?)(?: here)? (?:to|and) |we ask that )/, "")
+    .replace(/^(?:interested )?(?:applicants|candidates) are asked (not to )/, "$1")
+    .replace(applicantPrefix, "").replace(/^(?:please |simply )/, "")
+    .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
+    .replace(/^DONOT forget to SEND /, "SEND ")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
-    .replace(/^(?:SEND(?: us)?|apply(?: now| online)? (?:with|using)|we (?:require|need|request|ask for)) (?:both )?/, "ASK ")
+    .replace(requestVerb, "ASK ")
+    .replace(/(?: please| for this (?:role|post|job|vacancy))$/, "")
     .replace(/ or (?:ring|call|contact|phone) (?:the (?:office|team)|us) for (?:a )?(?:confidential|informal) (?:chat|discussion)(?: about the (?:role|post))?$/, "")
-    .replace(/^ASK (.+) (?:using|via) (?:the )?(?:apply(?: now)?(?: button)?|button|link)(?: below)?$/, "ASK $1")
-    .replace(/ (?:when you apply|to apply|in the first instance)$/, "")
+    .replace(/ (?:when (?:you apply|applying)|to apply|in the first instance)$/, "")
     .replace(/\b(?:mandatory|essential|compulsory)\b/g, "required")
     .replace(/ (?:entirely|completely|strictly) optional\b/g, " optional")
     .replace(/ (required|optional) for all (?:applicants|candidates)$/, " $1");
+}
+
+function requestObject(text: string) {
+  if (!/^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(text)) return text;
+  return text.replace(/ for (?:consideration|a confidential discussion)$/, "").replace(deadline, "")
+    .replace(/ (?:in confidence|here|below|today|too|via this (?:advert|listing)|through this page|(?:using|via|through) (?:BUTTON|apply(?: now)?(?: below)?))$/, "");
 }
 
 // Reduce both voices to the same object. Rejecting a letter, rejecting
@@ -64,19 +79,21 @@ function rejectedObject(s: string) {
 // A ban on postal or agency CVs does not restrict a direct online applicant.
 // Strip a route only when the whole remaining instruction rejects that route.
 function excludesOtherRoute(s: string) {
-  if (/^no (?:recruitment )?agency CV$/.test(s)) return true;
+  if (/^no (?:(?:recruitment )?agency|agencies or third party) CV$/.test(s)) return true;
+  if (/\bCV\b/.test(s) && !/\b(?:LETTER|STATEMENT|EMAIL|SEND|only|except|unless|applicants|apply|you|your|must)\b/.test(s)
+    && /\b(?:will not accept|not authori[sz]ed to accept) CV\b.{0,100}\bfrom (?:recruiting|recruitment) agencies\b/.test(s)) return true;
   const plain = s.replace(/ (?:by (?:e-?mail|post)|(?:from|through|via) (?:an? )?(?:recruitment )?agenc(?:y|ies))\b/, "");
   if (plain === s) return false;
   return plain === "DONOT SEND CV" || /^(?:CV|applications)$/.test(rejectedObject(plain) ?? "");
 }
 
 function applicationDecision(s: string) {
-  const refusal = rejectedObject(s.replace(/ at this stage$/, ""));
+  const refusal = rejectedObject(s.replace(/ (?:at this stage|until (?:the )?(?:second|next) stage)$/, ""));
   const acceptance = s.match(/^we (?:accept|welcome|consider) (.+)$/)
     ?? s.match(/^(.+) will (?:still )?be (?:accepted|considered)$/);
   const object = refusal ?? acceptance?.[1];
   if (!object) return;
-  if (refusal && object === "LETTER") return "refused";
+  if (refusal && (object === "LETTER" || object === "applications containing anything other than CV")) return "refused";
   const group = object.match(/^(?:applications|applicants) (?:that |which |who )?(.+)$/)?.[1];
   if (group && /^(?:without|with no|lacking|missing|lack|DONOT SEND|(?:fail|forget) to SEND|(?:are )?unaccompanied by) LETTER$/.test(group)) {
     return refusal ? "required" : "optional";
@@ -87,55 +104,78 @@ function applicationDecision(s: string) {
 function instruction(sentence: string) {
   const raw = instructionText(sentence);
   const outcome = applicationDecision(raw);
-  const s = /^(?:ASK |(?:CV|LETTER).+ must (?:reach|be))/.test(raw) ? raw.replace(deadline, "") : raw;
+  const s = requestObject(raw);
   if (outcome) return outcome;
   // Only an affirmative request can treat the objects as an unordered pair.
-  const request = s.replace(/\b(CV|LETTER) (?:and|&|plus|with|along with|together with) (CV|LETTER)\b/,
+  const request = s.replace(/\b(CV|LETTER) (?:and|&|plus|\+|with|along with|together with|as well as|accompanied by) (CV|LETTER)\b/,
     (phrase, first, second) => first === second ? phrase : "PAIR");
-  if (/^(?:ASK CV|CV (?:is )?required)$/.test(request)) return "neutral";
+  if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
   if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
   if (/^ASK CV to be considered(?: for (?:one of )?(?:our|the) (?:roles|vacancies|position))?$/.test(s)) return "neutral";
-  if (/^ASK (?:LETTER|PAIR)$/.test(request)
+  if (/^(?:ASK (?:LETTER|PAIR)|application documents PAIR)$/.test(request)
     || /^(?:LETTER|PAIR) must (?:reach us|be (?:received|submitted|uploaded|attached|included))$/.test(request)
     || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: with CV)?$/.test(request)
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
-  if (/^(?:(?:ASK |we accept )?CV only|(?:ASK )?only (?:SEND )?CV(?: is required)?)$/.test(s)
+  if (/^(?:(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| will be accepted)?)$/.test(s)
     || /^(?:ASK )?CV (?:without|not|no|instead of|rather than|in place of) LETTER$/.test(s)) return "refused";
 
   // A complete CV demand can precede an independent letter instruction.
   // A bare "CV and ..." can share a predicate, so it must stay intact.
-  const letter = s.replace(/^(?:ASK CV|CV (?:is )?required) (?:and |but |- )?/, "");
+  const letter = s.replace(/^(?:ASK CV|CV (?:is )?required) (?:and |but |- )?(?:please )?/, "");
   if (letter !== s && /^(?:we )?(?:will not|DONOT) /.test(letter) && rejectedObject(letter) === "LETTER") return "refused";
-  if (/^(?:no LETTER|DONOT SEND LETTER|leave LETTER blank)$/.test(letter)
-    || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application)?$/.test(letter)) return "refused";
-  if (/^LETTER (?:is |are )?optional(?: and will not affect (?:shortlisting|your application))?$/.test(letter)
+  if (/^if you see (?:a )?(?:box|field) for LETTER (?:please )?leave it (?:blank|empty)$/.test(letter)
+    || /^(?:no LETTER|(?:omit|skip|DONOT SEND) LETTER(?: with CV| section)?|refrain from (?:including|sending|attaching) LETTER|leave LETTER(?: section| box)? (?:blank|empty))$/.test(letter)
+    || /^LETTER (?:DONOT|must not) be (?:submitted|included|attached)(?: with (?:this|your) application| to applications)?$/.test(letter)) return "refused";
+  if (/^(?:we accept )?CV with or without LETTER$/.test(s)
+    || /^(?:you )?can apply with CV alone or SEND LETTER$/.test(s)
+    || /^LETTER (?:is |are )?optional(?: and will not affect (?:shortlisting|your application))?$/.test(letter)
     || /^LETTER is (?:(?:very )?welcome but |purely )optional$/.test(letter)
     || /^no LETTER\? no problem$/.test(letter)
     || /^LETTER can be (?:helpful|useful)(?: when \w+ \w+)? but (?:including|sending|attaching) one is optional$/.test(letter)
-    || /^(?:may SEND LETTER|optional LETTER|if you wish LETTER|LETTER is up to you)$/.test(letter)
+    || /^(?:you )?(?:can|may) (?:skip|omit) LETTER(?: section)?(?: if you like)?$/.test(letter)
+    || /^LETTER (?:is |are )?welcome$/.test(letter)
+    || /^(?:(?:if you wish )?(?:you )?(?:may|can) SEND|feel free to SEND) LETTER(?: if you wish)?$/.test(letter)
+    || /^(?:(?:you )?may leave LETTER blank|optional LETTER|if you wish LETTER|(?:whether you SEND )?LETTER is up to you)$/.test(letter)
     || /^there is no requirement for LETTER$/.test(letter)
     || /^no LETTER (?:is )?(?:required|needed|necessary)$/.test(letter)
-    || /^LETTER (?:(?:is|are) not|isn't|aren't) (?:required|necessary|needed)$/.test(letter)
+    || /^LETTER (?:(?:(?:is|are) )?not|isn't|aren't) (?:required|necessary|needed)$/.test(letter)
     || /^LETTER (?:does not|DONOT) need to be (?:included|submitted|attached)$/.test(letter)
-    || /^(?:(?:there is )?no need to SEND|(?:we )?DONOT (?:need to SEND|require|need)) LETTER$/.test(letter)) return "optional";
+    || /^(?:(?:there(?: is|'s) )?no need to (?:SEND|write)|(?:we )?DONOT (?:need to SEND|require|need)) LETTER$/.test(letter)) return "optional";
   return "unclear";
 }
 
 // A person may need to write a specific response. Reuse the same grammar to
 // recognise a statement, but never let that reading authorise an attachment.
 function writingHint(sentence: string) {
-  const text = sentence.replace(submissionVerbs, "SEND").replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
+  const text = instructionText(sentence).replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
+  if (/\b(?:please SEND|would (?:like|love) to see|we(?:'ll| will)? need) (?:the following .{1,90}|CV (?:and )?)?LETTER\b/.test(text)
+    && !/\b(?:optional|at your discretion|unless|only if|may|DONOT|not|no|encourage|if you (?:want to|wish))\b/.test(text)) return true;
+  if (/\bLETTER (?:please )?(?:tell us|share|describe|explain|outline)\b/.test(text)) return true;
   return text.split(/\b(?:but|however)\b|, (?=not |no )/).some(part => {
     if (!/\bLETTER\b/.test(part)) return false;
     if (instruction(part.trim()) === "required") return true;
-    if (/\b(?:optional LETTER|LETTER (?:is |are )?\(?optional|for (?:the |an )?optional)\b/.test(part)) return false;
+    if (/\b(?:chance to|option to|optional LETTER|at your discretion|feel free|if you (?:wish|want to)|encourage you to|we (?:will )?SEND you|omit|skip|refrain from|LETTER (?:is |are )?\(?optional|for (?:the |an )?optional)\b/.test(part)) return false;
     const before = part.slice(0, part.indexOf("LETTER"));
     if (/\b(?:DONOT|no|not|isn't|aren't|may|can|rather|unable|without|if|unless)\b/.test(before)) return false;
-    return /\b(?:SEND|e-?mail|return|require|need|apply(?: \S+){0,5} with|ask for|accompanied by|application is by)\b/.test(before)
+    if (/\b(?:when making a referral|the records|from (?:our |the )?archives?)\b/.test(before)) return false;
+    if (/\bLETTER (?:please |must |should )?(?:tell us|explain|describe|demonstrate|outline|why|how)\b/.test(part)) return true;
+    if (/\b(?:CV \+ LETTER|quote .{1,50} (?:on|in) CV and LETTER|the following .{1,90}LETTER)\b/.test(part)) return true;
+    return /\b(?:ASK|SEND|attaching|submitting|uploading|(?:e-?mail|post|return)|require|need|apply(?: \S+){0,5} (?:with|using)|ask for|accompanied by|application(?:s| is)? by|application documents|the following|CV \+)\b/.test(before)
       || /\b(?:use|assess|score|mark) LETTER to\b/.test(part)
       || /\bLETTER (?:is |are )?(?:required|mandatory|essential|must|application)\b/.test(part);
   });
+}
+
+// A list of pay and working conditions may end with the application step.
+// Discard only whole, independent items. A trailing or leading condition
+// remains joined to the instruction so it cannot grant permission.
+const roleItem = /^(?:requirements|benefits|about the role|(?:full|paid|on-the-job) training|(?:part|full)[ -]time|(?:flexible|weekend|evening|shift) (?:hours|work|shifts)|\d+ hours(?: per week)?)$/;
+function listInstruction(raw: string, sentence: string) {
+  if (!raw.includes("•")) return sentence;
+  const items = raw.split("•").map(t => t.trim()).filter(Boolean);
+  if (items.length < 2 || !items.slice(0, -1).every(t => roleItem.test(t))) return sentence;
+  return documentsIn(items.at(-1)!);
 }
 
 // A complete instruction and a wider writing hint have different authority.
@@ -147,7 +187,8 @@ export function advertDocuments(description: string, assessment: boolean | null 
   let named = false;
   const rules = new Set<ReturnType<typeof instruction> | Constraint>();
   let suggestion = false;
-  for (const [index, sentence] of sentences.entries()) {
+  for (const [index, whole] of sentences.entries()) {
+    const sentence = listInstruction(parts[index], whole);
     if (!sentence || excludesOtherRoute(sentence.replace(submissionVerbs, "SEND"))) continue;
     if (/\b(?:LETTER|STATEMENT|EMAIL|CV)\b/.test(sentence) && background(sentence)) continue;
     const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);

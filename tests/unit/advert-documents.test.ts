@@ -264,3 +264,78 @@ test("blank lines inside a document name or under a heading cannot erase an inst
     }
   }
 });
+
+test("directions to the current form can frame a request but cannot change its object", () => {
+  for (const [object, expected] of [
+    ["a CV", "either"], ["a CV only", "cv"], ["a CV and a covering letter", "both"],
+    ["a CV or a covering letter", "review"], ["a CV and a portfolio", "review"],
+    ["a CV and letter explaining your interest", "review"], ["a CV if shortlisted", "review"],
+  ]) {
+    for (const text of [
+      "To apply, click Apply now and send " + object + ".",
+      "When you apply, please upload " + object + ".",
+      "Use the Apply button below to submit " + object + ".",
+    ]) assert.equal(advertDocuments(text).packets, expected, text);
+  }
+  for (const route of ["via the employer’s website", "to our HR team", "through the portal", "using the form in the pack"]) {
+    assert.equal(advertDocuments("Please upload a CV and cover letter " + route).packets, "review", route);
+  }
+});
+
+test("an invitation, a refusal and a reminder have different effects on a named letter", () => {
+  for (const [text, expected] of [
+    ["If you wish, you can include a cover letter.", "either"],
+    ["A covering letter is welcome.", "either"],
+    ["You may leave the covering letter blank.", "either"],
+    ["Cover letter not needed.", "either"],
+    ["Submit a CV and leave the covering letter section empty.", "cv"],
+    ["Please omit the covering letter.", "cv"],
+    ["Only a CV will be accepted.", "cv"],
+    ["Don't forget to attach your covering letter.", "both"],
+    ["A CV accompanied by a covering letter is required.", "both"],
+    ["You may include a covering letter unless you are returning to work.", "review"],
+    ["Only a CV will be accepted for internal applicants.", "review"],
+    ["Please omit your salary in the cover letter.", "review"],
+  ]) {
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, expected, text);
+    if (expected !== "review") assert.equal(plan.requested, expected === "both", text);
+  }
+});
+
+test("an ordinary first instruction cannot mask a second task or a different delivery route", () => {
+  for (const demand of [
+    "We need two examples of work you have done.",
+    "When you apply, say how you will get to both locations.",
+    "Your written permission to pass on your details must come with it.",
+    "Contact details of two referees must accompany these.",
+    "Put CS4 next to your name.",
+    "Start yours with a description of your last project.",
+    "Both need to go straight to jobs@office.example.",
+    "Drop it into our shop by Friday.",
+    "To put yourself forward, go to careers.office.example and select vacancy 012.",
+    "You must also register on our recruitment app.",
+    "We need written confirmation of your right to work at the point of applying.",
+    "A copy of your licence must come in with it.",
+  ]) {
+    for (const base of ["Send your CV.", "CV only.", "A cover letter is optional.", "Apply with your CV and cover letter."]) {
+      assert.equal(advertDocuments(base + " " + demand).packets, "review", demand);
+    }
+  }
+  for (const enquiry of [
+    "Email the team if you have any questions.",
+    "For an informal discussion contact jobs@office.example.",
+    "Call the shop for more information.",
+    "You will be asked to show your driving licence at interview.",
+  ]) assert.equal(advertDocuments("Please attach a CV. " + enquiry).packets, "either", enquiry);
+});
+
+test("a benefits list cannot transfer or hide conditions on application documents", () => {
+  const heading = "About the role\n• Full training\n• Flexible hours\n• ";
+  for (const instruction of ["Send your CV.", "A cover letter is optional.", "Applications without a cover letter will be rejected."]) {
+    assert.deepEqual(advertDocuments(heading + instruction), advertDocuments(instruction));
+  }
+  for (const restriction of ["For new starters only", "To apply, include a sample", "Only if requested", "Do not send", "For a guaranteed interview"]) {
+    assert.equal(advertDocuments(heading + restriction + "\n• Submit your CV and a cover letter.").packets, "review", restriction);
+  }
+});
