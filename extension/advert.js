@@ -12,6 +12,8 @@ void (globalThis.__jobsExtraInstructions = (descriptions = []) => {
     if (el.matches("div,section,aside") && el.querySelector("form,input,button,textarea,p,div,section")) continue;
     const s = el.innerText.trim().replace(/\s+/g, " ");
     if (heading.test(s)) return true;
+    // Smart Apply displays this alert while the required CV slot is empty.
+    if (el.matches("[role=alert]") && /^please upload your cv file[.!]?$/i.test(s)) continue;
     if (/\b(?:own (?:words|work)|without (?:outside )?(?:assistance|help))\b/i.test(s) ||
         (/\b(?:ai|a\.i|chat\s?gpt|artificial intelligence)\b/i.test(s) && /\b(?:no|not|use|used|using|generated|permitted|prohibited|banned|allowed|declare)\b/i.test(s)) ||
         (/\b(?:cvs?|résumés?|cover(?:ing)? (?:letters?|notes?|messages?)|(?:personal|supporting) statements?)\b/i.test(s) &&
