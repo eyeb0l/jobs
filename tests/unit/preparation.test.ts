@@ -88,6 +88,7 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     ["board", "Do not use AI to write your application."],
     ["stale form", "A signed application form is also required."],
     ["board", "We offer training", "Please send a CV only\n"],
+    ["board", "We ask applicants to send just a CV when they apply for this post.", "We offer training. "],
     ["stale form", "Do not include a covering letter", "You will write letters for clients\n"],
     ["board", "x".repeat(60_000)],
     ["bulk pack", "x".repeat(40_001)],

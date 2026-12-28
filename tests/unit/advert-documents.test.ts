@@ -156,6 +156,20 @@ test("a direct request for a written answer cannot be satisfied by standard atta
     "Answer the following questions.",
     "Answer the questions below.",
     "Tell us why you want to work here.",
+    "In the space below, say what interests you about this role.",
+    "Please list the days you can work.",
+    "Please state preferred hours.",
+    "Give an example of handling competing deadlines.",
+    "List two referees.",
+    "In your application describe a difficult situation.",
+    "State the earliest date you could start.",
+    "What attracted you to this position? Answer in the box provided.",
+    "At interview we will discuss the job. Please specify the shifts you prefer.",
+    "At interview we will discuss the job\nPlease specify the shifts you prefer.",
+    "If invited to interview, be ready to discuss the post. In the space below, list the hours you can work.",
+    "If invited to interview we will show you around\nWe require two references.",
+    "Two references are required\nBring evidence of your qualifications to the interview.",
+    "If we make you an offer we will ask for two references, and give an example of working under pressure.",
   ]) {
     for (const prefix of ["", "Send a CV. ", "A covering letter is required. "]) {
       assert.equal(advertDocuments(prefix + text).packets, "review", text);
@@ -169,6 +183,43 @@ test("a direct request for a written answer cannot be satisfied by standard atta
     "You will write reports and answer calls.",
   ]) assert.equal(advertDocuments(duty + " Submit a CV.").packets, "either", duty);
   assert.equal(advertDocuments("Candidates must be able to explain figures. Send a cover letter.").packets, "both");
+});
+
+test("a letter sent in the role must not change the applicant's writing or tracker defaults", () => {
+  for (const task of [
+    "Please include a covering letter with each pack you send to a publisher.",
+    "Include a cover letter when sending a bid to a client.",
+    "Do not include a cover letter with the CV you send to a college on a learner’s behalf.",
+    "We ask performers to send just a CV when joining the casting list.",
+  ]) {
+    const plan = advertDocuments(task);
+    assert.equal(plan.requested, false, task);
+    assert.equal(plan.letterRefused, false, task);
+    assert.equal(advertDocuments(task + " Attach a cover letter.").requested, true);
+    assert.equal(advertDocuments("Do not attach a cover letter. " + task).letterRefused, true);
+  }
+  assert.equal(advertDocuments("Do not include a cover letter with the CV you send to us.").letterRefused, true);
+  assert.equal(advertDocuments("Include a cover letter when sending an application to us.").requested, true);
+  assert.equal(advertDocuments("Please send just your CV.").packets, "cv");
+});
+
+test("staff processing an application does not put that task on the applicant", () => {
+  for (const task of [
+    "remove your name from your CV before shortlisting",
+    "anonymise CVs",
+    "convert both documents to PDF",
+    "add the job reference to each file name",
+  ]) {
+    const staff = "Our recruitment team will " + task;
+    const cv = "Upload a CV only. ";
+    assert.equal(advertDocuments(cv + staff + ".").packets, "cv", task);
+    assert.equal(advertDocuments(cv + "You must " + task + ".").packets, "review", task);
+    for (const join of [". ", " ", "\n• "]) {
+      for (const extra of ["Please send two references", "State your availability", "Do not use AI"]) {
+        assert.equal(advertDocuments(cv + staff + join + extra).packets, "review", extra);
+      }
+    }
+  }
 });
 
 test("ordinary work and recruitment information do not change the document choice", () => {
@@ -281,6 +332,10 @@ test("an authorship restriction takes priority even beside a qualification or an
     "No prior experience required but AI-generated answers are not permitted.",
     "Use of AI will invalidate your application.",
     "Do not use AI when applying or during the interview.",
+    "Do not use AI during the interview or when drafting your message.",
+    "Do not use AI during the test or for any written materials.",
+    "During the interview you will meet the team\nNo AI assistance.",
+    "AI-generated answers are prohibited\nDuring the interview we'll ask about your work.",
     "I confirm that this response is my own work.",
     "Work must be your own.",
     "No third-party assistance with your application is permitted.",
@@ -291,7 +346,10 @@ test("an authorship restriction takes priority even beside a qualification or an
     const plan = advertDocuments("Send a CV. " + sentence);
     assert.equal(plan.packets === "review" && plan.reason, "authorship", sentence);
   }
-  for (const sentence of ["Experience with AI is not essential.", "No prior experience in AI required.", "Do not use AI during the interview."]) {
+  for (const sentence of [
+    "Experience with AI is not essential.", "No prior experience in AI required.",
+    "Do not use AI during the interview.", "During the interview, do not use AI.",
+  ]) {
     assert.equal(advertDocuments("Send a CV. " + sentence).packets, "either", sentence);
   }
 });
@@ -319,6 +377,8 @@ test("a qualification, an access enquiry or a date can accompany an ordinary req
     "If you need this advert in large print, email access@example.test.",
     "At interview we will ask you to explain how you handled a complaint.",
     "After a conditional offer we will ask for contact details for two referees.",
+    "If invited to interview, be ready to explain how you meet our criteria.",
+    "If we make you an offer, we will ask for two referees.",
   ]) {
     assert.equal(advertDocuments(context + " " + request).packets, "both", context);
     for (const extra of ["AI-generated applications will be rejected", "Attach your qualifications", "Your CV must be in PDF format"]) {

@@ -1,5 +1,5 @@
 import { excludesOtherRoute, instruction } from "./document-instructions";
-import { advertText, documentsIn, background, otherConstraint, submissionVerbs, type Constraint } from "./advert-clauses";
+import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
  * so the tracker cannot infer one even if a different rule stops the form. */
@@ -71,7 +71,7 @@ function read(description: string) {
   let named = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
-    if (!sentence) continue;
+    if (!sentence || processedByEmployer(sentence)) continue;
     const action = sentence.replace(/\bdata (?:may )?include\b/g, "data contains").replace(submissionVerbs, "SEND");
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
     const record = (signal: Signal | undefined) => {
@@ -84,14 +84,12 @@ function read(description: string) {
     // A background mention explains the document, not every other action
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
-      const { rule, writing, suggested } = instruction(sentence);
+      const { rule, writing, suggested, refused } = instruction(sentence, action);
       named ||= writing;
       if (suggested) record("writing");
+      if (refused) record("refused");
       record(rule);
       if (rule !== "unclear") continue;
-      // A merged line can rule out inferring a letter for the tracker.
-      // Keep the unresolved rule so it cannot authorise a CV-only send.
-      if (/\b(?:DONOT SEND LETTER|SEND CV only)\b/.test(action)) record("refused");
     }
     record(otherConstraint(sentence, hasDocument, action));
   }

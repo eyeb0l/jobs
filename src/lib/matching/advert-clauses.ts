@@ -33,6 +33,19 @@ export function documentsIn(text: string) {
 // until we know which sentence we are reading.
 export const submissionVerbs = /\b(?:send|submit|upload|provide|attach|include|enclose|supply|add|(?<!look )(?<!looking )(?<!go )forward)\b/g;
 
+// Check actor, operation and object before "add" becomes a submission
+// verb. A condition or a second instruction leaves the clause unresolved.
+export function processedByEmployer(sentence: string) {
+  const staff = /^(?:we(?:'ll)?|(?:our|the) (?:hr |recruitment |hiring |selection |panel )?(?:team|administrator|secretary|panel)) (?:will )?/.exec(sentence);
+  if (!staff) return false;
+  const operation = sentence.slice(staff[0].length)
+    .replace(/ (?:before (?:shortlisting|(?:passing|sending) them to the (?:panel|assessors))|when we (?:download|receive) the documents)$/, "");
+  return /^(?:removes?|takes?) (?:your )?names?(?: and contact details)?(?: (?:from|out of) CV)?$/.test(operation)
+    || /^anonymi[sz]es? (?:CV|applications?)$/.test(operation)
+    || /^converts? (?:CV|both documents) to pdf$/.test(operation)
+    || /^adds? the job reference to (?:each file ?name|the first page of CV)$/.test(operation);
+}
+
 export const applicantPrefix = /^(?:you|your application|(?:(?:all|interested|direct|suitable) )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/;
 
 // Discard only a fully recognised date at the end of a request. A deadline
@@ -40,9 +53,9 @@ export const applicantPrefix = /^(?:you|your application|(?:(?:all|interested|di
 export const deadline = / (?:by|before) (?:(?:(?:12 )?noon|midday|\d{1,2}(?::\d\d)? ?(?:am|pm))(?: on)? )?(?:(?:next )?(?:mon|tues|wednes|thurs|fri|satur|sun)day(?: lunchtime)?|(?:the )?closing date(?: shown)?|(?:0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)? (?:january|february|march|april|may|june|july|august|september|october|november|december))$/;
 
 // These instructions matter even in a sentence with no document name.
-const response = /\b(?:write|answer|say|explain|describe|outline|tell us|set out|state|specify|indicate|detail|list|confirm|let us know|give us|give details|mention)\b/;
-const responseObject = new RegExp(response.source + " (?:how|why|when|which|whether|your|details of|the earliest|the names?)\\b");
-const subject = /\b(?:us|your|their|details of|a (?:paragraph|note|letter|summary)|(?:why|how|what|whether|when|date) (?:you|they)|criteria|suitability|salary|availability|notice period|(?:brief|short|written) (?:account|summary|answer|response)|(?:the|these|our|following|screening|application) questions?)\b/;
+const response = /\b(?:write|answer|say|explain|describe|outline|tell us|set out|state|specify|indicate|detail|list|confirm|let us know|give(?= (?:us|your|details|examples?|an? (?:example|short|brief))\b)|mention)\b/;
+const responseObject = new RegExp(response.source + " (?:how|why|what|when|where|which|whether|your|details of|the earliest|the names?|(?:an? )?examples? of|(?:one|two|three) referees?|(?!if you\\b)(?:[\\w-]+ ){0,5}you)\\b");
+const subject = /\b(?:us|you|your|their|details of|a (?:paragraph|note|letter|summary)|(?:why|how|what|whether|when|date) they|criteria|suitability|salary|availability|notice period|(?:brief|short|written) (?:account|summary|answer|response)|(?:the|these|our|following|screening|application) questions?)\b/;
 const material = /\b(?:documents?|files?|attachments?|forms?(?! of\b)|application packs?|questionnaires?|statements?|referees?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|photographs?|essays?|paragraphs?|letters?|cover sheets?|proof of (?:identity|address|eligibility)|examples? of|(?:written|signed) (?:permission|consent|confirmation)|declarations?|(?:copies|a (?:scan|copy)) of|(?:written|personal|short|brief) (?:answers?|responses?|introductions?|notes?|summar(?:y|ies))|(?:following|screening) questions?|salary expectations?)\b/;
 const delivery = /\b(?:e-?mail|by (?:post|phone)|in person|address|portal|web ?site|link|directly|via|through|elsewhere|(?:careers|recruitment) (?:site|page|platform|system)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
@@ -76,12 +89,22 @@ const submissionText = /\b(?:responses?|answers?|applications?|LETTER|STATEMENT|
 // into a separate instruction about writing the application without AI.
 const unaidedTask = /^(?:ability to|you (?:must|should) be able to) (?:write|test|debug|maintain) (?:code|software|(?:automated|unit|integration) tests?)(?: in \w+)?(?: and (?:check|verify) (?:the )?results)? without (?:using|relying on) (?:an? )?ai(?: (?:assistants?|tools?))?(?: is (?:essential|desirable))?$/;
 
+// Accept a restriction confined to a test only when it accounts for the
+// whole clause. A second purpose can extend the rule to drafting.
+function limitedToInterviewOrTest(s: string) {
+  const rule = s.replace(/^if invited to take (?:an? |the )?(?:\w+ )?test,? /, "")
+    .replace(/ unless expressly authorised$/, "");
+  const scope = rule.match(/\bduring (?:the |your )?(?:\w+ )?(?:test|interview|assessment)(?: at interview)?\b/);
+  if (!scope) return false;
+  const rest = scope.index === 0 ? rule.slice(scope[0].length).replace(/^,? /, "")
+    : rule.endsWith(scope[0]) ? rule.slice(0, -scope[0].length).trimEnd() : "";
+  return /^(?:please |you )?(?:DONOT use|no) (?:generative )?ai(?: tools?)?(?: (?:is|are) permitted)?$/.test(rest);
+}
+
 function writingRule(s: string): Constraint | undefined {
   if (ownWork.test(s)) return "authorship";
   if (submissionText.test(s) && /\b(?:must be (?:your|their) own|(?:write|draft|prepare) .{1,50} yourself|entirely my own|(?:third[- ]party|outside|external) (?:assistance|help))\b/.test(s)) return "authorship";
-  if (!automated.test(s)) return;
-  if (/\bduring (?:the |your )?(?:\w+ )?(?:test|interview|assessment)\b/.test(s)
-    && !/\b(?:only|apply|applying|applications?|CV|LETTER|STATEMENT|draft|written|messages?|submissions?|materials?)\b/.test(s)) return;
+  if (!automated.test(s) || limitedToInterviewOrTest(s)) return;
   if (/\b(?:disclos\w*|declar\w*|refrain|authori[sz]\w*|invalidat\w*|applicants? must|must be (?:acknowledged|reported)|not permitted|disallowed|unacceptable|discarded|exclusion)\b/.test(s)) return "authorship";
   const context = s.replace(/\b(?:not (?:required|essential|necessary|a requirement)|no (?:previous|prior) experience)\b/g, "");
   if (!restriction.test(context)) return;
@@ -104,13 +127,15 @@ const consent = /\b(?:agree|acknowledge|confirm|consent|certify|acceptance|decla
 const detail = /\b(?:salary expectations?|(?:expected|current) (?:salary|remuneration)|notice period|earliest start date|preferred (?:location|shift)|contact details|eligibility|availability|reference number)\b/;
 const fieldRequest = /\b(?:this|that|the|your) (?:letter|message|response|statement|answer|attachment)\b/;
 const ask = /\b(?:tell us|let us know|give us|we (?:also )?(?:ask|expect) you to|you (?:must|should|need to)|please|kindly)\b/;
+const prompt = new RegExp("\\b(?:please|kindly) (?:also |briefly )?" + response.source);
 
 // A standard covering letter cannot guarantee a particular answer. This
 // also applies to follow-up sentences with no document name.
 function specificResponse(s: string, hasDocument: boolean) {
   if (/\b(?:(?:screening|application) questions?|share (?:your|a|the) (?:link|work|portfolio|example))\b/.test(s) || (/\b(?:applying|apply|application|submitting|you SEND)\b/.test(s) && consent.test(s))) return true;
 
-  if (/\b(?:adjustments?|accommodations?)\b/.test(s) && /\bif you (?:require|need|have)\b/.test(s) && !detail.test(s)) return false;
+  if (/\b(?:adjustments?|accommodations?)\b/.test(s) && /\bif you (?:require|need|have)\b/.test(s) && !detail.test(s) && !prompt.test(s.replace("please let us know", ""))) return false;
+  if (prompt.test(s)) return true;
   if (/\b(?:quote (?:the )?(?:job |vacancy )?ref(?:erence)?|tell us|let us know|give us|address (?:each|all|the) .{0,40}criteria)\b/.test(s)) return true;
   if (hasDocument && (fieldRequest.test(s) || /\b(?:in it|it needs to|it should|it must)\b/.test(s))) return true;
   if (/\b(?:when you apply|on applying|at the point of applying)\b/.test(s)) return true;
@@ -132,19 +157,26 @@ function standardRoute(s: string) {
 // Evidence requested at interview and materials handled in the role are
 // distinct from what the employer wants the applicant to submit now.
 const role = /^(?:experience (?:with|of|in)|knowledge of|customers|clients|your (?:role|day|duties)|(?:our \w+|the team|we) (?:also )?(?:provide|send|keep|review|manage|maintain|process|help|deal|handle|work|prepare|write|issue|answer|support|use)|(?:you will|you'll) (?!need |have to |be (?:asked|required) ))\b/;
-const later = /^(?:if you (?:are|have been) invited to interview|(?:at|during) (?:the |your )?interview|after (?:an? )?(?:conditional )?(?:offer|interview)|the (?:successful (?:applicant|candidate)|person appointed)|once we have made (?:an? )?(?:conditional )?offer)\b/;
+const later = /^(?:if (?:you (?:are|have been) )?invited to interview|if we invite you (?:to meet the team|(?:to|for) (?:an? )?interview)|(?:at|during) (?:the |your )?interview|after (?:an? )?(?:conditional )?(?:offer|interview)|(?:once we have made|if we make) (?:you )?(?:an? )?(?:conditional )?offer|once you start)\b/;
 const directed = /\b(?:your application|to apply|when applying|to be considered|to us|for (?:this|the) (?:post|position|vacancy)|applying|upload|submit|attach|enclose|accompany|alongside)\b/;
 const task = new RegExp(response.source + "|\\b(?:SEND|ask for|bring|show|present|quote|complete|download|return|must come)\\b", "g");
 
+// A time phrase governs the action that follows it. Counting verbs alone
+// would let an interview notice swallow a separate request after a lost break.
+function laterTask(sentence: string, action: string) {
+  if (applying.test(action)) return false;
+  const stage = later.exec(action) ?? /^the (?:successful (?:applicant|candidate)|person appointed)\b(?=.+\b(?:before (?:starting|teaching)|prior to)\b)/.exec(action);
+  if (!stage && !/\b(?:present|bring|show) .{1,40} (?:at|to) (?:the )?interview$/.test(sentence)) return false;
+  const body = action.slice(stage?.[0].length ?? 0).replace(/^[:, -]+/, "")
+    .replace(/^(?:(?:we|you) (?:will |can |must |should )?|you'll |we'll |will |must )/, "")
+    .replace(/^(?:be (?:asked|required|ready|prepared) to |ask you to |contact your referees and ask them to |have a chance to |please )/, "");
+  return body.search(task) === 0 && body.match(task)?.length === 1
+    && !/\b(?:please|should|must|requires?|required|mandatory|compulsory|now|we (?:need|expect|ask))\b/.test(body);
+}
+
 function outsideSubmission(sentence: string, action: string, independent: boolean) {
   if (directed.test(sentence)) return false;
-  // An interview can itself involve a question or bringing a document.
-  // Its timing cannot excuse another instruction on the same line.
-  if ((later.test(sentence) && /\b(?:before (?:starting|teaching)|interview|offer|prior to)\b/.test(sentence))
-    || /\b(?:present|bring|show) .{1,40} (?:at|to) (?:the )?interview$/.test(sentence)
-    || /^if we invite you (?:to (?:meet|attend)|for (?:an? )?interview)\b.{0,60}\bbring\b/.test(sentence)) {
-    return !applying.test(action) && (action.match(task)?.length ?? 0) <= 1;
-  }
+  if (laterTask(sentence, action)) return true;
   if (independent) return false;
   if (/\b(?:invoice|customer|client|month-end|billing|expenses?)\b/.test(sentence)
     && /^(?:send|complete|coordinate|manage|prepare|process)\b/.test(sentence)
@@ -224,6 +256,7 @@ export function otherConstraint(sentence: string, hasDocument: boolean, s: strin
   if (/\b(?:get in touch|request|ask for) .{0,55}(?:information|application) pack\b/.test(s)) return "delivery";
   if (/\b(?:good|like|love|interested) to (?:know|hear|see) (?:what|which|why|how|whether|your)\b/.test(s)) return "response";
   if (/\b(?:please|must|need to|required to) (?:declare|disclose)\b/.test(s)) return "response";
+  if (/\bin (?:your application|(?:the |this )?(?:space|box|field|section) (?:provided|below))\b/.test(s) && response.test(s)) return "response";
   if (requiresRoute(s) || /\bput (?:yourself|your name) forward\b/.test(sentence)) return "delivery";
   if (/^(?:some|many) (?:students|candidates|applicants) (?:use|choose) one to [^,]+,? but (?:a )?letter (?:isn't|is not) (?:required|compulsory)$/.test(s)) return;
   // Do this before considering interview context. A follow-up addressed
@@ -239,7 +272,7 @@ function independentRequest(s: string): Constraint | undefined {
   // Some boards collapse lists into a single line. Read independent
   // imperatives even after ordinary job text. Never infer permission here.
   if (/\b(?:please (?:follow|fill)|applications (?:are |must )?(?:via|made|by)|only the (?:official|application) form)\b/.test(s)) return "unclear";
-  if (/\b(?:quote (?:job |the )?ref(?:erence)?|give details of|SEND your (?:current |expected )?(?:salary|notice period|availability))\b/.test(s)
+  if (/\b(?:quote (?:job |the )?ref(?:erence)?|SEND your (?:current|expected|salary|notice period|availability))\b/.test(s)
     || responseObject.test(s.replace(/^you(?: will|'ll) (?:also )?explain how to /, ""))) return "response";
   if (/\b(?:return|bring|complete|download|SEND) (?:and |the |a |our |your |proof |copies |details |two )/.test(s)
     && (material.test(s) || /\b(?:proof|link to your|details of)\b/.test(s))

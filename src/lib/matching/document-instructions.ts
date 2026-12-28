@@ -1,4 +1,4 @@
-import { applicantPrefix, deadline, submissionVerbs } from "./advert-clauses";
+import { applicantPrefix, deadline } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -6,9 +6,8 @@ const heading = /^(?:(?:how )?to apply(?: in confidence)?|(?:how do i|ready to) 
 const button = /\b(?:the )?(?:online )?(?:(?:apply(?: now)? )?(?:button|link))(?: (?:above|below|provided|on this page))?\b/g;
 const requestVerb = /^(?:SEND(?: us| in)?|drop us|apply(?: here| below| now| online)? (?:with|using)|we (?:require|need|request|ask for|need to receive)|(?:the )?documents we (?:need|require) are|(?:apply|start your application) by (?:sending|uploading|submitting|forwarding|attaching)) (?:both )?/;
 
-function instructionText(sentence: string) {
-  return sentence.replace(submissionVerbs, "SEND")
-    .replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
+function instructionText(action: string) {
+  return action.replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
     .replace(heading, "").replace(heading, "")
     .replace(/^(?:if you (?:want|would like) to (?:apply|be considered)|interested in joining us\?|if this sounds like (?:you|your (?:kind|sort) of (?:role|job))) /, "")
@@ -84,7 +83,7 @@ function direction(raw: string) {
     || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: with CV)?$/.test(request)
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
-  if (/^(?:(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| will be accepted)?)$/.test(s)
+  if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| will be accepted)?)$/.test(s)
     || /^(?:ASK )?CV (?:without|not|no|instead of|rather than|in place of) LETTER$/.test(s)) return "refused";
 
   // A complete CV demand can precede an independent letter instruction.
@@ -145,9 +144,25 @@ function writingHint(sentence: string, raw: string) {
   });
 }
 
-export function instruction(sentence: string) {
-  const raw = instructionText(sentence);
+// A job can involve forwarding other people's CVs or sending letters to
+// clients. Limit this distinction to hints on an already unresolved clause.
+// It must never remove a hold or grant permission to attach a document.
+function workLetter(action: string) {
+  const at = action.indexOf("LETTER");
+  if (at < 0 || at !== action.lastIndexOf("LETTER")) return false;
+  const target = action.slice(at + "LETTER ".length);
+  if (/^with CV you SEND to (?:\w+ ){1,4}on (?:an? |the )?(?:their|\w+'s) behalf$/.test(target)) return true;
+  return !/\b(?:CV|applications?|applying)\b/.test(target)
+    && /^(?:with each (?:\w+ ){1,3}you SEND|when sending (?:an? |the )?\w+) to an? \w+$/.test(target);
+}
+
+export function instruction(sentence: string, action: string) {
+  const raw = instructionText(action);
   const rule = direction(raw);
   const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
-  return { rule, writing, suggested: writing && rule === "unclear" && writingHint(sentence, raw) };
+  const unresolved = rule === "unclear" && !workLetter(action);
+  const suggested = unresolved && writing && writingHint(sentence, raw);
+  const refused = unresolved && (/\b(?:DONOT SEND LETTER|SEND CV only)\b/.test(action)
+    || /^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action));
+  return { rule, writing, suggested, refused };
 }
