@@ -200,6 +200,12 @@ function outsideSubmission(sentence: string, action: string, independent: boolea
     && !/\b(?:apply|applications?|you|your|supply|evidence|proof|send us)\b/.test(sentence);
 }
 
+// A separate task or an accessibility notice can have its own condition.
+// Don't extend that condition across a joined document instruction.
+export function separateNotice(s: string) {
+  return outsideSubmission(s, s, false) || /^(?:if you need this advert|please let us know if you (?:need|require))\b/.test(s);
+}
+
 function requiresRoute(s: string) {
   if (/\b(?:EMAIL|message (?:field|box)|SEND (?:it )?to|DONOT (?:apply|SEND (?:through|via|on|by))|apply (?:online )?(?:at|via|through)|e-?mail (?:your |all )?applications? to|redirected to)\b/.test(s)) return true;
   if (/\b(?:phone|call|contact|ring|go|visit) .{0,40}to apply\b/.test(s)

@@ -1,6 +1,20 @@
 import { CalendarDays } from "lucide-react";
+import type { documentCheck } from "@/lib/jobs";
 import { formatDate, ukDate } from "@/lib/text";
-import { cx } from "./ui";
+import { Badge, cx } from "./ui";
+
+export function DocumentBadges({ requested, check, held }: {
+  requested: boolean; check: ReturnType<typeof documentCheck>; held?: boolean;
+}) {
+  return (
+    <>
+      {requested && <Badge tone="warn">{check ? "Check letter or statement" : "Cover letter requested"}</Badge>}
+      {check === "instructions" && !held && <Badge tone="warn">Check document instructions</Badge>}
+      {check === "incomplete" && <Badge>Incomplete advert</Badge>}
+      {check === "length" && <Badge>Long advert</Badge>}
+    </>
+  );
+}
 
 export function statusTone(s: string | null) {
   if (s === "offer" || s === "accepted") return "good" as const;

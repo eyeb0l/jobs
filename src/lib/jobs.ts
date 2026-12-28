@@ -138,10 +138,12 @@ function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[]
 
 export const DESCRIPTION_LIMIT = 60_000;
 
+const normaliseLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
+
 // The browser may already have cut pasted text at maxlength. A trailing
 // space must not turn the clipped text into an apparently complete advert.
 export function advertInput(raw: string) {
-  const text = raw.replace(/\r\n?/g, "\n");
+  const text = normaliseLineEndings(raw);
   return text.length >= DESCRIPTION_LIMIT ? text : text.trim();
 }
 
@@ -166,6 +168,11 @@ export function applicationWarning(policy: AdvertDocuments, url: string | null) 
     return "NIJobFinder requires a message but the advert rules out a letter.";
   }
   return documentWarning(policy);
+}
+
+export function documentCheck(policy: AdvertDocuments, warning: string | null) {
+  if (policy.packets === "review" && (policy.reason === "incomplete" || policy.reason === "length")) return policy.reason;
+  return warning ? "instructions" as const : null;
 }
 
 function toJob(r: JobRow): Job {
@@ -383,7 +390,11 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
       "SELECT title, company, location, url, apply_url, external_id, description FROM jobs WHERE id = ?", id,
     );
     if (!current) throw new Error("Job not found.");
-    if (j.description !== undefined && j.description !== current.description) {
+    // The form sends LF even for legacy CRLF adverts. Keep the exact text
+    // used in the assessment hash when the words and line breaks match.
+    if (j.description !== undefined && normaliseLineEndings(j.description) === normaliseLineEndings(current.description)) {
+      delete map.description;
+    } else if (j.description !== undefined) {
       // Even undoing the edit cannot restore the score without its letter hint.
       map.cover_letter_requested = map.match_basis = null;
       // Form submission trims trailing spaces, including those on legacy

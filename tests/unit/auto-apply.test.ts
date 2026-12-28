@@ -961,6 +961,21 @@ test("a preselected CV is left alone after a stale check, revoked permission, ch
   assert.equal(getApplication(jobId), null);
 });
 
+test("editing a saved job preserves the assessed text when only line endings differ", async () => {
+  const original = advert + "\r\nApply online.";
+  const id = await save(url, original);
+  const job = getJob(id)!;
+  assert.ok(job.matchBasis);
+  const description = original.replace("\r\n", "\n");
+  updateJobDetails(id, { description });
+  assert.equal(getJob(id)!.description, original);
+  assert.equal(candidateFor(id, inputs())!.blocked, null);
+  saveMatch(job, { ...job.match!, coverLetterRequested: true }, "mock", job.matchBasis);
+  updateJobDetails(id, { salaryText: "£32,000", description });
+  assert.equal(getJob(id)!.coverLetterRequested, true);
+  assert.match(candidateFor(id, inputs())!.blocked!, /Reassess/);
+});
+
 test("restoring the advert cannot clear an assessment warning and reuse its score", async () => {
   configure("send", { sites: ["NIJobs", "NIJobFinder"] });
   for (const board of [url, finder]) {

@@ -35,6 +35,8 @@ If auto-apply is in use, stop new work before updating either component. Let any
 
 After the app update, download the extension from **Settings → Browser extension**, replace the unpacked files and reload it in Chrome. Check the version on the extension card. For a previously enabled browser, select **Check forms only** in Jobs before restarting site checks. Verify **Recent activity** and compare any review warnings with the original advert. Leave automatic sending off until separately authorised.
 
+During the check, compare the visible description with the saved text on each board. A heading or table can make two copies differ, but so can a missing application instruction. If the saved text is complete and the warning persists, check the original and apply manually. Do not change the wording just to clear the warning.
+
 The new app and worker pause when paired with an older counterpart. If both are rolled back, the earlier rules apply again, including to previously saved adverts. Keep checks stopped during rollback. No database migration enforces the new restrictions on an old app.
 
 ### Release the app

@@ -686,23 +686,23 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
   };
   run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
   check(true);
-  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "instructions");
   updateJobDetails(job, { description: "Do not send a covering letter." });
   run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
   check(false);
   assert.equal(getJob(job)?.documentWarning, null);
   run("UPDATE jobs SET url = ? WHERE id = ?", "https://www.nijobfinder.co.uk/job/2500001/adviser/", job);
   assert.match(getJob(job)!.documentWarning!, /NIJobFinder requires a message/);
-  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "instructions");
   updateJobDetails(job, { description: "Please send a covering letter." });
   check(true);
-  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, false);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, null);
   run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
   updateJobDetails(job, { description: "Apply online." });
   check(false);
   run("UPDATE jobs SET description_truncated = 1 WHERE id = ?", job);
   assert.equal(getJob(job)?.documentPolicy.packets, "review");
-  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
+  assert.equal(getBulkPack(batch)?.items[0]?.documentCheck, "incomplete");
 });
 
 test("bulk writing and quick exports check current authorship rules, including on a retry", async () => {

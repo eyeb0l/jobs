@@ -1,4 +1,5 @@
 import type { ApplySite } from "./job-url";
+import type { documentCheck } from "./jobs";
 import type { ApplicationStatus } from "./types";
 
 /** Client-safe shape of a bulk-apply pack, shared by the page, the status API and the server code. */
@@ -15,7 +16,7 @@ export interface BulkItem {
   scoreEstimated: boolean;
   closingDate: string | null;
   coverLetterRequested: boolean;
-  checkDocuments: boolean;
+  documentCheck: ReturnType<typeof documentCheck>;
   /** Where to apply, or the advert if no separate application link is known. */
   link: string | null;
   applicationStatus: ApplicationStatus | null;

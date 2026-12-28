@@ -2,14 +2,14 @@ import { MapPin, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { fetchNowAction } from "@/app/actions/jobs";
 import { jobHref, withJobList } from "@/lib/job-search";
-import type { Job, RankedJob } from "@/lib/jobs";
+import { documentCheck, type Job, type RankedJob } from "@/lib/jobs";
 import { detectsRelocationSupport, needsMove, type JobLocation } from "@/lib/location";
 import { SOURCE_LABELS } from "@/lib/sources";
 import { formatGBP, relativeDays } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
 import { SelectJob } from "./bulk-select";
 import { ActionForm, SubmitButton } from "./forms";
-import { ClosingDate, statusTone } from "./job-meta";
+import { ClosingDate, DocumentBadges, statusTone } from "./job-meta";
 import { TriageButtons } from "./triage";
 import { Badge, LinkButton, ScoreChip } from "./ui";
 
@@ -91,8 +91,7 @@ export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobL
         {salary && <span className="font-medium text-ink-2">{salary}</span>}
         <RelocationBadges place={place} description={job.description} />
         {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}
-        {job.documentWarning ? <Badge tone="warn">Check document instructions</Badge> :
-          job.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
+        <DocumentBadges requested={job.documentPolicy.requested} check={documentCheck(job.documentPolicy, job.documentWarning)} />
         {job.triage === "dismissed" && <Badge>Dismissed</Badge>}
         {job.closingDate && <ClosingDate date={job.closingDate} />}
         {!!rankShift && <span className="text-accent">Adaptive {rankShift > 0 ? "+" : ""}{rankShift.toFixed(1)} pts</span>}

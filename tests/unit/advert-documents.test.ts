@@ -90,6 +90,7 @@ test("job duties and notices cannot hide a second instruction when the board joi
     "CVs will be kept on file for six months",
     "Process customer invoices and chase overdue accounts",
     "At interview you will be asked to bring proof of identity",
+    "If you are invited to interview bring proof of your right to work",
     "You will prepare monthly reports for the team",
   ]) {
     assert.equal(advertDocuments(notice).packets, "either", notice);
@@ -107,9 +108,11 @@ test("job duties and notices cannot hide a second instruction when the board joi
       }
     }
     for (const ban of ["Please send your CV only", "Do not attach a letter of application"]) {
-      const policy = advertDocuments(notice + "\n" + ban);
-      assert.equal(policy.letterRefused, true);
-      assert.equal(policy.packets, "review");
+      for (const text of [notice + "\n" + ban, ban + "\n" + notice]) {
+        const policy = advertDocuments(text);
+        assert.equal(policy.letterRefused, true, text);
+        assert.equal(policy.packets, "review", text);
+      }
     }
   }
 });

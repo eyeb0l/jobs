@@ -344,6 +344,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             {job.descriptionTruncated && (
               <p className="mb-3 text-[0.85rem] text-warn">
                 Some wording may be missing. Paste the full advert under “Edit details” and mark it complete before reassessing.
+                If the text already matches the original, check the instructions and apply manually.
               </p>
             )}
             <div className="prose-job mt-3 max-h-[640px] overflow-y-auto rounded-[8px] border border-line bg-surface p-5 text-[0.93rem] leading-relaxed text-ink-2">
@@ -381,7 +382,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <h2 className="font-semibold">Application documents</h2>
             {warning ? (
               <Notice tone="warn" className="mt-2">
-                {warning} Auto-apply will skip this job.
+                {warning}{advert && " Auto-apply will skip this job."}
                 {!!passages.length && (
                   <span className="mt-1 flex flex-wrap gap-x-3">
                     {passages.map(({ start }, i) => (

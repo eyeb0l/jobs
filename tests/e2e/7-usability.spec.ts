@@ -315,7 +315,9 @@ test("a clipped advert stays on hold until corrected, then links to conflicting 
   await page.keyboard.insertText(body.padEnd(60_000, " ") + "No cover letters.");
   expect((await paste.inputValue()).length).toBe(60_000);
   await page.getByRole("button", { name: "Add job", exact: true }).click();
-  await expect(page.getByText(/Incomplete advert.*Auto-apply/)).toBeVisible();
+  await expect(page.locator("#documents")).toContainText("Incomplete advert.");
+  await expect(page.locator("#documents")).not.toContainText("Auto-apply will skip");
+  await expect(page.getByText(/If the text already matches the original, check the instructions and apply manually/)).toBeVisible();
   await expect(page.getByRole("link", { name: "See wording in advert" })).toHaveCount(0);
   await page.getByText("Edit details", { exact: true }).click();
   const confirm = page.getByLabel(/replaced the incomplete text/);
@@ -324,10 +326,11 @@ test("a clipped advert stays on hold until corrected, then links to conflicting 
   await save.click();
   await expect(page.getByText(/Replace the incomplete text/)).toBeVisible();
   await page.getByLabel("Advert text").fill(body + "\n\nSend a cover letter. No covering letters.");
+  await page.getByLabel("Link to advert").fill("https://www.nijobs.com/job/venue-assistant/fleet-hall-job900099810");
   await confirm.check();
   await save.click();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByText(/conflicting cover letter instructions/)).toBeVisible();
+  await expect(page.getByText(/conflicting cover letter instructions.*Auto-apply will skip this job/)).toBeVisible();
   await page.getByRole("link", { name: "See instruction 2" }).click();
   await expect(page.locator("#instruction-1")).toBeInViewport();
   await expect(page.locator("#instruction-1")).toHaveText("No covering letters.");

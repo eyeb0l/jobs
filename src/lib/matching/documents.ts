@@ -23,14 +23,16 @@ export function chooseDocuments({ packets }: AdvertDocuments, field: LetterField
 
 export function documentWarning(plan: AdvertDocuments) {
   if (plan.packets !== "review") return null;
-  if (plan.reason === "incomplete") return "Incomplete advert.";
-  if (plan.reason === "length") return "Assessment and drafting only see the start of this long advert. Check the full text before applying.";
+  const request = plan.requested ? " Check the requested letter or statement against the original advert." : "";
+  if (plan.reason === "incomplete") return "Incomplete advert." + request;
+  if (plan.reason === "length") return "Assessment and drafting only see the start of this long advert." +
+    (request || " Check the full text before applying.");
   if (plan.reason === "conflict") return "The advert gives conflicting cover letter instructions.";
   if (plan.reason === "delivery") return plan.requested
     ? "Check how to apply and whether you need to write a letter or statement."
     : "Check how and where the employer accepts applications.";
   if (plan.reason === "response" && !plan.requested) return "Check for a specific answer or declaration before applying.";
-  if (plan.reason === "authorship") return "Check the employer’s rules on AI and outside help before drafting anything.";
+  if (plan.reason === "authorship") return "Check the employer’s rules on AI and outside help before drafting anything." + request;
   if (plan.reason === "format") return plan.requested
     ? "Check the letter or statement instructions and any length or format limits."
     : "Check the length or format the employer asks for.";

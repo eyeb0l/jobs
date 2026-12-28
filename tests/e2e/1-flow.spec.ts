@@ -213,7 +213,8 @@ test("add a job, assess it, tailor CV and write a cover letter", async ({ page }
   await page.getByRole("button", { name: "Add job" }).click();
   await expect(page).toHaveURL(/\/jobs\/[\w-]+\?added=1/);
   await expect(page.getByRole("heading", { level: 1, name: "Data Analyst" })).toBeVisible();
-  await expect(page.getByText(/Check the requested letter or statement.*Auto-apply will skip this job/)).toBeVisible();
+  await expect(page.getByText("Check the requested letter or statement against the advert before applying.")).toBeVisible();
+  await expect(page.locator("#documents")).not.toContainText("Auto-apply will skip");
   await expect(page.getByText("On their wishlist")).toBeVisible();
   const jobUrl = page.url().replace(/\?.*$/, "");
   await shot(page, "job", info.project.name);

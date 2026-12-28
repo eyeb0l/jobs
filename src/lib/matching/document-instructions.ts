@@ -1,4 +1,4 @@
-import { applicantPrefix, deadline } from "./advert-clauses";
+import { applicantPrefix, deadline, separateNotice } from "./advert-clauses";
 
 // Consume only recognised framing, anchored to the ends of the instruction.
 // A condition, different channel, or third object must survive this step.
@@ -156,13 +156,25 @@ function workLetter(action: string) {
     && /^(?:with each (?:\w+ ){1,3}you SEND|when sending (?:an? |the )?\w+) to an? \w+$/.test(target);
 }
 
+// A board can join a refusal to another sentence. Only carry the refusal
+// into the tracker when the instruction stands on its own. In particular,
+// "do not send a CV only" and limits on a letter still allow a letter.
+function separateRefusal(action: string) {
+  if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
+  const ban = /(?:^|\bplease )SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
+  if (!ban) return false;
+  const before = action.slice(0, ban.index).replace(/(?:,? and)? $/, "");
+  if (/\b(?:if|unless|who|when|except)\b/.test(before) && !separateNotice(before)) return false;
+  const rest = action.slice(ban.index + ban[0].length).replace(/^,?(?: and)? /, "");
+  return !rest || separateNotice(rest) || /^(?:we|our|you|the|please|DONOT|SEND|CV|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
+}
+
 export function instruction(sentence: string, action: string) {
   const raw = instructionText(action);
   const rule = direction(raw);
   const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
   const unresolved = rule === "unclear" && !workLetter(action);
   const suggested = unresolved && writing && writingHint(sentence, raw);
-  const refused = unresolved && (/\b(?:DONOT SEND LETTER|SEND CV only)\b/.test(action)
-    || /^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action));
+  const refused = unresolved && separateRefusal(action);
   return { rule, writing, suggested, refused };
 }

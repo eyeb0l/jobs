@@ -105,6 +105,21 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     assert.ok(copies[0].source === "document" && copies[0].id === id, flow);
   }
 
+  for (const description of [
+    "Please do not send a CV only. Include a covering letter.",
+    "Applicants who send a CV only will not be considered.",
+    "Please do not send a cover letter longer than one page.",
+    "Do not attach your cover letter as an image.",
+    "Send your CV only if you meet the criteria.",
+  ]) {
+    const { job, letter } = await drafts();
+    updateJobDetails(job, { description });
+    setStatus(job, "applied");
+    const copy = submittedDocuments(job).find(d => d.kind === "cover_letter");
+    assert.ok(copy?.source === "document" && copy.id === letter.id, description);
+    assert.equal(getJob(job)!.documentPolicy.packets, "review", description);
+  }
+
   const { job, letter } = await drafts();
   cvOnly(job);
   const choice = `${letter.id}|${letter.updatedAt}`;

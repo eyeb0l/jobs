@@ -8,7 +8,7 @@ import { canRetry, packCounts, pastPreparing, pollDelay, readyToSend, type BulkI
 import { jobHref, withJobList } from "@/lib/job-search";
 import { APPLICATION_STATUSES } from "@/lib/types";
 import { ActionForm, Spinner, SubmitButton } from "./forms";
-import { ClosingDate, statusTone } from "./job-meta";
+import { ClosingDate, DocumentBadges, statusTone } from "./job-meta";
 import { Badge, EmptyState, LinkButton, Notice, ScoreChip, buttonClass } from "./ui";
 
 /** The newest snapshot from either the server render (after an action) or the status API. */
@@ -153,8 +153,7 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
           {item.company && <span className="text-ink-2">{item.company}</span>}
           {item.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{item.location}</span>}
           {item.closingDate && <ClosingDate date={item.closingDate} />}
-          {item.status !== "held" && (item.checkDocuments ? <Badge tone="warn">Check document instructions</Badge> :
-            item.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>)}
+          <DocumentBadges requested={item.coverLetterRequested} check={item.documentCheck} held={item.status === "held"} />
         </div>
         {notes.length > 0 && <p className="mt-1.5 text-[0.84rem] text-muted">{notes.join(" · ")}</p>}
         {!!doc?.errors && (

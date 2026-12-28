@@ -517,6 +517,12 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
       expect((await visit(content.replace(visibleAdvert(1), ""))).reason).toBe("advert");
       expect((await visit(content.replace("</div>", " CVs will not be accepted.</div>"))).reason).toBe("advert");
     }
+    // The outer description may be a heading or may contain a real restriction.
+    // Trust neither copy alone, even if the inner one agrees with the JSON-LD.
+    for (const extra of ["<h2>Job description</h2>", "<p>CVs will not be accepted.</p>"]) {
+      const nested = `<section id="job-description">${extra}${visibleAdvert(1)}</section>`;
+      expect((await visit(base.replace(visibleAdvert(1), nested))).reason).toBe("advert");
+    }
     expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
     expect((await visit(base + "<section><h2>How to apply</h2>Attach two references.</section>")).reason).toBe("advert");
     // Compare the packaged script against the importer's two decoding steps.
