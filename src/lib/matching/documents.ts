@@ -1,4 +1,4 @@
-import { excludesOtherRoute, instruction, writingHint } from "./document-instructions";
+import { excludesOtherRoute, instruction } from "./document-instructions";
 import { advertText, documentsIn, background, otherConstraint, submissionVerbs, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. A writing hint alone cannot settle what
@@ -45,7 +45,8 @@ function listInstruction(raw: string, sentence: string) {
   return documentsIn(items.at(-1)!);
 }
 
-type Signal = ReturnType<typeof instruction> | Constraint;
+type Signal = ReturnType<typeof instruction>["rule"] | Constraint;
+const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
 // names changes string lengths and would highlight the wrong words.
@@ -66,7 +67,7 @@ function clauses(description: string) {
 // cannot cancel an earlier restriction, or turn a hint into permission.
 function read(description: string) {
   const parts = clauses(description);
-  const hasDocument = parts.some(part => /\b(?:LETTER|STATEMENT|EMAIL|CV)\b/.test(part.sentence));
+  const hasDocument = parts.some(part => namedDocument.test(part.sentence));
   const rules = new Map<Signal, number>();
   let named = false;
   let suggestion = false;
@@ -75,7 +76,6 @@ function read(description: string) {
     if (!sentence) continue;
     const action = sentence.replace(submissionVerbs, "SEND");
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
-    const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
     const record = (signal: Signal | undefined) => {
       if (signal && !rules.has(signal)) rules.set(signal, index);
     };
@@ -83,26 +83,26 @@ function read(description: string) {
       record("optional");
       continue;
     }
-    if (writing || /\bCV\b/.test(sentence)) {
+    if (namedDocument.test(sentence)) {
       if (background(sentence)) continue;
+      const { rule, writing, suggested } = instruction(sentence);
       named ||= writing;
-      const rule = instruction(sentence);
+      suggestion ||= suggested;
       record(rule);
       if (rule !== "unclear") continue;
-      suggestion ||= writingHint(sentence);
     }
-    // A bullet can introduce a restriction. It cannot detach a condition
-    // or a refusal from its object and grant permission on its own.
-    if (part.raw.includes("•") && /[^ •] *•.*[^ •]/.test(part.raw)) {
-      for (const fragment of part.raw.split("•")) {
-        if (!fragment.trim()) continue;
-        const bullet = documentsIn(fragment);
-        if (bullet !== sentence && !/\b(?:CV|LETTER|STATEMENT|EMAIL)\b/.test(bullet)) {
-          record(otherConstraint(bullet, hasDocument));
+    record(otherConstraint(sentence, hasDocument, action));
+    // A break or heading can introduce a separate demand. Read the whole
+    // sentence first. Fragments may add restrictions but never permission.
+    if (part.raw.includes("•") || part.raw.includes(": ") || part.raw.includes(" - ")) {
+      for (const fragment of part.raw.split(/•|: | - /)) {
+        if (!/\S \S/.test(fragment)) continue;
+        const item = documentsIn(fragment);
+        if (item !== sentence && !namedDocument.test(item)) {
+          record(otherConstraint(item, hasDocument));
         }
       }
     }
-    record(otherConstraint(sentence, hasDocument, action));
   }
   return { rules, named, suggestion, parts };
 }

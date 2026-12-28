@@ -10,6 +10,8 @@ test("the advert and the inspected field must agree on every attachment", () => 
     ["No covering letter required.", false, ["cv", "cv", "both"]],
     ["Applicants who do not supply a covering letter will be rejected.", true, ["review", "both", "both"]],
     ["Applications with a cover letter will be rejected.", false, ["cv", "cv", "review"]],
+    ["Applications without a covering letter won't go forward for interview.", true, ["review", "both", "both"]],
+    ["Applications with a covering letter won't go forward for interview.", false, ["cv", "cv", "review"]],
     ["A cover letter is required.", true, ["review", "both", "both"]],
     ["Send a supporting statement. No cover letters.", true, ["review", "review", "review"]],
   ] as const) {
@@ -86,6 +88,9 @@ test("a request to address a topic or write a statement is visible without autho
     ["Applications with no supporting statement will be rejected.", true],
     ["We require a supporting statement, not a cover letter.", true],
     ["Please attach a cover letter explaining your interest.", true],
+    ["Please write us a letter as part of your application explaining why you want this role.", true],
+    ["What to submit\n• A CV\n• A covering letter (maximum 250 words).", true],
+    ["CVs, cover letters and portfolios will not be considered.", false],
     ["Apply with a covering letter for this post with optional overtime.", true],
     ["Include a covering letter for the optional scheme.", false],
     ["Applications without a cover letter will not be considered for the optional scheme.", false],
@@ -127,6 +132,8 @@ test("a direct request for a written answer cannot be satisfied by standard atta
   }
   for (const duty of [
     "Write SQL and use Power BI, Excel and Python to automate reports.",
+    "Write code that runs on our production servers.",
+    "You’ll also provide support to our customers.",
     "Answer customer questions and write reports.",
     "You will write reports and answer calls.",
   ]) assert.equal(advertDocuments(duty + " Submit a CV.").packets, "either", duty);
@@ -154,6 +161,11 @@ test("recognises the scope of direct instructions across ordinary advert layouts
     ["How to apply\nSend a copy of your latest CV and a cover letter using the Apply button.", "both"],
     ["We ask for a short covering letter. One Saturday shift a month is required.", "both"],
     ["A covering letter is mandatory for all applicants.", "both"],
+    ["Applications should comprise a CV and covering letter.", "both"],
+    ["A covering letter is not permitted.", "cv"],
+    ["Apply using the button below and upload your CV.", "either"],
+    ["Submit a CV and cover letter with your application.", "both"],
+    ["Send a CV only for the initial sift. We'll request a letter of application at interview.", "cv"],
     ["A cover letter is entirely optional. You don't need to include one.", "either"],
     ["There is no requirement for a covering letter. Please upload your CV.", "either"],
     ["Please attach your CV but leave the cover message blank.", "cv"],
@@ -183,6 +195,8 @@ test("a request that needs a particular response stays visible for manual prepar
 test("separate instructions can require a person even without a document name", () => {
   for (const extra of [
     "Quote the vacancy number in the subject line.",
+    "Write the code B17 on each attachment.",
+    "For consideration, attach your qualifications.",
     "Give us the names and addresses of two referees.",
     "All materials must be your own work.",
     "Only handwritten submissions are considered.",
@@ -220,6 +234,12 @@ test("a bullet can introduce a new restriction but cannot remove a qualification
     assert.equal(advertDocuments("Cover letter optional. We provide training\n• " + restriction).packets, "review", restriction);
   }
   assert.equal(advertDocuments("Do not send\n• a CV and covering letter.").packets, "review");
+  for (const divider of [": ", "\n", "\n\n", " — ", "\n• "]) {
+    for (const demand of ["A portfolio is compulsory.", "State your notice period.", "Return the signed form."]) {
+      const text = "A cover letter is optional. We provide training" + divider + demand;
+      assert.equal(advertDocuments(text).packets, "review", text);
+    }
+  }
   assert.equal(advertDocuments("Send a CV and cover letter\n• only if you are external.").packets, "review");
   assert.equal(advertDocuments("Experience using email is essential. No cover letters.").packets, "cv");
 });
