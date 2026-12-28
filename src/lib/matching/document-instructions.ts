@@ -118,10 +118,17 @@ function direction(raw: string) {
 // A person may need to write a specific response. Reuse the same grammar to
 // recognise a statement, but never let that reading authorise an attachment.
 function writingHint(sentence: string, raw: string) {
-  const text = raw.replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
-  if (/\b(?:please SEND|would (?:like|love) to see|we(?:'ll| will)? need) (?:the following .{1,90}|CV (?:and )?)?LETTER\b/.test(text)
-    && !/\b(?:optional|at your discretion|unless|only if|may|DONOT|not|no|encourage|if you (?:want to|wish))\b/.test(text)) return true;
-  if (/\bLETTER (?:please )?(?:tell us|share|describe|explain|outline)\b/.test(text)) return true;
+  // Scope a request under its own heading. An optional staff benefit in
+  // the preceding list does not make the application statement optional.
+  const prompt = raw.split(/\bhow to apply /).at(-1)!;
+  const text = prompt.replace(/\b(?:STATEMENT|EMAIL)\b/g, "LETTER");
+  const voluntary = /\b(?:optional|at your discretion|unless|only if|may|DONOT|not|no(?! more than| longer than)|encourage|if you (?:want to(?! (?:apply|join|be part of)\b)|wish|choose to|decide to))\b/;
+  if (!voluntary.test(text)) {
+    if (/\b(?:please SEND(?: and SEND)?(?: us)?|would (?:like|love) to see|we(?:'ll| will)? need) (?:the following .{1,90}|CV (?:and )?)?LETTER\b/.test(text)) return true;
+    if (/^(?:use|fill in|fill out|complete) LETTER (?:section|on |in |to )/.test(text)) return true;
+    if (/\b(?:you will be|applicants are) asked to complete (?:CV and )?LETTER\b/.test(text)) return true;
+    if (/\bLETTER (?:please )?(?:tell us|share|describe|explain|outline|detail|set out)\b/.test(text)) return true;
+  }
   return text.split(/\b(?:but|however)\b|, (?=not |no )/).some(part => {
     if (!/\bLETTER\b/.test(part)) return false;
     if (direction(part === text ? text : instructionText(part.trim())) === "required") return true;

@@ -406,14 +406,36 @@ test("a benefits list cannot transfer or hide conditions on application document
   }
 });
 
+test("a prompt to write in the form stays visible without authorising a standard letter", () => {
+  for (const text of [
+    "Use your personal statement (in no more than 300 words) to outline your experience.",
+    "Please fill in the supporting statement section of the application.",
+    "In your covering letter please detail your work with customers.",
+    "If you want to join us, please attach and submit a CV and covering letter explaining why.",
+    "Extra pension payments are optional\nHow to apply: please send us a CV and letter of application detailing your skills.",
+  ]) {
+    const plan = advertDocuments(text);
+    assert.ok(plan.requested && plan.packets === "review", text);
+  }
+  for (const text of [
+    "If you choose to include a cover letter, please explain your interest.",
+    "You may use the supporting statement section if you wish.",
+    "Please do not use a personal statement to tell us your availability.",
+  ]) assert.equal(advertDocuments(text).requested, false, text);
+});
+
 test("warnings point back to the original wording, including both sides of a conflict", () => {
   const request = "Please upload a résumé and a COVERING letter.";
   const restriction = "Don’t send a cover letter!";
   const detail = "In the letter, give us your preferred location.";
+  const statement = "Use the supporting statement section on the form to explain how you meet the criteria.";
+  const route = "Email your application to the team.";
   const intro = "Pay from £13.50 an hour.  \n\n";
   for (const [text, expected] of [
     [intro + request + "\r\n" + detail, [detail]],
     [intro + restriction + " " + request, [restriction, request]],
+    [intro + statement + "\n" + route, [statement, route]],
+    [intro + restriction + " " + statement, [restriction, statement]],
     [intro + request, []],
     [intro, []],
   ] as const) {

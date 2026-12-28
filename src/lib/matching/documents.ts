@@ -26,10 +26,14 @@ export function documentWarning(plan: AdvertDocuments) {
   if (plan.reason === "incomplete") return "Incomplete advert.";
   if (plan.reason === "length") return "Assessment and drafting only see the start of this long advert. Check the full text before applying.";
   if (plan.reason === "conflict") return "The advert gives conflicting cover letter instructions.";
-  if (plan.reason === "delivery") return "Check how and where the employer accepts applications.";
+  if (plan.reason === "delivery") return plan.requested
+    ? "Check how to apply and whether you need to write a letter or statement."
+    : "Check how and where the employer accepts applications.";
   if (plan.reason === "response" && !plan.requested) return "Check for a specific answer or declaration before applying.";
   if (plan.reason === "authorship") return "Check the employer’s rules on AI and outside help before drafting anything.";
-  if (plan.reason === "format") return "Check the length or format the employer asks for.";
+  if (plan.reason === "format") return plan.requested
+    ? "Check the letter or statement instructions and any length or format limits."
+    : "Check the length or format the employer asks for.";
   if (plan.reason === "assessment") return "Check the original advert for a possible letter or statement request.";
   return plan.requested ? "Check the requested letter or statement against the advert before applying."
     : "Check the advert’s document instructions before applying.";
@@ -40,7 +44,7 @@ export function documentWarning(plan: AdvertDocuments) {
 // start of a sentence. Keep any condition attached to its object.
 const rolePrefix = /^(?:(?:requirements|benefits|about the role|(?:full|paid|on-the-job) training|(?:part|full)[ -]time|(?:flexible|weekend|evening|shift) (?:hours|work|shifts)|\d+ hours(?: per week)?) )+/;
 
-type Signal = ReturnType<typeof instruction>["rule"] | Constraint;
+type Signal = ReturnType<typeof instruction>["rule"] | Constraint | "writing";
 const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
@@ -65,7 +69,6 @@ function read(description: string) {
   const hasDocument = parts.some(part => namedDocument.test(part.sentence));
   const rules = new Map<Signal, number>();
   let named = false;
-  let suggestion = false;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence) continue;
@@ -82,20 +85,20 @@ function read(description: string) {
       if (background(sentence)) continue;
       const { rule, writing, suggested } = instruction(sentence);
       named ||= writing;
-      suggestion ||= suggested;
+      if (suggested) record("writing");
       record(rule);
       if (rule !== "unclear") continue;
     }
     record(otherConstraint(sentence, hasDocument, action));
   }
-  return { rules, named, suggestion, parts };
+  return { rules, named, parts };
 }
 
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {
-  const { rules, named, suggestion } = read(description);
+  const { rules, named } = read(description);
   const required = rules.has("required");
   const letterRefused = rules.has("refused");
-  const requested = required || suggestion || (!named && !letterRefused && assessment === true);
+  const requested = required || rules.has("writing") || (!named && !letterRefused && assessment === true);
   const review = { requested, letterRefused, packets: "review" } as const;
   // Bulk writing needs to see authorship restrictions even if the employer
   // also gives conflicting instructions about which files to attach.
@@ -117,6 +120,10 @@ export function documentPassages(description: string, plan: AdvertDocuments) {
   if (!reason || reason === "incomplete" || reason === "length" || reason === "assessment") return [];
   const { parts, rules } = read(description);
   const sources: Signal[] = reason === "conflict" ? ["required", "refused", "optional"] : [reason];
+  // The limit or delivery route can be in a different paragraph from
+  // the writing task. Link to both so the applicant can check the scope.
+  if (reason === "delivery" || reason === "format" || reason === "authorship") sources.push("required", "writing", "refused");
+  if (reason === "unclear" || reason === "response") sources.push("writing", "refused");
   const wanted = new Set(sources.map(s => rules.get(s)));
   return parts.flatMap(({ start, end }, index) => {
     if (!wanted.has(index)) return [];
