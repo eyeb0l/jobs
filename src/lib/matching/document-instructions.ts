@@ -19,10 +19,11 @@ function instructionText(action: string) {
     .replace(/^applications (?:should|must) comprise /, "SEND ")
     .replace(applicantPrefix, "").replace(/^(?:please |simply )/, "")
     .replace(/^(?:not to|refrain from) (?:SEND|including|sending|attaching) /, "DONOT SEND ")
+    .replace(/^DONOT SEND(?: us)? LETTER(?: to us| (?:in|as part of) your application| at (?:this|any) stage)?$/, "DONOT SEND LETTER")
     .replace(/^DONOT forget to SEND /, "SEND ")
     .replace(/^we (?:suggest|recommend) (?:sending|attaching|uploading|submitting) CV$/, "SEND CV")
     .replace(requestVerb, "ASK ")
-    .replace(/(?: please| for this (?:role|post|job|vacancy))$/, "")
+    .replace(/(?: please| for this (?:role|post|job|position|vacancy))$/, "")
     .replace(/ or (?:ring|call|contact|phone) (?:the (?:office|team)|us) for (?:a )?(?:confidential|informal) (?:chat|discussion)(?: about the (?:role|post))?$/, "")
     .replace(/ (?:when (?:you apply|applying)|with your application|to apply|in the first instance)$/, "")
     .replace(/^(only CV|(?:ASK )?CV only) for the initial (?:sift|stage)$/, "$1")
@@ -41,7 +42,7 @@ function requestObject(text: string) {
 // applicants WITH a letter and rejecting those WITHOUT one are distinct.
 function rejectedObject(s: string) {
   const refusal = s.match(/^(?:(?:we|the (?:selection |hiring )?panel) )?(?:(?:will )?(?:reject|ignore)|(?:DONOT|will not|won't|are unable to) (?:consider|accept|shortlist|review|read)) (.+)$/)
-    ?? s.match(/^(.+) (?:(?:won't|will not) go forward for interview|will be (?:rejected|ignored)|(?:will not be|(?:is|are) not) (?:accepted|considered|shortlisted|reviewed|read))$/);
+    ?? s.match(/^(.+) (?:(?:won't|will not) go forward for interview|(?:will be|is|are) (?:automatically )?(?:rejected|ignored)|(?:will not be|(?:is|are) not) (?:accepted|considered|shortlisted|reviewed|read))$/);
   return refusal?.[1] ?? s.match(/^no (applications .+) will be (?:considered|accepted)$/)?.[1];
 }
 
@@ -61,29 +62,44 @@ function applicationDecision(s: string) {
   const object = refusal ?? acceptance?.[1];
   if (!object) return;
   if (refusal && (object === "LETTER" || object === "applications containing anything other than CV")) return "refused";
-  const group = object.match(/^(?:applications|applicants) (?:that |which |who )?(.+)$/)?.[1];
+  const group = object.match(/^(?:any |all )?(?:applications?|applicants|CV) (?:submitted |received |that |which |who )?(.+)$/)?.[1]
+    ?.replace(/SEND LETTER with CV$/, "SEND LETTER");
   if (group && /^(?:without|with no|lacking|missing|lack|DONOT SEND|(?:fail|forget) to SEND|(?:are )?unaccompanied by) LETTER$/.test(group)) {
     return refusal ? "required" : "optional";
   }
-  if (refusal && group && /^(?:with|containing|including|SEND) LETTER$/.test(group)) return "refused";
+  if (refusal && group && /^(?:with|containing|including|accompanied by|SEND) LETTER$/.test(group)) return "refused";
+}
+
+// These phrases close the preceding list. They say nothing on their own
+// about whether that list already included a letter.
+export function excludesExtras(s: string) {
+  return /^(?:DONOT SEND(?: us)?|we (?:DONOT|will not|won't) accept) (?:anything else|any (?:other|additional) (?:files|documents) or messages)$/.test(s)
+    || /^(?:nothing else is (?:permitted|accepted)|it is all (?:that )?we (?:will )?accept|any other material will (?:lead to|result in) rejection)$/.test(s)
+    || /^(?:leave the message box (?:blank|empty)|no text is permitted in the message box|DONOT write anything in the box marked [“"]SEND LETTER[”"])$/.test(s);
 }
 
 function direction(raw: string) {
   const outcome = applicationDecision(raw);
   if (outcome) return outcome;
   const s = requestObject(raw);
+  const extra = /^ASK CV (?:and|but) (.+)$/.exec(s);
+  if (extra && excludesExtras(extra[1])) return "refused";
   // Only an affirmative request can treat the objects as an unordered pair.
   const request = s.replace(/\b(CV|LETTER) (?:and|&|plus|\+|with|along with|together with|as well as|accompanied by) (CV|LETTER)\b/,
     (phrase, first, second) => first === second ? phrase : "PAIR");
   if (/^(?:ASK CV(?: and complete the required fields)?|CV (?:is )?required)$/.test(request)) return "neutral";
   if (/^CV is (?:sufficient|enough)(?: to get (?:started|things moving))?$/.test(s)) return "neutral";
   if (/^ASK CV to be considered(?: for (?:one of )?(?:our|the) (?:roles|vacancies|position))?$/.test(s)) return "neutral";
-  if (/^(?:ASK (?:LETTER|PAIR)|application documents PAIR)$/.test(request)
+  if (/^(?:ASK (?:LETTER|PAIR)|ASK PAIR (?:enclosed|or we DONOT consider you)|application documents PAIR|PAIR (?:are )?both required)$/.test(request)
+    || /^ASK (?:of the following (?:CV LETTER|LETTER CV)|CV and complete the required LETTER)$/.test(request)
     || /^(?:LETTER|PAIR) must (?:reach us|be (?:received|submitted|uploaded|attached|included))$/.test(request)
     || /^(?:LETTER|PAIR) (?:(?:is|are) (?:also )?)?required(?: with CV)?$/.test(request)
     || /^(?:only applications with LETTER will be (?:considered|accepted)|applications will only be (?:accepted|considered) (?:if accompanied by|with) LETTER)$/.test(s)
+    || /^(?:applications are incomplete without LETTER|only CV with LETTER can be considered|we (?:DONOT accept CV unless LETTER is included|can only accept CV if it comes with LETTER))$/.test(s)
     || /^(?:DONOT SEND CV without LETTER|CV must be accompanied by LETTER|LETTER must accompany CV|no LETTER(?:\?| =)? no (?:application|interview|job)(?: for you)?)$/.test(s)) return "required";
   if (/^(?:ASK just CV|(?:ASK |we accept )?CV (?:only|alone|and nothing else)|(?:ASK )?only (?:SEND )?CV(?: is required| will be accepted)?)$/.test(s)
+    || /^(?:CV is the (?:sole|only) document we (?:will )?accept|DONOT SEND(?: us)? anything (?:apart from|except) CV|no other (?:files|documents) or messages will be accepted alongside CV)$/.test(s)
+    || /^LETTER (?:will (?:lead to|result in) (?:automatic )?rejection|is not required and DONOT be included)$/.test(s)
     || /^(?:ASK )?CV (?:without|not|no|instead of|rather than|in place of) LETTER$/.test(s)) return "refused";
 
   // A complete CV demand can precede an independent letter instruction.
@@ -173,7 +189,8 @@ export function possibleLetter(action: string) {
 function workLetter(action: string) {
   const at = action.indexOf("LETTER");
   if (at < 0 || at !== action.lastIndexOf("LETTER")) return false;
-  if (/^you(?: will|'ll) SEND (?:CV and )?LETTER on behalf of (?:each|a|an|the) \w+$/.test(action)) return true;
+  if (/^you(?: will|'ll) SEND (?:CV and )?LETTER (?:on behalf of (?:each|a|an|the) \w+|to (?:each|a|the) (?:client|customer))$/.test(action)) return true;
+  if (/^(?:your duties SEND (?:writing|sending)|in this role you must SEND) LETTER (?:for|with|to) (?:each|a|the) (?:client|customer|tender|bid)$/.test(action)) return true;
   const target = action.slice(at + "LETTER ".length);
   if (/^with CV you SEND to (?:\w+ ){1,4}on (?:an? |the )?(?:their|\w+'s) behalf$/.test(target)) return true;
   return !/\b(?:CV|applications?|applying)\b/.test(target)
@@ -206,7 +223,9 @@ function directRefusal(raw: string, lead: string) {
 
 function separateRefusal(action: string, raw: string, source: string) {
   if (/^we (?:only accept|accept only) CV$/.test(action)) return true;
-  if (/^(?:please )?DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(action)) return true;
+  if (/^DONOT SEND (?:CV (?:and|or|&) LETTER|LETTER (?:and|or|&) CV)$/.test(raw)) return true;
+  const list = raw.replace(/\b(?:a |the )?(?:portfolios?|references?|(?:writing )?samples?|(?:write )?STATEMENT)\b/g, "OTHER");
+  if (/^DONOT SEND (?:LETTER or OTHER|OTHER or LETTER)$/.test(list)) return true;
   if (/^(?:please |we ask (?:you|applicants|candidates) to )?SEND just CV(?:$| when (?:you|they) apply\b)/.test(action)) return true;
   const ban = /(?:^|(?<=\bplease ))SEND CV only\b|\bDONOT SEND LETTER(?: with CV you SEND to us)?\b/.exec(action);
   if (!ban) return false;
@@ -229,12 +248,32 @@ function separateRefusal(action: string, raw: string, source: string) {
   return !rest || separateNotice(rest) || /^(?:we|our|you (?:must|should|will|can expect)|the|please|DONOT|SEND|applications|no|due to|essential|experience|ability to|need)\b/.test(rest);
 }
 
+// Flattened lists can put two complete directives in the same clause.
+// Recognise the evidence for each document independently, keeping the
+// entire mixed clause on hold even when both parts are understood.
+function mixedEvidence(raw: string) {
+  if (!raw.includes("LETTER") || !raw.includes("STATEMENT")) return;
+  const pair = /^(.*?\b(?:LETTER|STATEMENT)(?: is (?:not required|required|optional))?) (?:but |and )?(.+)$/.exec(raw);
+  if (!pair) return;
+  const parts = [pair[1], instructionText(pair[2])];
+  const letter = parts.find(part => part.includes("LETTER"));
+  const statement = parts.find(part => part.includes("STATEMENT"));
+  if (!letter || !statement || letter === statement) return;
+  const suggested = /^(?:(?:ASK|write) STATEMENT(?: instead)?|STATEMENT (?:is )?required)$/.test(statement) ||
+    (statement === "STATEMENT is" && letter === "LETTER is not required");
+  // An unknown continuation might be a condition on the refusal itself.
+  if (!suggested && !/^STATEMENT (?:is )?optional$/.test(statement)) return;
+  const refused = direction(letter) === "refused" || (suggested && letter === "not LETTER");
+  return { suggested, refused };
+}
+
 export function instruction(sentence: string, action: string, source: string) {
   const raw = instructionText(action);
   const rule = direction(raw);
   const writing = /\b(?:LETTER|STATEMENT|EMAIL)\b/.test(sentence);
   const unresolved = rule === "unclear" && !workLetter(action);
-  const suggested = unresolved && writing && writingHint(sentence, raw);
-  const refused = unresolved && separateRefusal(action, raw, source);
+  const mixed = unresolved ? mixedEvidence(raw) : undefined;
+  const suggested = unresolved && writing && (mixed?.suggested || writingHint(sentence, raw));
+  const refused = unresolved && (mixed?.refused || separateRefusal(action, raw, source));
   return { rule, writing, suggested, refused };
 }

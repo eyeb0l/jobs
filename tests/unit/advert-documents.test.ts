@@ -3,6 +3,23 @@ import { test } from "node:test";
 import { advertDocuments, chooseDocuments, documentPassages } from "../../src/lib/matching/documents";
 import { advertWords } from "../../src/lib/text";
 
+test("rejection turns on whether the missing or the included document disqualifies the applicant", () => {
+  for (const frame of [
+    "Any application % a covering letter will be rejected.",
+    "Applications submitted % a covering letter are automatically rejected.",
+    "We will reject CVs received % a covering letter.",
+  ]) {
+    assert.equal(advertDocuments(frame.replace("%", "with")).packets, "cv", frame);
+    assert.equal(advertDocuments(frame.replace("%", "without")).packets, "both", frame);
+    assert.equal(advertDocuments(frame.replace("%", "with").replace("letter", "letter over one page")).packets, "review", frame);
+  }
+  for (const request of ["A CV and cover letter are both essential.", "We cannot accept a CV unless a cover letter is included.",
+    "Applications are incomplete without a covering letter.", "We will not shortlist applicants who fail to include a covering letter with their CV."]) {
+    assert.equal(advertDocuments(request).packets, "both", request);
+  }
+  assert.equal(advertDocuments("We will not shortlist applicants who include a covering letter with their CV.").packets, "cv");
+});
+
 test("the advert and the inspected field must agree on every attachment", () => {
   const fields = ["absent", "optional", "required"] as const;
   for (const [text, hint, choices] of [
@@ -156,6 +173,71 @@ test("the object of a refusal matters as much as the verb", () => {
   ] as const) {
     assert.equal(advertDocuments(text).packets, expected, text);
   }
+});
+
+test("a statement and a letter retain separate evidence when the board loses punctuation", () => {
+  for (const separator of [". ", ", but ", " and ", "\n• ", " "]) {
+    for (const ban of ["Do not attach a cover letter", "We do not accept covering letters"]) {
+      const request = "You must write a supporting statement";
+      for (const text of [ban + separator + request, request + separator + ban]) {
+        const policy = advertDocuments(text);
+        assert.equal(policy.packets, "review", text);
+        assert.ok(policy.letterRefused && policy.requested, text);
+      }
+    }
+  }
+  const both = advertDocuments("How to apply\nNo covering letters\nA supporting statement is mandatory.");
+  assert.ok(both.packets === "review" && both.requested && both.letterRefused);
+  const neither = advertDocuments("Do not attach a cover letter or write a supporting statement.");
+  assert.ok(neither.letterRefused && !neither.requested);
+  assert.equal(advertDocuments("Do not send a cover letter. A supporting statement is optional.").requested, false);
+  assert.equal(advertDocuments("Do not send a cover letter if you submitted a supporting statement.").letterRefused, false);
+  assert.equal(advertDocuments("A cover letter is not required, but a supporting statement is.").requested, true);
+});
+
+test("an exclusive list needs a known object before it can rule out a letter", () => {
+  for (const extra of ["Do not include anything else.", "Nothing else is permitted.",
+    "We cannot accept anything else.", "Leave the message box empty."]) {
+    const text = "Please submit your CV. " + extra;
+    const plan = advertDocuments(text);
+    assert.equal(plan.packets, "cv", extra);
+    assert.equal(chooseDocuments(plan, "required"), "review");
+    assert.ok(!advertDocuments("Attach your CV and cover letter. " + extra).letterRefused, extra);
+    assert.equal(advertDocuments(text + " You must write a supporting statement.").packets, "review");
+  }
+  for (const text of ["Do not send us anything apart from your CV.", "Your CV is the only document we will accept.",
+    "A covering letter will result in automatic rejection.", "Send your CV but leave the message box blank."]) {
+    assert.equal(advertDocuments(text).packets, "cv", text);
+  }
+  assert.equal(advertDocuments("Please submit your CV. Do not include anything else unless asked.").packets, "review");
+});
+
+test("a lost break after a complete employer description is distinct from an unfinished subject", () => {
+  for (const [lead, ban] of [
+    ["We are a place where people thrive", true],
+    ["We are a charity that helps children", true],
+    ["We are a charity that helps children who", false],
+    ["We find that many people", false],
+    ["We welcome applications from all backgrounds\nHow to apply:", true],
+    ["You will help jobseekers write cover letters\nHow to apply:", true],
+    ["Our staff who", false],
+  ] as const) {
+    assert.equal(advertDocuments(lead + "\nDo not send a covering letter.").letterRefused, ban, lead);
+  }
+});
+
+test("a later qualification can limit a refusal to a group without losing another group's request", () => {
+  for (const prefix of [
+    "Do not send a cover letter. This instruction is for internal applicants only.",
+    "Internal applicants should not send a cover letter.", "A covering letter is optional.",
+  ]) {
+    for (const object of ["one", "a cover letter"]) {
+      const plan = advertDocuments(prefix + " External applicants must supply " + object + ".");
+      assert.ok(plan.packets === "review" && plan.requested && !plan.letterRefused, prefix + " / " + object);
+    }
+  }
+  assert.equal(advertDocuments("Internal applicants should not attach a covering letter. Others may send one.").requested, false);
+  assert.equal(advertDocuments("Do not send a cover letter. This rule applies to everyone.").letterRefused, true);
 });
 
 test("job duties and notices cannot hide a second instruction when the board joins lines", () => {

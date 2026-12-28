@@ -1,4 +1,4 @@
-import { excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
+import { excludesExtras, excludesOtherRoute, instruction, possibleLetter } from "./document-instructions";
 import { advertText, documentsIn, background, otherConstraint, processedByEmployer, submissionVerbs, writingRule, type Constraint } from "./advert-clauses";
 
 /** Both workers always attach a CV. Preserve a ban on letters separately
@@ -48,6 +48,7 @@ const rolePrefix = /^(?:(?:requirements|benefits|about the role|(?:full|paid|on-
 
 type Signal = ReturnType<typeof instruction>["rule"] | Constraint | "writing";
 const namedDocument = /\b(?:CV|LETTER|STATEMENT|EMAIL)\b/;
+const groupQualifier = /^(?:this(?: rule| instruction)?|the above) (?:applies (?:only )?to|is (?:only )?for) (?:internal|external|existing|returning|new) (?:staff|employees|applicants|candidates)(?: only)?$/;
 
 // Keep offsets in the original text. Normalising accents, spaces or document
 // names changes string lengths and would highlight the wrong words.
@@ -77,6 +78,7 @@ function read(description: string) {
   const rules = new Map<Signal, number>();
   let overridesAssessment = false;
   let unclassifiedLetter = false;
+  let cvOnlyList: number | undefined;
   for (const [index, part] of parts.entries()) {
     const sentence = namedDocument.test(part.sentence) ? part.sentence.replace(rolePrefix, "") : part.sentence;
     if (!sentence || processedByEmployer(sentence)) continue;
@@ -88,6 +90,20 @@ function read(description: string) {
     // independently of the document and route recognised in this clause.
     record(writingRule(action));
     if (/\b(?:CV|applications)\b/.test(action) && excludesOtherRoute(action)) continue;
+    if (cvOnlyList === index - 1 && excludesExtras(action)) {
+      record("refused");
+      continue;
+    }
+    // "One" can carry a writing request across a sentence boundary.
+    // It is a prompt to read the instruction, never permission to attach.
+    const prior = parts[index - 1]?.sentence;
+    const previous = prior && groupQualifier.test(prior) ? parts[index - 2]?.sentence : prior;
+    if (previous && /\b(?:LETTER|STATEMENT)\b/.test(previous) &&
+        /^(?:otherwise,? |please |(?:(?:(?:external|new|other) )?(?:applicants|candidates)|others|everyone else) (?:must|should|are (?:required|asked) to) )SEND one$/.test(action)) {
+      record("writing");
+      record("unclear");
+      continue;
+    }
     if (hasDocument && /^(?:you )?DONOT need to SEND one$/.test(action)) {
       record("optional");
       continue;
@@ -96,17 +112,19 @@ function read(description: string) {
     // on the same line. Still check for delivery, anonymity and extra tasks.
     if (namedDocument.test(sentence) && !background(sentence)) {
       const { rule, writing, suggested, refused } = instruction(sentence, action, part.source);
+      const scoped = groupQualifier.test(parts[index + 1]?.sentence ?? "");
+      if (!scoped && rule === "neutral" && !writing) cvOnlyList = index;
       // A heading can run into a CV-only instruction. A condition or
       // addressee can leave a genuine request for other applicants.
       overridesAssessment ||= writing || (
         parts.length === 1 && /^(?:location|job title): [a-z -]+ please SEND CV (?:only|alone)$/.test(action)
         && !/\b(?:if|unless|for|internal|external|current|existing|returning|staff|applicants?|candidates?)\b/.test(action)
       );
-      if (suggested || part === separateUpload) record("writing");
+      if (suggested || part === separateUpload || (scoped && rule === "required")) record("writing");
       // A separate upload explains a restriction inside the CV. A ban
       // on the whole application still takes precedence.
-      if (refused && !(separateUpload && sentence === "CV DONOT include LETTER")) record("refused");
-      record(rule);
+      if (!scoped && refused && !(separateUpload && sentence === "CV DONOT include LETTER")) record("refused");
+      record(scoped ? "unclear" : rule);
       if (rule !== "unclear") continue;
     }
     const constraint = otherConstraint(sentence, hasDocument, action);

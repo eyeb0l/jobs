@@ -226,6 +226,8 @@ export function separateNotice(s: string) {
 export function completeIntroduction(s: string) {
   const date = /^(?:closing date|deadline|start date): (.+?)(?: \d{4})?$/.exec(s);
   if (date) return (" by " + date[1]).replace(deadline, "") === "";
+  if (/^we offer (?:flexible|hybrid|remote) (?:work|working|hours)$/.test(s)) return true;
+  if (/^ability to work (?:effectively |well )?(?:in a team|independently|under pressure)$/.test(s)) return true;
   if (/^we (?:SEND|offer) (?:full |ongoing )?(?:training|coaching)(?: and (?:ongoing support|help with CV preparation)| for new staff)?$/.test(s)) return true;
   return /^(?:(?:salary|pay):? £[\d,]+(?: per (?:annum|hour|week))?|hours: \d+(?: per week)?|location: [a-z-]+|reference: [a-z-]*\d+|(?:job type|contract): (?:permanent|temporary|full-time|part-time))$/.test(s);
 }
@@ -243,11 +245,23 @@ function beforePlease(s: string) {
   return /^(?:we (?:are (?:an? .+ (?:that|which|whose|where)|looking for|seeking)|want (?:candidates|applicants)|value|welcome|interview|offer training)|our clients)\b/.test(s);
 }
 
+// A relative clause can end before the imperative ("where people thrive").
+// Require an affirmative predicate, not just a subject ("applicants who").
+function organisationNotice(s: string) {
+  if (!/^(?:we (?:are|work|believe)|our (?:company|organisation|team)|you will help) /.test(s)) return false;
+  if (/\b(?:if|unless|when|applicants?|candidates?|ask|advise|told|SEND|LETTER|DONOT)\b/.test(s)) return false;
+  const predicate = s.split(/\b(?:where|who|that|which|believe) /).at(-1)!;
+  if (predicate === s || /\b(?:and|or|who|where|if|when|that|which|you|they|we|our|some|many|all)$/.test(predicate)) return false;
+  return /^(?:(?:people|colleagues|staff|everyone|teams) )?(?:thrive|grow|flourish|(?:work|works) (?:in|across|with) [a-z -]{2,32}|(?:supports?|helps?|needs?|faces?|deserves?) (?:[a-z-]+ ){0,4}[a-z-]+)$/.test(predicate);
+}
+
 // On a flattened board page a notice can precede a separate refusal.
 // These exceptions are only for the tracker while the form stays on hold.
 export function precedesInstruction(s: string, please: boolean) {
   if (processedByEmployer(s)) return true;
   if (/\b(?:internal|external|existing|returning|already|currently|employed|working here|unless|except|in case|in the event)\b/.test(s)) return false;
+  if (/\bhow to apply:?$/.test(s)) return true;
+  if (organisationNotice(s)) return true;
   if (/^(?:we welcome applications from all sections of the community|due to (?:the |a )?(?:high )?volume of applications .+ feedback)$/.test(s)) return true;
   if (/^(?:because we shortlist from CV|we assess all (?:applicants|candidates) on CV|we only (?:read|consider|accept) CV|to save you time)$/.test(s)) return true;
   if (please && beforePlease(s)) return true;
