@@ -101,3 +101,18 @@ test("both document orders have the same meaning under a shared verb", () => {
     assert.equal(advertDocuments(`Send ${first} or ${second}.`).packets, "review");
   }
 });
+
+test("a direct request for a written answer cannot be satisfied by standard attachments", () => {
+  for (const text of [
+    "Write a short account of how you meet our selection criteria.",
+    "Applicants must answer the two screening questions in the space provided.",
+    "Candidates are asked to explain why they want the post.",
+    "A written response is mandatory.",
+  ]) {
+    for (const prefix of ["", "Send a CV. ", "A covering letter is required. "]) {
+      assert.equal(advertDocuments(prefix + text).packets, "review", text);
+    }
+  }
+  assert.equal(advertDocuments("You will write reports and answer calls. Submit a CV.").packets, "either");
+  assert.equal(advertDocuments("Candidates must be able to explain figures. Send a cover letter.").packets, "both");
+});

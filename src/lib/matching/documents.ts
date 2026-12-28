@@ -43,7 +43,9 @@ function normalise(description: string) {
     .replace(/\b(?:a|an|any|your|their|the) (?=(?:optional )?(?:CV|LETTER|STATEMENT)\b)/g, "");
 }
 
-const material = /\b(?:documents?|forms?|questionnaires?|statements?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?)\b/;
+const applicantPrefix = /^(?:you|your application|(?:all )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/;
+const writtenRequest = /^(?:write|answer|explain|describe|outline|tell us|set out|state|specify|indicate)\b/;
+const material = /\b(?:documents?|forms?|questionnaires?|statements?|references?|portfolios?|videos?|samples?|showreels?|certificates?|transcripts?|written (?:answers?|responses?)|screening questions?)\b/;
 const delivery = /\b(?:e-?mail|by post|in person|address|portal|website|link|directly|via|through|elsewhere|careers (?:site|page)|qr code)\b/;
 const applying = /\b(?:apply|applying|applications?|submissions?)\b/;
 const restriction = /\b(?:no|DONOT|not|unable|without|reject\w*|disqualif\w*|ignor\w*|instead|never|won't|refus\w*|only|forbidden|prohibited|banned)\b/;
@@ -65,7 +67,9 @@ function followUp(s: string, obligation: boolean) {
 // is neutral only when the whole sentence describes the supported route.
 function otherConstraint(s: string, hasDocument: boolean): Constraint | undefined {
   if (/^(?:please )?(?:apply (?:online|through this site)|complete the online application|use the apply button to SEND your application)$/.test(s)) return;
-  const directed = /^(?:please(?! note )|kindly|SEND|e-?mail|to apply|how to apply)\b/.test(s);
+  // "Applicants must answer" asks for input. "You will answer calls" describes the job.
+  const directed = /^(?:please(?! note )|kindly|SEND|e-?mail|to apply|how to apply)\b/.test(s)
+    || writtenRequest.test(s.replace(applicantPrefix, ""));
   const application = applying.test(s);
   const restricted = restriction.test(s);
   const obligation = restricted || duty.test(s) || /\bSEND\b/.test(s);
@@ -87,7 +91,7 @@ function instructionText(sentence: string) {
   return sentence.replace(/^(?:location|closing date|hours|salary): [a-z0-9£-]+, /, "")
     .replace(/^(?:(?:how )?to apply|for this (?:role|post|position))[:,]? /, "")
     .replace(/^(?:please |kindly )?(?:note (?:that )?)?/, "")
-    .replace(/^(?:you|your application|(?:all )?(?:applicants|candidates|applications)) (?:must |should |are (?:asked|required) to |(?=SEND |DONOT |may |apply with ))/, "")
+    .replace(applicantPrefix, "")
     .replace(/^(?:please |simply )/, "").replace(/(?:,? please| for this (?:role|post|job))$/, "")
     .replace(/[():,]/g, " ").replace(/ +/g, " ").trim()
     .replace(/^(?:SEND(?: us)?|apply(?: now)? with|we (?:require|need|request)) (?:both )?/, "ASK ")
