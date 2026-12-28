@@ -11,7 +11,7 @@ import { fileBaseName } from "./cv/render";
 import { all, get, now, run, tx } from "./db";
 import { getDocument, listDocuments } from "./documents";
 import { listingSite } from "./job-url";
-import { documentPolicyFor, getJob, hasVacancy } from "./jobs";
+import { applicationWarning, documentPolicyFor, getJob, hasVacancy } from "./jobs";
 import type { AdvertDocuments } from "./matching/documents";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
@@ -221,7 +221,7 @@ function toItem(r: ItemRow): BulkItem {
     scoreEstimated: r.match_score === null && r.estimate !== null,
     closingDate: r.closing_date,
     coverLetterRequested: policy.requested,
-    checkDocuments: policy.packets === "review",
+    checkDocuments: !!applicationWarning(policy, r.url),
     link: r.link,
     applicationStatus: r.application_status,
     applied: !!r.applied,

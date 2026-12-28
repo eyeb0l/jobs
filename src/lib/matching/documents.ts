@@ -127,9 +127,10 @@ export function advertDocuments(description: string, assessment: boolean | null 
 /** Only the details page needs the original wording. Never invent textual
  * evidence for an incomplete capture or an assessment-only warning. */
 export function documentPassages(description: string, plan: AdvertDocuments) {
-  if (plan.packets !== "review" || plan.reason === "incomplete" || plan.reason === "length" || plan.reason === "assessment") return [];
+  const reason = plan.packets === "cv" ? "refused" : plan.packets === "review" ? plan.reason : null;
+  if (!reason || reason === "incomplete" || reason === "length" || reason === "assessment") return [];
   const { parts, rules } = read(description);
-  const sources: Signal[] = plan.reason === "conflict" ? ["required", "refused", "optional"] : [plan.reason];
+  const sources: Signal[] = reason === "conflict" ? ["required", "refused", "optional"] : [reason];
   const wanted = new Set(sources.map(s => rules.get(s)));
   return parts.flatMap(({ start, end }, index) => {
     if (!wanted.has(index)) return [];

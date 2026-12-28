@@ -690,6 +690,10 @@ test("the vacancy and bulk pack follow edits and correct stale letter hints", ()
   updateJobDetails(job, { description: "Do not send a covering letter." });
   run("UPDATE jobs SET cover_letter_requested = 1 WHERE id = ?", job);
   check(false);
+  assert.equal(getJob(job)?.documentWarning, null);
+  run("UPDATE jobs SET url = ? WHERE id = ?", "https://www.nijobfinder.co.uk/job/2500001/adviser/", job);
+  assert.match(getJob(job)!.documentWarning!, /NIJobFinder requires a message/);
+  assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, true);
   updateJobDetails(job, { description: "Please send a covering letter." });
   check(true);
   assert.equal(getBulkPack(batch)?.items[0]?.checkDocuments, false);

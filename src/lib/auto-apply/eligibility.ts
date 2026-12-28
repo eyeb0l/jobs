@@ -7,7 +7,6 @@ import { directListing } from "../job-url";
 import { findTrackedListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
 import { assessLocation, relocationSupportIn } from "../location";
 import { matchBasis } from "../matching/assess";
-import { documentWarning } from "../matching/documents";
 import { prescore } from "../matching/heuristic";
 import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
@@ -64,10 +63,8 @@ export function candidateFor(id: string, context: Inputs, history?: ReturnType<t
   const excluded = exclusion(job, context, target.listing);
   const duplicateId = excluded ? null : possibleDuplicateId(job, history);
   const documents = job.documentPolicy;
-  const manual = documentWarning(documents) ?? (documents.packets === "cv" && target.site === "NIJobFinder"
-    ? "NIJobFinder requires a message but the advert rules out a letter." : null);
   const blocked = duplicateId ? "Possible duplicate. Review the earlier vacancy before applying manually." :
-    excluded ?? manual;
+    excluded ?? job.documentWarning;
   const reason = blocked ?? (job.matchScore! <= context.rule.above ? `Fit must be above ${context.rule.above}.` : null);
   const basis = sha256(JSON.stringify([job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
     job.coverLetterRequested, documents.packets, context.profile, context.cv]));

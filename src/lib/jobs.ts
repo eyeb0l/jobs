@@ -3,10 +3,10 @@ import { JOB_TEXT_LIMIT } from "./ai/prompts";
 import { newId, openJSON, sealJSON } from "./crypto";
 import { all, db, get, now, run, tx } from "./db";
 import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
-import { canonicalJobUrl, jobListing, linkKey, urlDedupeKey } from "./job-url";
+import { canonicalJobUrl, directListing, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
-import { advertDocuments, type AdvertDocuments } from "./matching/documents";
+import { advertDocuments, documentWarning, type AdvertDocuments } from "./matching/documents";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
@@ -57,6 +57,7 @@ export interface Job {
   screenReviewOnly: boolean;
   coverLetterRequested: boolean | null;
   documentPolicy: AdvertDocuments;
+  documentWarning: string | null;
   createdAt: string;
   updatedAt: string;
   applicationStatus: string | null;
@@ -158,6 +159,15 @@ export function documentPolicyFor(r: Pick<JobRow, "description" | "description_t
   return policy;
 }
 
+// Finder's message field is compulsory. NIJobs tells us which control
+// it has only when the browser inspects the form.
+export function applicationWarning(policy: AdvertDocuments, url: string | null) {
+  if (policy.packets === "cv" && directListing(url)?.site === "NIJobFinder") {
+    return "NIJobFinder requires a message but the advert rules out a letter.";
+  }
+  return documentWarning(policy);
+}
+
 function toJob(r: JobRow): Job {
   const documentPolicy = documentPolicyFor(r);
   return {
@@ -198,6 +208,7 @@ function toJob(r: JobRow): Job {
     screenError: r.screen_error ?? null,
     screenReviewOnly: !!r.screen_review_only,
     documentPolicy,
+    documentWarning: applicationWarning(documentPolicy, r.url),
     coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
     createdAt: r.created_at,
     updatedAt: r.updated_at,

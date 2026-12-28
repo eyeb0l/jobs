@@ -91,7 +91,7 @@ export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobL
         {salary && <span className="font-medium text-ink-2">{salary}</span>}
         <RelocationBadges place={place} description={job.description} />
         {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}
-        {job.documentPolicy.packets === "review" ? <Badge tone="warn">Check document instructions</Badge> :
+        {job.documentWarning ? <Badge tone="warn">Check document instructions</Badge> :
           job.coverLetterRequested && <Badge tone="warn">Cover letter requested</Badge>}
         {job.triage === "dismissed" && <Badge>Dismissed</Badge>}
         {job.closingDate && <ClosingDate date={job.closingDate} />}
