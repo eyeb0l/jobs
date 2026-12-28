@@ -112,11 +112,15 @@ export async function niJobsStep(task, step, data) {
       const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
       if (!Number.isFinite(Date.parse(expiry)) || (/^\d{4}-\d{2}-\d{2}$/.test(expiry) ? expiry < today : Date.parse(expiry) < Date.now())) return fail("closed");
     }
-    const description = post?.description ? plain(post.description) : find('[itemprop=description],[data-at=job-ad-description],[data-testid=job-description]')[0]?.innerText;
-    if (!description) return fail("advert");
-    const value = description.toLowerCase().replace(/[\s•]/g, "");
+    // Structured data can omit the application instructions at the end of the advert.
+    const rendered = () => find('[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText');
+    const words = s => normal(s.replace(/•/g, " "));
+    const value = words(post?.description ? plain(post.description) : rendered()[0]?.innerText ?? "");
+    if (!value) return fail("advert");
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
-    if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash || location.href !== here.url) return fail("advert");
+    const visibleText = rendered();
+    if (Array.from(hash, c => c.toString(16).padStart(2, "0")).join("") !== task.descriptionHash || location.href !== here.url ||
+        !visibleText.length || visibleText.some(el => words(el.innerText) !== value)) return fail("advert");
   }
 
   // Only the signed-in, direct advert's specific navigation control is safe
@@ -206,12 +210,13 @@ export async function niJobsStep(task, step, data) {
       continue;
     }
     const labelled = (el.getAttribute("aria-labelledby") || "").split(/\s+/).map(id => document.getElementById(id)?.innerText).join(" ");
-    const label = normal(el.getAttribute("aria-label") || text(labelled) || text([...(el.labels || [])].map(l => l.innerText).join(" ")) || el.placeholder || el.name || el.id);
+    const labels = text([...(el.labels || [])].map(l => l.innerText).join(" "));
+    const label = normal(el.getAttribute("aria-label") || text(labelled) || labels || el.placeholder || el.name || el.id);
     const key = label.replace(/[*:()_-]|\b(?:optional|required|your)\b/g, " ").replace(/\s+/g, " ").trim();
     const isLetter = /^(?:(?:upload|attach|add|write) (?:a )?)?cover(?:ing)? ?letter$/.test(key);
     let kind;
     if (el.type === "file") {
-      if (el.multiple || el.disabled) return fail("attachment");
+      if (el.multiple) return fail("attachment");
       if (/^(?:(?:upload|attach|add|choose) (?:a )?(?:new )?)?(?:cv|resume|curriculum vitae)$/.test(key)) kind = "cv";
       else if (isLetter) kind = "letter";
     } else if (el.type === "textarea" && isLetter) kind = "letter";
@@ -222,8 +227,12 @@ export async function niJobsStep(task, step, data) {
       if (/^e ?mail(?: ?address)?$/.test(key)) kind = "email";
       if (/^(?:phone|telephone|mobile|contact)(?: ?number)?$/.test(key)) kind = "phone";
     }
-    if (!kind || fields.has(kind) || el.disabled || el.form !== form || !form.contains(el)) return fail("question");
-    if (kind === "letter") required = el.required || el.getAttribute("aria-required") === "true" || /\*|\brequired\b/.test(label);
+    if (!kind || fields.has(kind) || el.matches(":disabled,[aria-disabled=true]") || el.form !== form || !form.contains(el)) return fail("question");
+    if (kind === "letter") {
+      const instructions = normal([label, labelled, labels].join(" "));
+      required = el.required || el.getAttribute("aria-required") === "true" || /\*|\brequired\b/.test(instructions);
+      if (required && /\boptional\b/.test(instructions)) return fail("question");
+    }
     fields.set(kind, el);
   }
   if (!bound) return fail("mismatch");
@@ -272,7 +281,7 @@ export async function niJobsStep(task, step, data) {
     if (spec.replaceCv !== data.spec.replaceCv || spec.field !== data.spec.field || spec.letter !== data.spec.letter) return fail("mismatch");
     if (!contactValues(data.contact)) return fail("contact");
     const stage = { id: task.id, url: location.href, form, submit, destination: destination.url, menu, attachmentId, fields,
-      email: shownEmails[0], contact: data.contact };
+      email: shownEmails[0], contact: data.contact, field: spec.field, letter: spec.letter };
     globalThis.__jobsNIForm = stage;
     if (!menu) return { spec };
     if (menu.button.form !== form || menu.button.disabled || menu.button.closest("a") ||
@@ -284,7 +293,7 @@ export async function niJobsStep(task, step, data) {
 
   const stage = globalThis.__jobsNIForm;
   if (!stage || stage.id !== task.id || stage.url !== location.href || stage.email !== shownEmails[0] || stage.form !== form || stage.submit !== submit ||
-      stage.destination !== destination.url) return fail("mismatch");
+      stage.destination !== destination.url || stage.field !== spec.field || stage.letter !== spec.letter) return fail("mismatch");
   for (const key of ["name", "first", "last", "email", "phone", "letter"]) {
     if (stage.fields.get(key) !== fields.get(key)) return fail("mismatch");
   }
@@ -332,7 +341,7 @@ export async function niJobsStep(task, step, data) {
     const controls = [...form.elements];
     for (const [el, value] of expected) {
       if (!value || el.value === value) continue;
-      if (!el.isConnected || el.form !== form || el.disabled || location.href !== stage.url || !submit.isConnected ||
+      if (!el.isConnected || el.form !== form || el.matches(":disabled,[aria-disabled=true]") || location.href !== stage.url || !submit.isConnected ||
           controls.length !== form.elements.length || controls.some((field, index) => form.elements[index] !== field ||
             (field.type === "hidden" && jobKey.test(field.name) && field.value !== task.listing)) ||
           (submit.hasAttribute("formaction") ? submit.formAction : form.action) !== stage.destination) return fail("mismatch");
@@ -365,7 +374,7 @@ export async function niJobsStep(task, step, data) {
   // upload must already have a fresh verified attachment ID instead.
   if ((!selected && (!cv.name || encoding !== "multipart/form-data")) ||
       (letter && stage.expected.get(letter) && (!letter.name || (letter.type === "file" && encoding !== "multipart/form-data")))) return fail("attachment");
-  if (!form.checkValidity() || submit.disabled || submit.getAttribute("aria-disabled") === "true" ||
+  if (!form.checkValidity() || submit.matches(":disabled,[aria-disabled=true]") ||
       find('[aria-invalid="true"],[role=alert]', form).length) return fail("form");
   if (step === "submit") {
     if (!stage.valid || stage.verifiedId !== attachmentId) return fail("attachment");

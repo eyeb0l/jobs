@@ -161,7 +161,7 @@ export function activeAttempt(browser: string, id: string, expected: State) {
 function task(a: Pick<Attempt, "id" | "state" | "letter">, c: NonNullable<ReturnType<typeof candidateFor>>, rule: AutoApplyRule) {
   return { id: a.id, ready: a.state === "ready", mode: rule.mode, site: c.site, listing: c.listing, url: c.url,
     letterRequested: !!a.letter,
-    title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]/g, "")) };
+    title: c.job.title, company: c.job.company, descriptionHash: sha256(c.job.description.toLowerCase().replace(/[\s•]+/g, " ").trim()) };
 }
 
 /** A successful dry check is not an application. Live mode will always inspect
@@ -374,7 +374,7 @@ export const stopReasons = {
   open: "Apply may immediately send the saved CV. Jobs couldn’t find a separate form or a verified upload control.",
   destination: "The form has no clear, single NIJobs submission step.",
   saved: "Couldn’t safely replace the preselected attachment on this application. Check the CV and letter on NIJobs.",
-  advert: "The live advert differs from the saved text. Update the job and reassess it.",
+  advert: "Couldn’t match the full visible advert to the saved text. Check the original before applying.",
   question: "The form has extra questions, choices or declarations for you.",
   answers: "Check the Yes/No answers on NIJobs and your profile. Jobs couldn’t verify a match.",
   deletion: "Replacing the attached CV requires Delete on NIJobs. Allow replacement in Auto-apply settings or finish it yourself.",

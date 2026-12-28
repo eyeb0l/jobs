@@ -27,7 +27,7 @@ Equal-opportunities and monitoring questions, date and place of birth, convictio
 
 ## Auto-apply
 
-Version 1.5.0 adds direct NIJobFinder guest applications. Use it with the matching Jobs app update. Auto-apply starts off. Existing NIJobs permissions cover NIJobs only. Submission has been tested on simulated forms only.
+Auto-apply needs extension 1.5.2 or later with the matching Jobs app. Older versions pause until you update. The extension checks the visible advert against the saved text on both sites. A missing description, disagreement with the structured listing or a change to the cover letter field stops the attempt. Submission has been tested on simulated forms only.
 
 1. Download the updated extension in **Settings → Browser extension**. If you already use it, replace the files in your unpacked folder and press **Reload** on its card in `chrome://extensions`. Connect a browser with form filling enabled.
 2. Save the full advert to Jobs. Get a full fit assessment, reassessing older jobs if prompted. Jobs looks at saved vacancies only and skips jobs already in your tracker.

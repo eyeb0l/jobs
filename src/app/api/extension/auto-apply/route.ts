@@ -13,7 +13,6 @@ export const OPTIONS = preflight;
 const id = z.string().min(1).max(60);
 const field = z.enum(["absent", "optional", "required"]);
 const operations = z.discriminatedUnion("op", [
-  // Workers predating site selection only have NIJobs access.
   z.object({ op: z.literal("next"), sites: z.array(z.enum(APPLY_SITES)).min(1).max(2).optional(), requestedSite: z.enum(APPLY_SITES).optional() }),
   z.object({ op: z.literal("continue"), id, ready: z.boolean() }),
   z.object({ op: z.literal("questions"), id, ready: z.boolean(), keys: z.array(z.enum(["ukWork", "sponsorship", "fullLicence"])).min(1).max(2) }),
@@ -27,7 +26,7 @@ const operations = z.discriminatedUnion("op", [
   z.object({ op: z.literal("submit"), id }),
   z.object({ op: z.literal("confirmed"), id }),
   z.object({ op: z.literal("stop"), id, reason: z.enum(Object.keys(stopReasons) as (keyof typeof stopReasons)[]) }),
-]);
+]).and(z.object({ advertChecks: z.number().optional() }));
 
 /** No job IDs, document IDs, destination URLs or arbitrary messages supplied by the browser. */
 export async function POST(req: Request) {
@@ -48,6 +47,11 @@ export async function POST(req: Request) {
     return json(req, { ok: false, error: "Choose this browser in Jobs → Settings → Auto-apply first." }, 403);
   }
   const reply = (data: Record<string, unknown>) => json(req, { ok: true, ...data });
+  // Older workers trust structured text alone and can miss a change to the letter field.
+  if (input.advertChecks !== 1 && input.op !== "stop" && input.op !== "confirmed") {
+    const message = "Update the Jobs extension in Settings → Browser extension and reload it in Chrome to resume checks.";
+    return input.op === "next" ? reply({ message }) : json(req, { ok: false, error: message }, 409);
+  }
   switch (input.op) {
     case "next": {
       const result = nextTask(browser, input.sites, input.requestedSite);

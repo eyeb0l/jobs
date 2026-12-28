@@ -23,21 +23,22 @@ const posting = (i: number) => JSON.stringify({
        This permanent role involves preparing dashboards with colleagues across the organisation. Strong communication skills are desirable.` +
       (i === 10 ? " &lt;p&gt;Please attach a covering letter.&lt;/p&gt;" : ""),
 });
+const visibleAdvert = (i: number) => `<div data-at="job-ad-description">${htmlToText(decodeEntities(JSON.parse(posting(i)).description))}</div>`;
 // A footer login link is present in both states. The real page exposes
 // Apply or Continue application as buttons, without a link to a form.
 function buttonAdvert(i: number, signedIn: boolean, label: string, destination?: string) {
   const post = { ...JSON.parse(posting(i)), directApply: true, url: longLink(i) };
   const action = `<button type="button" data-testid="harmonised-apply-button"${destination ? "" : ` onclick="fetch('/unexpected-submit')"`}>${label}<svg aria-hidden="true" width="12" height="12"></svg></button>`;
-  return `<!doctype html><html><head><link rel="canonical" href="${longLink(i)}">
+  return `<!doctype html><html><head><meta charset="utf-8"><link rel="canonical" href="${longLink(i)}">
     <script type="application/ld+json">${JSON.stringify(post)}</script></head><body>
     ${signedIn ? '<button data-testid="menu-item-profile" aria-haspopup="menu">Profile</button>' : '<a data-testid="menu-item-register" href="/account/register">Register</a>'}
-    <main><h1>BI Analyst</h1>${action}${action}<div data-at="apply-now-section">${action}</div></main>
+    <main><h1>BI Analyst</h1>${visibleAdvert(i)}${action}${action}<div data-at="apply-now-section">${action}</div></main>
     <footer><a href="/account/signin">Jobseeker login</a></footer>
     <script>document.querySelectorAll('[data-testid="harmonised-apply-button"]').forEach(el =>
       el.addEventListener("click", () => { location.assign(${JSON.stringify(destination || "/unexpected-submit")}); }));</script></body></html>`;
 }
-const advert = (i: number) => i === 8 ? buttonAdvert(i, true, "Continue application") : i === 0 || i === 7 ? direct(i) : `<!doctype html><html><head><script type="application/ld+json">${posting(i)}</script></head>
-<body><main><h1>BI Analyst</h1><p>${companies[i]}</p>
+const advert = (i: number) => i === 8 ? buttonAdvert(i, true, "Continue application") : i === 0 || i === 7 ? direct(i) : `<!doctype html><html><head><meta charset="utf-8"><script type="application/ld+json">${posting(i)}</script></head>
+<body><main><h1>BI Analyst</h1><p>${companies[i]}</p>${visibleAdvert(i)}
 ${i === 6 ? '<button type="button" aria-haspopup="dialog" onclick="fetch(\'/unexpected-submit\')">Apply</button>' :
   `<a href="${i === 2 ? "https://ats.example/apply" : "/apply/" + listing(i) + "/form"}">Apply now</a>`}</main></body></html>`;
 
@@ -49,8 +50,8 @@ const selected = `<div aria-label="CV"><span id="file">Default CV.pdf</span>
 
 // Synthetic single-page form. On submission the page reads the actual file and
 // sends evidence back through the interception layer. No route reaches NIJobs.
-const direct = (i: number) => `<!doctype html><html><head><script type="application/ld+json">${posting(i)}</script></head><body><main>
-<h1>Apply for BI Analyst</h1>
+const direct = (i: number) => `<!doctype html><html><head><meta charset="utf-8"><script type="application/ld+json">${posting(i)}</script></head><body><main>
+<h1>Apply for BI Analyst</h1>${visibleAdvert(i)}
 <form action="/apply/${listing(i)}/submit" method="post" enctype="multipart/form-data">
   <input type="hidden" name="jobId" value="${listing(i)}">
   <label>First name <input name="first" required></label>
@@ -217,6 +218,11 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await saveSettings.click();
     await expect(page.getByText("Checking only", { exact: true })).toBeVisible();
     await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
+    const legacy = await (await request({ op: "next", sites: ["NIJobs"] })).json();
+    expect(legacy.message).toMatch(/Update the Jobs extension/);
+    expect(legacy.task).toBeUndefined();
+    expect((await request({ op: "submit", id: "old-worker" })).status()).toBe(409);
+    expect((await request({ op: "confirmed", id: "old-worker" })).status()).toBe(200);
     // Force one loading status, then finish the blank tab inside or outside the inspection deadline.
     const worker = ctx.serviceWorkers()[0];
     const check = options.getByRole("button", { name: "Check now" });
@@ -473,7 +479,7 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     // NIJobs tab. There is no Jobs token, and no step should issue a request.
     const post = JSON.parse(posting(1));
     const task = { id: "safety", listing: listing(1), company: companies[1], title: post.title, mode: "send",
-      descriptionHash: createHash("sha256").update(post.description.toLowerCase().replace(/\s/g, "")).digest("hex") };
+      descriptionHash: createHash("sha256").update(post.description.toLowerCase().replace(/\s+/g, " ")).digest("hex") };
     const run = (step: string, data?: unknown) => options.evaluate<{
       reason?: string; spec?: { cv: string; field: string; letter: string }; filled?: boolean; valid?: boolean; confirmed?: boolean;
     }>(`(async () => {
@@ -490,6 +496,12 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
       await useTabFocus(target);
       return run("inspect");
     };
+    // The displayed advert can add instructions without updating its JSON-LD.
+    for (const content of [base, buttonAdvert(1, true, "Apply", draftUrl)]) {
+      expect((await visit(content.replace(visibleAdvert(1), ""))).reason).toBe("advert");
+      expect((await visit(content.replace("</div>", " CVs will not be accepted.</div>"))).reason).toBe("advert");
+    }
+    expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
     // Compare the packaged script against the importer's two decoding steps.
     // Equivalent markup must pass, but editing a word must still stop the job.
     for (const description of [
@@ -499,8 +511,9 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     ]) {
       const imported = htmlToText(decodeEntities(description));
       const initialHash = task.descriptionHash;
-      task.descriptionHash = createHash("sha256").update(imported.toLowerCase().replace(/[\s•]/g, "")).digest("hex");
-      const markup = base.replace(posting(1), JSON.stringify({ ...post, description }));
+      task.descriptionHash = createHash("sha256").update(imported.toLowerCase().replace(/[\s•]+/g, " ").trim()).digest("hex");
+      const markup = base.replace(posting(1), JSON.stringify({ ...post, description }))
+        .replace(visibleAdvert(1), `<div itemprop="description">${imported}</div>`);
       expect((await visit(markup)).spec, description).toBeDefined();
       expect((await visit(markup.replace("Write SQL", "Write Java"))).reason).toBe("advert");
       task.descriptionHash = initialHash;
@@ -574,7 +587,10 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("remove")).reason).toBe("contact");
     await visit(base.replace(/<form[\s\S]*<\/form>/, "<h2>Your application was sent to Other Employer.</h2>"));
     expect((await run("receipt")).confirmed).toBe(false);
-    const upload = base.replace(".pdf,.docx", ".docx").replace(/<textarea[^>]+><\/textarea>/,
+    const marked = base.replace("(optional)", "*").replace('<textarea ', '<textarea aria-label="Cover letter" ');
+    expect((await visit(marked)).spec?.field).toBe("required");
+    expect((await visit(base.replace("<textarea ", "<textarea required "))).reason).toBe("question");
+    const upload = base.replace("(optional)", "").replace(".pdf,.docx", ".docx").replace(/<textarea[^>]+><\/textarea>/,
       '<input type="file" name="letter" id="letter" accept=".pdf" required>').replace(/<label>Email .*?<\/label>/, "<span>Signed in as alex@example.com</span>");
     const checked = (await visit(upload)).spec;
     expect(checked).toMatchObject({ cv: "docx", letter: "pdf", field: "required" });
@@ -587,6 +603,19 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("fill", { cv, letter })).filled).toBe(true);
     expect(await target.locator("input[type=file]").evaluateAll(els => els.map(el => (el as HTMLInputElement).files?.[0]?.name))).toEqual([cv.name, letter.name]);
     expect((await run("validate")).valid).toBe(true);
+    await target.locator("#attachment").evaluate(el => {
+      const section = document.createElement("fieldset");
+      el.before(section);
+      section.append(el);
+      section.disabled = true;
+    });
+    expect(await target.locator("form").evaluate(form => new FormData(form as HTMLFormElement).has("cv"))).toBe(false);
+    expect((await run("submit")).reason).toBe("question");
+    await target.locator("fieldset").evaluate(el => el.removeAttribute("disabled"));
+    // Keep the same control, but change the instruction after validation.
+    await target.locator("#letter").evaluate(el => el.removeAttribute("required"));
+    expect((await run("submit")).reason).toBe("mismatch");
+    await target.locator("#letter").evaluate(el => el.setAttribute("required", ""));
     await target.locator("form").evaluate(el => el.insertAdjacentHTML("beforeend", '<input type="checkbox" required name="consent">'));
     expect((await run("submit")).reason).toBe("question");
     await target.locator("input[name=consent]").evaluate(el => el.remove());
@@ -594,6 +623,13 @@ test("NIJobs auto-apply: rechecks the listing, contact, questions and exact atta
     expect((await run("submit")).reason).toBe("attachment");
     expect((await run("receipt")).confirmed).toBe(false);
     await expect(target.getByRole("button", { name: "Apply" })).toBeVisible();
+
+    // ARIA can change after filling without making form.checkValidity() fail.
+    const optional = (await visit(base.replace("(optional)", ""))).spec;
+    expect((await run("edit", { spec: optional, contact })).spec).toEqual(optional);
+    expect((await run("fill", { cv: { ...letter, name: "Tailored.pdf" }, letter: null })).filled).toBe(true);
+    await target.locator("#letter").evaluate(el => el.setAttribute("aria-required", "true"));
+    expect((await run("validate")).reason).toBe("mismatch");
   } finally {
     fs.writeFileSync(info.outputPath("extension-browser-health.json"), JSON.stringify(report(), null, 2));
     await close();

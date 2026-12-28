@@ -284,7 +284,7 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     const options = await ctx.newPage();
     await options.goto(ext + "/options.html");
     const task = { id: "finder", site: "NIJobFinder", listing: "nijobfinder:" + number(0), title, company: company(0), mode: "send",
-      descriptionHash: createHash("sha256").update(description.toLowerCase().replace(/\s/g, "")).digest("hex") };
+      descriptionHash: createHash("sha256").update(description.toLowerCase()).digest("hex") };
     // Invoke the downloaded function in its isolated world with no token.
     const run = (step: string, data?: unknown) => options.evaluate<{
       reason?: string; spec?: { cv: string; field: string; letter: string }; filled?: boolean; valid?: boolean; confirmed?: boolean;
@@ -310,6 +310,7 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
       await visit(`<div role="${role}">You have successfully applied for this job</div>`);
       expect((await run("receipt")).confirmed).toBe(false);
     }
+    expect((await visit(base.replaceAll("Write SQL", "WriteSQL"))).reason).toBe("advert");
     // Capture decodes HTML entities in the structured heading and employer.
     const escaped = base.replace('"title":"BI Analyst"', '"title":"BI&#32;Analyst"')
       .replace('"name":"Linen Exchange"', '"name":"Linen&#32;Exchange"');
