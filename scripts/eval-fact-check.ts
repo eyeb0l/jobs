@@ -172,7 +172,7 @@ try {
       const meta = await verifyStatements(statements, sources, flow !== "cv");
       const last = attempts.at(-1);
       // The client translates these statuses locally. Other API errors can include raw response text.
-      if (meta.aiError) meta.aiError = last && last.status >= 400 && ![401, 403, 404, 429].includes(last.status)
+      if (meta.aiError) meta.aiError = last && last.status >= 300 && ![401, 403, 404, 429].includes(last.status)
         ? `Provider request failed (HTTP ${last.status}).` : redact(meta.aiError);
       const results: ObservedResult[] = last?.results ?? [];
       const rows = trialRows(statements, order, results);

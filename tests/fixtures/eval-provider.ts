@@ -21,6 +21,7 @@ globalThis.fetch = async (url, init) => {
   if (init?.redirect !== "manual") throw new Error("Refusing to follow redirects with a provider credential.");
   const req = JSON.parse(String(init?.body));
   if (fixture.startsWith("403-")) return new Response("private provider diagnostic", { status: 403 });
+  if (fixture === "redirect") return new Response("private provider diagnostic", { status: 302, headers: { location: "https://example.invalid/" } });
   if (fixture === "error") return Response.json({ error: { message: "private provider diagnostic" } }, { status: 400 });
   if (fixture === "retry" && calls === 1) return new Response("Busy", { status: 503, headers: { "retry-after-ms": "1" } });
 

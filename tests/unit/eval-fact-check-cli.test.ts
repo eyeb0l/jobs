@@ -178,11 +178,14 @@ test("a wrong key does not consume the output directory or dispatch a request", 
 });
 
 test("provider diagnostics cannot leak into ordinary CLI output or failed-trial evidence", () => {
-  const { out, status } = evaluate("error");
-  assert.equal(status, 1);
-  const { error, totals } = report(out);
-  assert.match(error, /400/);
-  assert.equal(totals.judgements, 0);
+  for (const [fixture, code] of [["error", 400], ["redirect", 302]] as const) {
+    const { out, status } = evaluate(fixture);
+    assert.equal(status, 1);
+    const { error, totals } = report(out);
+    assert.equal(error, `Provider request failed (HTTP ${code}).`);
+    assert.equal(totals.judgements, 0);
+    assert.equal(totals.providerAttempts, 1);
+  }
 });
 
 test("a selected Anthropic verifier uses its credential, effort and standard catalogue rates", () => {
