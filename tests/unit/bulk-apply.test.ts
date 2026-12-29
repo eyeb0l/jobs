@@ -30,6 +30,9 @@ const { submissionRecords, submittedDocuments } = await import("../../src/lib/su
 const { ProfileSchema, emptyCv } = await import("../../src/lib/types");
 const { zip } = await import("../../src/lib/zip");
 
+// This disposable WAL database tests transactions and clean reopens, not power loss.
+db().exec("PRAGMA synchronous = NORMAL");
+
 const originalFetch = globalThis.fetch;
 after(() => {
   globalThis.fetch = originalFetch;
