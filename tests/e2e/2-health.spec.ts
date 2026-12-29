@@ -3,7 +3,7 @@ import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { expect, test, watch } from "./helpers";
 
-test("browser health records sibling tab errors and cancelled fetches once", async ({ browser }) => {
+test("browser health records sibling tab errors and cancelled fetches once", { tag: "@standalone" }, async ({ browser }) => {
   // Keep deliberate failures separate from the automatic observer on the app context.
   const context = await browser.newContext();
   try {
@@ -37,7 +37,7 @@ test("browser health records sibling tab errors and cancelled fetches once", asy
   }
 });
 
-test("a redirected component stream needs both prefetch headers and a same-origin redirect", async ({ browser }) => {
+test("a redirected component stream needs both prefetch headers and a same-origin redirect", { tag: "@standalone" }, async ({ browser }) => {
   const context = await browser.newContext();
   const origin = (server: Server) => `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const component = "/login?_rsc=token";
@@ -93,7 +93,7 @@ test("a redirected component stream needs both prefetch headers and a same-origi
   }
 });
 
-test("browser health reports an unanswered write lost when navigating away", async ({ browser }) => {
+test("browser health reports an unanswered write lost when navigating away", { tag: "@standalone" }, async ({ browser }) => {
   const received = Promise.withResolvers<void>();
   const server = createServer((req, res) => {
     if (req.url === "/save") return received.resolve();
