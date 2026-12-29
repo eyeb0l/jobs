@@ -7,6 +7,7 @@ import { MAX_BULK_JOBS, type BulkChoice, type BulkItem } from "./bulk-pack";
 import { newId, openJSON, sealJSON, sha256 } from "./crypto";
 import { unresolvedFlags } from "./cv/doc-types";
 import { estimateCvUsd, latestClarifications } from "./cv/generate";
+import { all, get } from "./db";
 import { listDocuments, type DocumentRecord } from "./documents";
 import { isMockAI } from "./env";
 import { listingSite } from "./job-url";
@@ -87,12 +88,13 @@ export function inspectBulkJob(id: string, shared = context().basis, estimate?: 
   return { basis, item };
 }
 
-type Ticket = { id: string; issued: number; jobs: { id: string; basis: string }[] };
+type Retry = { batch: string; revision: string | null };
+type Ticket = { id: string; issued: number; jobs: { id: string; basis: string }[]; retry?: Retry };
 const purpose = "bulk-apply.review";
 const lifetime = 15 * 60_000;
 
 /** No writes or model calls. Only the job and CV labels are needed in the browser. */
-export function reviewBulkBatch(ids: string[]) {
+export function reviewBulkBatch(ids: string[], batch?: string) {
   if (!Array.isArray(ids) || !ids.every(id => typeof id === "string" && id.length > 0 && id.length <= 100)) throw new Error("Invalid selection.");
   if (!ids.length) throw new Error("Select at least one job.");
   if (ids.length > MAX_BULK_JOBS) throw new Error(`Select up to ${MAX_BULK_JOBS} jobs at a time.`);
@@ -101,6 +103,16 @@ export function reviewBulkBatch(ids: string[]) {
   const remaining = monthlyBudgetUsd > 0 ? Math.max(0, ledgerUsd(monthlyBudgetUsd - monthSpendUsd())) : null;
   const jobs = selected.map(({ item, basis }) => ({ id: item.id, basis }));
   const ticket: Ticket = { id: newId(), issued: Date.now(), jobs };
+  if (batch !== undefined) {
+    const pack = typeof batch === "string" && get<{ retry_revision: string | null }>("SELECT retry_revision FROM bulk_apply_batches WHERE id = ?", batch);
+    const available = pack && all<{ job_id: string }>(
+      "SELECT job_id FROM bulk_apply_items WHERE batch_id = ? AND document_id IS NULL AND status IN ('failed', 'interrupted', 'ready')", batch,
+    );
+    if (!available || jobs.some(job => !available.some(row => row.job_id === job.id))) {
+      throw new Error("This pack changed. Refresh it and review the unfinished CVs again.");
+    }
+    ticket.retry = { batch, revision: pack.retry_revision };
+  }
   return { ...models, remaining, items: selected.map(({ item }) => item), token: sealJSON(ticket, purpose) };
 }
 
@@ -130,5 +142,5 @@ export function checkBulkReview(token: string, choices: BulkChoice[]) {
     return [{ id, basis, documentId: choice === "reuse" ? current.item.cv!.id : null }];
   });
   if (!jobs.length) throw new Error("Select at least one job.");
-  return { id: ticket.id, jobs };
+  return { id: ticket.id, jobs, retry: ticket.retry };
 }

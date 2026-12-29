@@ -205,13 +205,15 @@ type Details = Pick<Application, "nextAction" | "nextActionAt" | "appliedAt" | "
 export function updateApplicationDetails(jobId: string, d: Details, revision?: string) {
   return tx(() => {
     const row = get<AppRow>("SELECT * FROM applications WHERE job_id = ?", jobId);
-    if (!row || (revision !== undefined && revision !== applicationDetailsRevision(toApp(row)))) return false;
+    if (!row) return false;
+    const app = toApp(row);
+    if (revision !== undefined && revision !== applicationDetailsRevision(app)) return false;
     const appliedAt = dateInput(d.appliedAt) === dateInput(row.applied_at) ? row.applied_at : d.appliedAt;
     run(
       "UPDATE applications SET next_action = ?, next_action_at = ?, submission_defaults_used = (submission_defaults_used OR ? IS NOT NULL), applied_at = ?, method = ?, updated_at = ? WHERE job_id = ?",
       d.nextAction, d.nextActionAt, appliedAt, appliedAt, d.method, now(), jobId,
     );
-    return true;
+    return applicationDetailsRevision({ ...app, ...d, appliedAt });
   });
 }
 

@@ -9,13 +9,12 @@ import {
   deleteJobAction,
   generateAction,
   triageAction,
-  updateAppDetailsAction,
   updateJobAction,
 } from "@/app/actions/jobs";
 import { FastModeToggle } from "@/components/fast-mode";
 import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, RelocationBadges, salaryLabel, statusTone } from "@/components/job-bits";
-import { ApplicationDetailsFields, ApplicationForm } from "@/components/application-fields";
+import { ApplicationDetailsForm, ApplicationForm } from "@/components/application-fields";
 import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
 import { DuplicateNotice } from "@/components/duplicates";
 import { directListing, listingSite } from "@/lib/job-url";
@@ -479,16 +478,10 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               })} />
             {isPreparationStage(app?.status) && <a href="#preparation" className="mt-2 inline-flex min-h-10 items-center text-sm text-accent underline">Open preparation briefing</a>}
             {app && (
-              <ActionForm key={app.id} action={updateAppDetailsAction} protectEdits refreshFieldsOnSuccess className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
-                <input type="hidden" name="id" value={job.id} />
-                <ApplicationDetailsFields saved={{
-                  revision: applicationDetailsRevision(app), appliedAt: dateInput(app.appliedAt),
-                  method: app.method ?? "", nextAction: app.nextAction ?? "", nextActionAt: app.nextActionAt ?? "",
-                }} />
-                <SubmitButton variant="ghost" size="sm" pendingText="Saving…">
-                  Save
-                </SubmitButton>
-              </ActionForm>
+              <ApplicationDetailsForm key={app.id} jobId={job.id} saved={{
+                revision: applicationDetailsRevision(app), appliedAt: dateInput(app.appliedAt),
+                method: app.method ?? "", nextAction: app.nextAction ?? "", nextActionAt: app.nextActionAt ?? "",
+              }} />
             )}
           </Card>
 

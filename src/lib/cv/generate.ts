@@ -96,7 +96,7 @@ export async function verifyStatements(statements: Statement[], sources: FactSou
   const items = statements.filter((s) => s.origin === "ai" && s.text.trim());
   if (!items.length) return meta;
   try {
-    const { data, model } = await generateStructured({
+    await generateStructured({
       task: "verify",
       schema: VerifySchema,
       schemaName: "fact_check",
@@ -104,21 +104,23 @@ export async function verifyStatements(statements: Statement[], sources: FactSou
       input: factCheckInput(items, sources),
       maxOutputTokens: verifyOutput,
       mock: () => ({ results: items.map((s) => ({ id: s.id, verdict: "supported" as const, explanation: "Mock check" })) }),
+    }, ({ data, model }) => {
+      meta.aiModel = model;
+      const byId = new Map(data.results.map((r) => [r.id, r]));
+      // Keep useful flags even when another statement has no verdict.
+      for (const s of items) {
+        const r = byId.get(s.id);
+        if (!r || r.verdict === "supported") continue;
+        s.flags.push(
+          r.verdict === "unsupported"
+            ? { kind: "ai_unsupported", severity: "error", message: `Fact-check: ${r.explanation}` }
+            : { kind: "ai_overstated", severity: "warning", message: `Fact-check: ${r.explanation}` },
+        );
+      }
+      if (data.results.length !== items.length || byId.size !== items.length || items.some(s => !byId.has(s.id))) {
+        throw new Error("The model did not return exactly one verdict for every statement.");
+      }
     });
-    meta.aiModel = model;
-    const byId = new Map(data.results.map((r) => [r.id, r]));
-    if (data.results.length !== items.length || byId.size !== items.length || items.some(s => !byId.has(s.id))) {
-      meta.aiError = "The model did not return exactly one verdict for every statement.";
-    }
-    for (const s of items) {
-      const r = byId.get(s.id);
-      if (!r || r.verdict === "supported") continue;
-      s.flags.push(
-        r.verdict === "unsupported"
-          ? { kind: "ai_unsupported", severity: "error", message: `Fact-check: ${r.explanation}` }
-          : { kind: "ai_overstated", severity: "warning", message: `Fact-check: ${r.explanation}` },
-      );
-    }
   } catch (err) {
     meta.aiError = err instanceof Error ? err.message : String(err);
   }

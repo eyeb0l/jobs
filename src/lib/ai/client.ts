@@ -169,15 +169,22 @@ function checkBudget() {
 // Models that support Anthropic's server-side refusal fallback ("default" routing).
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]);
 
-export async function generateStructured<T>(req: StructuredRequest<T>): Promise<StructuredResult<T>> {
+/** A caller can check contract details the provider's JSON schema cannot express.
+ * Do this inside the metered read, as with Decisions, before recording success. */
+export async function generateStructured<T>(req: StructuredRequest<T>, check?: (reply: StructuredResult<T>) => void): Promise<StructuredResult<T>> {
+  function checked(reply: StructuredResult<T>) {
+    check?.(reply);
+    return reply;
+  }
   const route = getConfig().ai.routes[req.task];
   const info = modelInfo(route.model);
   const useFast = (req.fast ?? route.fast) && supportsFastMode(info.id, req.task);
 
   if (isMockAI()) {
     const data = req.schema.parse(req.mock());
+    const reply = checked({ data, model: "mock", provider: "mock", fast: useFast });
     record(req.task, "mock", "mock", null, useFast);
-    return { data, model: "mock", provider: "mock", fast: useFast };
+    return reply;
   }
 
   const maxTokens = req.maxOutputTokens ?? 16000;
@@ -207,7 +214,7 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
         item?.type === "message" && (item.phase == null || item.phase === "final_answer") ? item.content : []);
       if (parts.some(part => part?.type === "refusal")) throw new Error("The model declined this request.");
       const data = structuredOutput(req.schema, parts.find(part => part?.type === "output_text")?.text);
-      return { data, model: info.id, provider: info.provider, fast };
+      return checked({ data, model: info.id, provider: info.provider, fast });
     });
   }
 
@@ -236,7 +243,7 @@ export async function generateStructured<T>(req: StructuredRequest<T>): Promise<
     if (response.stop_reason !== "end_turn") throw new Error("The model returned an incomplete response.");
     if (!Array.isArray(response.content)) throw new Error("The model returned no usable output.");
     const data = structuredOutput(req.schema, response.content.find(block => block?.type === "text")?.text);
-    return { data, model: response.model, provider: info.provider, fast };
+    return checked({ data, model: response.model, provider: info.provider, fast });
   });
 }
 

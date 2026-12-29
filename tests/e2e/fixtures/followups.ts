@@ -13,7 +13,7 @@ const { ukDate } = await import("../../../src/lib/text");
 
 const source = "followups-fixture";
 run("DELETE FROM jobs WHERE source = ?", source);
-if (process.argv[2] === "seed") {
+if (process.argv[2] === "seed" || process.argv[2] === "preparing") {
   for (const [title, company, nextAction, nextActionAt] of [
     ["Wren service manager", "Coastal Trust", "Phone the recruiter", "2020-01-15"],
     ["Wren programme officer", "Mourne Partners", "Check for a reply", ukDate()],
@@ -22,6 +22,10 @@ if (process.argv[2] === "seed") {
   ]) {
     const id = insertJob({ source, externalId: title, title, company, location: "Belfast", remote: "hybrid", url: null,
       description: "Synthetic job for reminder checks." }, { prescore: 75, locationOk: true, filterReason: null, coverLetterRequested: false });
+    if (process.argv[2] === "preparing") {
+      setStatus(id, "preparing");
+      break;
+    }
     const appliedAt = "2020-01-08T13:30:00.000Z";
     setStatus(id, "applied", { appliedAt, note: "Private note" });
     updateApplicationDetails(id, { appliedAt, method: "Portal", nextAction, nextActionAt });

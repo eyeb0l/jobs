@@ -216,6 +216,8 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     await expect(page.getByText("3 of 4 CVs ready")).toBeVisible();
     await shot(page, "bulk-pack-failed", info.project.name);
     await reporting.getByRole("button", { name: /^Retry/ }).click();
+    await expect(review(page)).toContainText("1 new CV · 0 reused");
+    await review(page).getByRole("button", { name: "Confirm retry" }).click();
     await expect(page.getByText("4 of 4 CVs ready")).toBeVisible();
     expect(await page.evaluate(() => document.body.dataset.sameDocument)).toBe("yes");
 
@@ -370,6 +372,47 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await expect(bar(page)).toHaveCSS("opacity", "1");
     await fits(page);
     await page.screenshot({ path: info.outputPath("desktop-selected-dark.png"), caret: "initial" });
+  } finally {
+    fixture("clean");
+  }
+});
+
+test("bulk apply: retrying a deleted reuse-only CV needs a fresh review before writing", async ({ page }, info) => {
+  const { calls } = fixture("review");
+  const title = "Bayline officer 1";
+  try {
+    await login(page);
+    fixture("add-cv", title);
+    await page.goto("/jobs?q=Bayline&sort=score");
+    await select(page, title).check();
+    await reviewSelection(page);
+    await review(page).getByLabel(`Reuse CV for ${title}`, { exact: true }).check();
+    await create(page).click();
+    const item = card(page, title);
+    await expect(item.getByText("Ready", { exact: true })).toBeVisible();
+    const url = page.url();
+    fixture("delete-cv", title);
+    await page.reload();
+    const retry = item.getByRole("button", { name: /^Retry/ });
+    await retry.click();
+    const dialog = review(page);
+    await expect(dialog).toContainText("1 new CV · 0 reused");
+    await expect(dialog).toContainText("Mock AI is on");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(item.getByText("This CV was deleted.")).toBeVisible();
+    expect(fixture("calls").calls).toBe(calls);
+    await retry.click();
+    const confirm = dialog.getByRole("button", { name: "Confirm retry" });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await receivesTap(confirm);
+      await fits(page);
+      await shot(page, `bulk-retry-${width}`, info.project.name);
+    }
+    await confirm.click();
+    await expect(item.getByText("Ready", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(url);
+    expect(fixture("calls").calls).toBe(calls + 1);
   } finally {
     fixture("clean");
   }

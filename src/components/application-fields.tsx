@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { setStatusAction } from "@/app/actions/jobs";
+import { setStatusAction, updateAppDetailsAction } from "@/app/actions/jobs";
 import { recordsApplication, type Conversation } from "@/lib/application-defaults";
 import type { DocumentKind, SubmissionSelection } from "@/lib/submissions";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "@/lib/types";
@@ -12,9 +12,23 @@ type Details = { appliedAt: string; method: string; nextAction: string; nextActi
 
 /** A status change or a new note can re-render this page while the details are being edited.
  * Keep the revision with the fields it describes until the form saves successfully. */
-export function ApplicationDetailsFields({ saved }: { saved: Details }) {
+export function ApplicationDetailsForm({ jobId, saved }: { jobId: string; saved: Details }) {
   const [draft, setDraft] = useState<Details | null>(null);
   const current = draft ?? saved;
+  async function save(previous: ActionResult, data: FormData) {
+    const result = await updateAppDetailsAction(previous, data);
+    const revision = result?.revision;
+    if (result?.ok && revision) {
+      // Keep typing that overtook this save, based on the exact write, even if
+      // another tab changed the application before the response arrived.
+      setDraft(latest => !latest || latest === draft ? null : {
+        ...latest, revision,
+        method: latest.method === current.method ? current.method.trim() : latest.method,
+        nextAction: latest.nextAction === current.nextAction ? current.nextAction.trim() : latest.nextAction,
+      });
+    }
+    return result;
+  }
   function field(name: Exclude<keyof Details, "revision">) {
     return {
       id: name, name, value: current[name],
@@ -22,23 +36,27 @@ export function ApplicationDetailsFields({ saved }: { saved: Details }) {
     };
   }
   return (
-    <EditorFields className="flex flex-col gap-3">
-      <input type="hidden" name="revision" value={current.revision} />
-      <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
-        <Field label="Applied on" htmlFor="appliedAt">
-          <Input {...field("appliedAt")} type="date" />
+    <ActionForm action={save} protectEdits keepFields className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
+      <EditorFields className="flex flex-col gap-3">
+        <input type="hidden" name="id" value={jobId} />
+        <input type="hidden" name="revision" value={current.revision} />
+        <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
+          <Field label="Applied on" htmlFor="appliedAt">
+            <Input {...field("appliedAt")} type="date" />
+          </Field>
+          <Field label="Via" htmlFor="method">
+            <Input {...field("method")} placeholder="Company site" />
+          </Field>
+        </div>
+        <Field label="Next step" htmlFor="nextAction">
+          <Input {...field("nextAction")} placeholder="Follow up with recruiter" />
         </Field>
-        <Field label="Via" htmlFor="method">
-          <Input {...field("method")} placeholder="Company site" />
+        <Field label="By" htmlFor="nextActionAt">
+          <Input {...field("nextActionAt")} type="date" />
         </Field>
-      </div>
-      <Field label="Next step" htmlFor="nextAction">
-        <Input {...field("nextAction")} placeholder="Follow up with recruiter" />
-      </Field>
-      <Field label="By" htmlFor="nextActionAt">
-        <Input {...field("nextActionAt")} type="date" />
-      </Field>
-    </EditorFields>
+        <SubmitButton variant="ghost" size="sm" pendingText="Saving…">Save</SubmitButton>
+      </EditorFields>
+    </ActionForm>
   );
 }
 
@@ -62,7 +80,10 @@ export function ApplicationForm({ jobId, initialStatus, initialConversation, def
   revision: string;
   canStart: boolean;
 }) {
-  const [edit, setEdit] = useState<(Draft & { revision: string; untracked: boolean }) | null>(null);
+  const [edit, setEdit] = useState<(Draft & { revision: string; untracked: boolean; suggestions: Record<string, string> }) | null>(null);
+  // The picker posts a version even when collapsed. A note refresh must not
+  // silently swap in a newer document or fill an originally empty choice.
+  const suggestions = edit?.suggestions ?? Object.fromEntries(pickers.map(p => [p.kind, p.suggested]));
   const status = edit?.status ?? initialStatus ?? "applied";
   const conversation = edit?.conversation ?? initialConversation;
   const suggest = !defaultsUsed && recordsApplication(status, conversation, source);
@@ -70,7 +91,7 @@ export function ApplicationForm({ jobId, initialStatus, initialConversation, def
   // Otherwise a re-render must not silently pair pending choices with a newer record.
   const reviewed = edit && !(edit.untracked && canStart) ? edit.revision : revision;
   function change(fields: Draft) {
-    setEdit(current => ({ ...current, ...fields, revision: reviewed, untracked: !initialStatus }));
+    setEdit(current => ({ ...current, ...fields, revision: reviewed, untracked: !initialStatus, suggestions }));
   }
   async function save(previous: ActionResult, data: FormData) {
     const result = await setStatusAction(previous, data);
@@ -79,7 +100,7 @@ export function ApplicationForm({ jobId, initialStatus, initialConversation, def
       // Keep edits made while waiting for a briefing. Discard only fields this save
       // committed so the next save never re-pastes an already recorded copy.
       setEdit(current => !current || current === edit ? null : {
-        revision: committed, untracked: false,
+        revision: committed, untracked: false, suggestions: current.suggestions,
         status: current.status === edit?.status ? undefined : current.status,
         conversation: current.conversation === edit?.conversation ? undefined : current.conversation ?? initialConversation,
         cv: current.cv === edit?.cv ? undefined : current.cv,
@@ -109,12 +130,12 @@ export function ApplicationForm({ jobId, initialStatus, initialConversation, def
       <details className="text-sm">
         <summary className="cursor-pointer py-2 font-medium">
           <span>Submitted documents</span>
-          {suggest && pickers.some(p => p.suggested) && <span className="ml-1.5 text-accent">· Check copies</span>}
+          {suggest && pickers.some(p => suggestions[p.kind]) && <span className="ml-1.5 text-accent">· Check copies</span>}
         </summary>
         <p className="my-3 text-muted">Check the selected versions or paste what you sent. Saving keeps a copy for preparation.</p>
         {pickers.map(picker => <SubmissionPicker key={picker.kind} {...picker} draft={edit?.[picker.kind]}
           onChange={(choice, text) => change({ [picker.kind]: { choice, text } })}
-          suggested={suggest ? picker.suggested : ""} />)}
+          suggested={suggest ? suggestions[picker.kind] : ""} />)}
       </details>
       <SubmitButton variant={initialStatus ? "secondary" : "primary"} pendingText="Saving…">
         {initialStatus ? "Update status" : "Track this application"}

@@ -41,11 +41,26 @@ function requireSetup() {
  * A repeated confirmation can never queue a second set of paid writes. */
 export function createBulkBatch(token: string, choices: BulkChoice[]): string {
   return tx(() => {
-    const { id, jobs } = checkBulkReview(token, choices);
+    const { id, jobs, retry } = checkBulkReview(token, choices);
     // Reusing an existing CV works offline. Never queue a new write without both prerequisites.
     if (jobs.some(job => !job.documentId)) requireSetup();
-    if (get("SELECT 1 FROM bulk_apply_batches WHERE id = ?", id)) throw new Error("This pack has already been started. Check Bulk packs.");
     const ts = now();
+    if (retry) {
+      // Consume the entire review, even if only a subset is retried or the next attempt fails immediately.
+      const claimed = run("UPDATE bulk_apply_batches SET stopped = NULL, retry_revision = ? WHERE id = ? AND retry_revision IS ?",
+        id, retry.batch, retry.revision);
+      if (!claimed.changes) throw new Error("This pack changed or the retry already started. Check the pack again.");
+      for (const job of jobs) {
+        const updated = run(
+          `UPDATE bulk_apply_items SET status = ?, document_id = ?, error = NULL, queued_at = ?, finished_at = ?, review_basis = ?
+           WHERE batch_id = ? AND job_id = ? AND document_id IS NULL AND status IN ('failed', 'interrupted', 'ready')`,
+          job.documentId ? "ready" : "queued", job.documentId, ts, job.documentId ? ts : null, job.basis, retry.batch, job.id,
+        );
+        if (!updated.changes) throw new Error("A CV is no longer available to retry. Refresh the pack and review again.");
+      }
+      return retry.batch;
+    }
+    if (get("SELECT 1 FROM bulk_apply_batches WHERE id = ?", id)) throw new Error("This pack has already been started. Check Bulk packs.");
     run("INSERT INTO bulk_apply_batches (id, created_at) VALUES (?, ?)", id, ts);
     for (const [position, job] of jobs.entries()) {
       run(
@@ -55,25 +70,6 @@ export function createBulkBatch(token: string, choices: BulkChoice[]): string {
       );
     }
     return id;
-  });
-}
-
-/** Queue a pack's unfinished CVs again, or just one job's. Returns how many were queued. */
-export function retryBulkBatch(batchId: string, jobId: string | null = null): number {
-  requireSetup();
-  return tx(() => {
-    const queued = all<{ job_id: string }>(
-      `UPDATE bulk_apply_items SET status = 'queued', error = NULL, queued_at = ?, finished_at = NULL
-       WHERE batch_id = ? AND (? IS NULL OR job_id = ?)
-         AND (status IN ('failed', 'interrupted') OR (status = 'ready' AND document_id IS NULL)) RETURNING job_id`,
-      now(), batchId, jobId, jobId,
-    );
-    // A deliberate retry uses current inputs. Keep checking those until the worker starts.
-    for (const { job_id } of queued) {
-      run("UPDATE bulk_apply_items SET review_basis = ? WHERE batch_id = ? AND job_id = ?", inspectBulkJob(job_id).basis, batchId, job_id);
-    }
-    if (queued.length) run("UPDATE bulk_apply_batches SET stopped = NULL WHERE id = ?", batchId);
-    return queued.length;
   });
 }
 

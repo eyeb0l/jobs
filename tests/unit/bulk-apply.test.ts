@@ -16,10 +16,10 @@ for (const key of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[ke
 // Imports follow isolation setup: no production database or encryption key is opened.
 const { all, db, get, run } = await import("../../src/lib/db");
 const { getApplication, setStatus, updateApplicationDetails } = await import("../../src/lib/applications");
-const { bulkBlocker, bulkPackFiles, createBulkBatch: confirmBatch, followRevision, getBulkPack, markPackApplied, packCv, recentBulkPacks, retryBulkBatch, runBulkQueue, uniqueNames } =
+const { bulkBlocker, bulkPackFiles, createBulkBatch: confirmBatch, followRevision, getBulkPack, markPackApplied, packCv, recentBulkPacks, runBulkQueue, uniqueNames } =
   await import("../../src/lib/bulk-apply");
 const { reviewBulkBatch } = await import("../../src/lib/bulk-review");
-const { MAX_BULK_JOBS, newCvCost, packCounts, pollDelay } = await import("../../src/lib/bulk-pack");
+const { MAX_BULK_JOBS, canRetry, newCvCost, packCounts, pollDelay } = await import("../../src/lib/bulk-pack");
 const { reviseCv, tailorCv } = await import("../../src/lib/cv/generate");
 const { deleteDocument, getDocument, listDocuments, updateDocument } = await import("../../src/lib/documents");
 const { deleteJob, getJob, insertJob, listJobs, updateJobDetails } = await import("../../src/lib/jobs");
@@ -48,6 +48,13 @@ function addJob(title: string, company: string | null = "Example") {
 function createBulkBatch(jobIds: string[], reuse = false) {
   const review = reviewBulkBatch(jobIds);
   return confirmBatch(review.token, review.items.map(item => reuse && item.cv ? "reuse" : "new"));
+}
+function retryBulkBatch(batch: string, job?: string) {
+  const ids = getBulkPack(batch)?.items.filter(i => canRetry(i) && (!job || job === i.jobId)).map(i => i.jobId);
+  if (!ids?.length) return 0;
+  const review = reviewBulkBatch(ids, batch);
+  assert.equal(confirmBatch(review.token, ids.map(() => "new")), batch);
+  return get<{ n: number }>("SELECT COUNT(*) AS n FROM bulk_apply_items WHERE batch_id = ? AND status = 'queued' AND job_id IN (SELECT value FROM json_each(?))", batch, JSON.stringify(ids))!.n;
 }
 const statuses = (id: string) => getBulkPack(id)!.items.map(i => i.status);
 const calls = (task: string) => get<{ n: number }>("SELECT COUNT(*) AS n FROM ai_usage WHERE task = ?", task)!.n;
@@ -271,10 +278,47 @@ test("past UK deadlines and dismissals block bulk writing at review, launch, cla
   await runBulkQueue();
   assert.deepEqual(statuses(id), ["interrupted", "interrupted", "ready"]);
   assert.equal(calls("cv_tailor"), 1);
-  retryBulkBatch(id);
+  assert.throws(() => retryBulkBatch(id), /closing date has passed/);
   await runBulkQueue();
   assert.deepEqual(statuses(id), ["interrupted", "interrupted", "ready"]);
   assert.equal(calls("cv_tailor"), 1);
+});
+
+test("retries review changed adverts and missing reusable CVs in place and consume the whole review once", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-07-02T22:59:59Z") });
+  const a = addJob("One"), b = addJob("Two"), c = addJob("Elsewhere");
+  const draft = await tailorCv(a);
+  const batch = createBulkBatch([a, b], true);
+  assert.throws(() => reviewBulkBatch([a], batch), /pack changed/);
+  assert.throws(() => reviewBulkBatch([b], batch), /pack changed/);
+  updateJobDetails(b, { description: "Different from the reviewed advert." });
+  deleteDocument(draft);
+  await runBulkQueue();
+  assert.deepEqual(statuses(batch), ["failed", "interrupted"]);
+  assert.throws(() => reviewBulkBatch([c], batch), /pack changed/);
+  assert.throws(() => reviewBulkBatch([a], "unknown"), /pack changed/);
+  const stale = reviewBulkBatch([a, b], batch);
+  updateJobDetails(b, { title: "Another change after the retry review" });
+  assert.throws(() => confirmBatch(stale.token, ["new", "new"]), /changed/);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 1);
+  assert.deepEqual(statuses(batch), ["failed", "interrupted"]);
+  const fresh = reviewBulkBatch([a, b], batch);
+  const other = reviewBulkBatch([b], batch);
+  assert.equal(confirmBatch(fresh.token, ["new", "remove"]), batch);
+  assert.throws(() => confirmBatch(fresh.token, ["new", "remove"]), /already started/);
+  assert.throws(() => confirmBatch(fresh.token, ["remove", "new"]), /already started/);
+  assert.throws(() => confirmBatch(other.token, ["new"]), /already started/);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 2);
+  assert.deepEqual(statuses(batch), ["ready", "interrupted"]);
+  const existing = await tailorCv(b);
+  const reuse = reviewBulkBatch([b], batch);
+  assert.equal(confirmBatch(reuse.token, ["reuse"]), batch);
+  assert.equal(getBulkPack(batch)?.items[1].document?.id, existing);
+  await runBulkQueue();
+  assert.equal(calls("cv_tailor"), 3);
+  assert.equal(all("SELECT id FROM bulk_apply_batches").length, 1);
 });
 
 test("a queued or in-flight CV cannot spend on changed inputs or save against a different advert", async () => {
@@ -1012,7 +1056,7 @@ test("bulk writing and quick exports check current authorship rules, including o
   assert.ok("status" in download && download.status === 409);
   assert.throws(() => markPackApplied(batch, normal, doc), /outside help/);
   assert.throws(() => createBulkBatch([normal], true), /outside help/);
-  retryBulkBatch(batch);
+  assert.throws(() => confirmBatch(reviewBulkBatch([restricted], batch).token, ["new"]), /outside help/);
   await runBulkQueue();
   assert.equal(calls("cv_tailor"), 1);
 
@@ -1076,7 +1120,7 @@ test("upgrading a version 13 pack preserves ready CVs and requires a deliberate 
     db().close();
     (globalThis as { __jobsDb?: unknown }).__jobsDb = undefined;
   };
-  reopen("ALTER TABLE bulk_apply_items DROP COLUMN review_basis; UPDATE schema_version SET version = 13");
+  reopen("ALTER TABLE bulk_apply_items DROP COLUMN review_basis; ALTER TABLE bulk_apply_batches DROP COLUMN retry_revision; UPDATE schema_version SET version = 13");
   assert.equal(get<{ n: number }>("SELECT COUNT(*) AS n FROM bulk_apply_items WHERE review_basis IS NULL")!.n, 2);
   reopen("UPDATE schema_version SET version = 13");
   cleanupStaleRuns();

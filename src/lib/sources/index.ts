@@ -4,7 +4,7 @@ import { newId } from "../crypto";
 import { all, get, now, run } from "../db";
 import { broadCandidates, findDuplicate, insertJob, stillPending, unscoredCandidates, unscreenedCandidates } from "../jobs";
 import { assessLocation } from "../location";
-import { assessMany } from "../matching/assess";
+import { assessmentBatch, assessMany } from "../matching/assess";
 import { belowSalary } from "../matching/salary";
 import { dateInput, ukDate } from "../text";
 import { discoveryMatcher } from "../matching/transfer";
@@ -87,14 +87,19 @@ export function searchKeywords(config = getConfig(), profile = getProfile(), cv 
   return [...new Set(kws.map((k) => k.trim()).filter(Boolean))].slice(0, 6);
 }
 
-const g = globalThis as unknown as { __jobsFetchRunning?: boolean };
-export const fetchRunning = () => !!g.__jobsFetchRunning;
+export const fetchRunning = () => assessmentBatch.owner === "fetch";
+
+export function fetchBlocker() {
+  if (fetchRunning()) return "A fetch is already running.";
+  return assessmentBatch.owner === "review" ? "An assessment batch is running. Wait for it to finish before fetching." : null;
+}
 
 export async function runFetch(trigger: "manual" | "schedule"): Promise<RunSummary> {
-  if (g.__jobsFetchRunning) throw new Error("A fetch is already running.");
-  g.__jobsFetchRunning = true;
+  const problem = fetchBlocker();
+  if (problem) throw new Error(problem);
   const runId = newId();
   run("INSERT INTO fetch_runs (id, trigger, started_at, status) VALUES (?, ?, ?, 'running')", runId, trigger, now());
+  assessmentBatch.owner = "fetch";
   try {
     const summary = await doFetch();
     run(
@@ -109,7 +114,7 @@ export async function runFetch(trigger: "manual" | "schedule"): Promise<RunSumma
     run("UPDATE fetch_runs SET finished_at = ?, status = 'error', error = ? WHERE id = ?", now(), String(err), runId);
     throw err;
   } finally {
-    g.__jobsFetchRunning = false;
+    assessmentBatch.owner = null;
   }
 }
 

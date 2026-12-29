@@ -9,17 +9,15 @@ import { JOBS_PER_PAGE } from "../job-search";
 import { advertRevision, jobsById, unscoredCandidates, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, setMeta } from "../settings";
-import { fetchRunning } from "../sources";
 import { deadlinePassed } from "../text";
 import { APPLICATION_STATUSES, type ApplicationStatus } from "../types";
-import { ASSESSMENT_OUTPUT_TOKENS, assessmentInput, assessMany } from "./assess";
+import { ASSESSMENT_OUTPUT_TOKENS, assessmentBatch, assessmentInput, assessMany } from "./assess";
 import { MatchSchema } from "./schema";
 
 const lifetime = 15 * 60_000;
 const purpose = "assessment.review";
 const usedKey = "assessment_receipts";
 const schemaSize = JSON.stringify(MatchSchema.toJSONSchema()).length;
-const state = globalThis as typeof globalThis & { __jobsManualAssessment?: boolean };
 type Receipt = { id: string; expires: number };
 type Review = Receipt & { jobs: { id: string; basis: string }[] };
 
@@ -108,9 +106,9 @@ function claim(token: string, ids: string[]) {
 
 export async function confirmAssessments(token: string, ids: string[], confirmed: boolean) {
   if (confirmed !== true) throw new Error("Confirm the estimated assessment cost before continuing.");
-  if (state.__jobsManualAssessment || fetchRunning()) throw new Error("A fetch or assessment batch is running. Wait for it to finish.");
+  if (assessmentBatch.owner) throw new Error("A fetch or assessment batch is running. Wait for it to finish.");
   const expected = tx(() => claim(token, ids));
-  state.__jobsManualAssessment = true;
+  assessmentBatch.owner = "review";
   try {
     // Recheck each job just before dispatch. Never silently substitute a changed advert or a different model.
     const result = await assessMany([...expected.keys()], 1, id => {
@@ -122,6 +120,6 @@ export async function confirmAssessments(token: string, ids: string[], confirmed
     });
     return { ...result, skipped: expected.size - result.scored - result.failed };
   } finally {
-    state.__jobsManualAssessment = false;
+    assessmentBatch.owner = null;
   }
 }

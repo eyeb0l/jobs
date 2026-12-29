@@ -14,7 +14,7 @@ import { advertInput, DESCRIPTION_LIMIT, changeTriage, deleteJob, findByUrl, get
 import { assessJob } from "@/lib/matching/assess";
 import { confirmAssessments, reviewAssessments } from "@/lib/matching/assessment-batch";
 import { prepareConversation } from "@/lib/preparation";
-import { fetchRunning, runFetch } from "@/lib/sources";
+import { fetchBlocker, runFetch } from "@/lib/sources";
 import { fetchProblems } from "@/lib/sources/health";
 import { inferRemote } from "@/lib/sources/http";
 import { advertWords, dateInput, validDateInput } from "@/lib/text";
@@ -26,7 +26,8 @@ const r = (ok: boolean, message: string): ActionResult => ({ ok, message, at: Da
 
 export async function fetchNowAction(_: ActionResult): Promise<ActionResult> {
   await requireAuth();
-  if (fetchRunning()) return r(false, "A fetch is already running.");
+  const blocker = fetchBlocker();
+  if (blocker) return r(false, blocker);
   try {
     const s = await runFetch("manual");
     revalidatePath("/", "layout");
@@ -232,9 +233,9 @@ export async function deleteJobAction(fd: FormData) {
   redirect(jobBackLink(String(fd.get("from") ?? "")).href);
 }
 
-type StatusResult = (NonNullable<ActionResult> & { revision?: string }) | null;
+type ApplicationResult = (NonNullable<ActionResult> & { revision?: string }) | null;
 
-export async function setStatusAction(_: ActionResult, fd: FormData): Promise<StatusResult> {
+export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
@@ -285,7 +286,7 @@ export async function addNoteAction(_: ActionResult, fd: FormData): Promise<Acti
   return r(true, "Note added.");
 }
 
-export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
   await requireAuth();
   const s = (k: string) => String(fd.get(k) ?? "").trim() || null;
   const applied = s("appliedAt");
@@ -301,7 +302,7 @@ export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Pro
   }, String(fd.get("revision") ?? ""));
   if (!saved) return r(false, "Application details changed elsewhere. Copy your edits, then reload before saving.");
   revalidatePath("/", "layout");
-  return r(true, "Saved.");
+  return { ok: true, message: "Saved.", at: Date.now(), revision: saved };
 }
 
 export async function generateAction(_: ActionResult, fd: FormData): Promise<ActionResult> {

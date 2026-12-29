@@ -96,12 +96,7 @@ function SetupWarning({ id, blocker }: { id: string; blocker: NonNullable<Blocke
 
 export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds: string[]; from: string }) {
   const selected = useSelection();
-  const router = useRouter();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [review, setReview] = useState<BulkReview & { blocker: Blocker }>();
-  const [reuse, setReuse] = useState<Selection>(none);
-  const [error, setError] = useState("");
-  const [pending, start] = useTransition();
+  const { pending, checkSelection, reviewDialog } = usePackReview({ selected });
 
   // The Undo message, page padding and keyboard scrolling all make room for the bar's actual height.
   const measure = useCallback((bar: HTMLElement | null) => {
@@ -119,49 +114,6 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
   const ids = [...selected];
   const elsewhere = ids.filter(id => !pageIds.includes(id)).length;
   const canCompare = ids.length >= 2 && ids.length <= MAX_COMPARISON;
-  const items = review?.items.filter(item => selected.has(item.id)) ?? [];
-  const blocked = items.filter(item => item.blocked);
-  const available = items.filter(item => item.cv && !item.blocked);
-  const reused = available.filter(item => reuse.has(item.id)).length;
-  const fresh = items.length - blocked.length - reused;
-  const estimate = newCvCost(items, reuse);
-  const missingSetup = fresh > 0 && !blocked.length && review?.blocker;
-  const canLaunch = !pending && !blocked.length && !missingSetup && items.length === selected.size;
-
-  function checkSelection() {
-    if (!dialog.current?.open) dialog.current?.showModal();
-    setError("");
-    setReview(undefined);
-    setReuse(none);
-    start(async () => {
-      try {
-        const result = await reviewBulkApplyAction(ids);
-        if (!result.ok) return setError(result.message);
-        setReview(result.review);
-      } catch (err) {
-        unstable_rethrow(err);
-        setError("Couldn’t check these jobs. Check your connection and try again.");
-      }
-    });
-  }
-
-  function launch() {
-    if (!review || !canLaunch) return;
-    const choices = review.items.map(item => !selected.has(item.id) ? "remove" : reuse.has(item.id) ? "reuse" : "new");
-    start(async () => {
-      try {
-        const result = await startBulkApplyAction(review.token, choices);
-        if (!result.ok) return setError(result.message);
-        dialog.current?.close();
-        if (selection === selected) select(none);
-        start(() => router.push(`/jobs/bulk/${result.id}`));
-      } catch (err) {
-        unstable_rethrow(err);
-        setError("Couldn’t confirm whether the pack started. Check Bulk packs before trying again.");
-      }
-    });
-  }
-
   return (
     <div ref={measure} role="region" aria-label="Bulk apply"
       className="fade-in fixed inset-x-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 mx-auto max-w-4xl rounded-xl border border-line-strong bg-surface p-3 shadow-lg md:bottom-4 md:pl-5">
@@ -181,11 +133,84 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
           <span className={canCompare ? "max-md:sr-only" : undefined}>Clear selection</span>
         </Button>
         <Button type="button" variant="primary" className="max-md:w-full md:ml-auto" disabled={pending} aria-busy={pending}
-          aria-describedby={blocker ? "bulk-blocker" : undefined} aria-haspopup="dialog" onClick={checkSelection}>
+          aria-describedby={blocker ? "bulk-blocker" : undefined} aria-haspopup="dialog" onClick={() => checkSelection()}>
           {pending ? <Spinner /> : <FileStack size={17} aria-hidden />} Bulk apply — review jobs
         </Button>
       </div>
       {blocker && <SetupWarning id="bulk-blocker" blocker={blocker} />}
+      {reviewDialog}
+    </div>
+  );
+}
+
+/** A retry gets its own selection. Removing a retry must leave the Jobs list alone. */
+export function usePackReview(target: { selected: Selection } | { batch: string }) {
+  const [retryIds, setRetryIds] = useState<Selection>(none);
+  const batch = "batch" in target ? target.batch : undefined;
+  const selected = "selected" in target ? target.selected : retryIds;
+  const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [review, setReview] = useState<BulkReview & { blocker: Blocker }>();
+  const [reuse, setReuse] = useState<Selection>(none);
+  const [error, setError] = useState("");
+  const [pending, start] = useTransition();
+
+  const items = review?.items.filter(item => selected.has(item.id)) ?? [];
+  const blocked = items.filter(item => item.blocked);
+  const available = items.filter(item => item.cv && !item.blocked);
+  const reused = available.filter(item => reuse.has(item.id)).length;
+  const fresh = items.length - blocked.length - reused;
+  const estimate = newCvCost(items, reuse);
+  const missingSetup = fresh > 0 && !blocked.length && review?.blocker;
+  const canLaunch = !pending && !blocked.length && !missingSetup && items.length === selected.size;
+
+  function remove(ids: string[]) {
+    if (!batch) return toggle(ids, false);
+    const next = new Set(selected);
+    for (const id of ids) next.delete(id);
+    if (!next.size) dialog.current?.close();
+    setRetryIds(next);
+  }
+
+  function checkSelection(ids = [...selected]) {
+    if (batch) setRetryIds(new Set(ids));
+    if (!dialog.current?.open) dialog.current?.showModal();
+    setError("");
+    setReview(undefined);
+    setReuse(none);
+    start(async () => {
+      try {
+        const result = await reviewBulkApplyAction(ids, batch);
+        if (!result.ok) return setError(result.message);
+        setReview(result.review);
+      } catch (err) {
+        unstable_rethrow(err);
+        setError("Couldn’t check these jobs. Check your connection and try again.");
+      }
+    });
+  }
+
+  function launch() {
+    if (!review || !canLaunch) return;
+    const choices = review.items.map(item => !selected.has(item.id) ? "remove" : reuse.has(item.id) ? "reuse" : "new");
+    start(async () => {
+      try {
+        const result = await startBulkApplyAction(review.token, choices);
+        if (!result.ok) return setError(result.message);
+        dialog.current?.close();
+        if (batch) return; // The action revalidates this pack in place.
+        if (selection === selected) select(none);
+        start(() => router.push(`/jobs/bulk/${result.id}`));
+      } catch (err) {
+        unstable_rethrow(err);
+        setError("Couldn’t confirm whether the pack started. Check Bulk packs before trying again.");
+      }
+    });
+  }
+
+  return {
+    pending, checkSelection,
+    reviewDialog: (
       <dialog ref={dialog} aria-labelledby="pack-review-heading" onCancel={event => { if (pending) event.preventDefault(); }}
         className="m-auto max-h-[calc(100dvh-2rem)] w-[min(38rem,calc(100%-2rem))] rounded-2xl border border-line bg-surface text-ink shadow-xl backdrop:bg-black/45">
         <div className="p-4 sm:px-6 sm:py-5">
@@ -193,7 +218,9 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
             <h2 id="pack-review-heading" className="text-xl font-semibold tracking-tight">Review CV pack</h2>
             <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => dialog.current?.close()}>Cancel</Button>
           </div>
-          <p className="mt-1 text-sm text-muted">Jobs prepares your CVs. You submit each application yourself.</p>
+          <p className="mt-1 text-sm text-muted">{batch
+            ? "Update this pack with your current details. An earlier attempt may already have been charged."
+            : "Jobs prepares your CVs. You submit each application yourself."}</p>
           {available.length > 1 && (
             <label className="mt-2 flex min-h-10 items-center gap-2 text-sm font-medium">
               <input type="checkbox" disabled={pending} checked={reused === available.length}
@@ -239,7 +266,7 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
                   )}
                 </div>
                 <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${title} from selection`} disabled={pending}
-                  className="-mr-2 shrink-0" onClick={() => deselectJob(id)}><X size={17} aria-hidden /></Button>
+                  className="-mr-2 shrink-0" onClick={() => remove([id])}><X size={17} aria-hidden /></Button>
               </li>
             ))}
           </ul>
@@ -248,7 +275,7 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
           {error ? (
             <>
               <p role="alert" className="text-sm text-bad">{error}</p>
-              <Button type="button" className="mt-3" disabled={pending} onClick={checkSelection}>Review again</Button>
+              <Button type="button" className="mt-3" disabled={pending} onClick={() => checkSelection()}>Review again</Button>
             </>
           ) : review && (
             <>
@@ -276,14 +303,14 @@ export function BulkBar({ blocker, pageIds, from }: { blocker: Blocker; pageIds:
               )}
               <div className="mt-3 flex flex-wrap justify-end gap-2">
                 {blocked.length > 0 && <Button type="button" disabled={pending} className="max-sm:w-full"
-                  onClick={() => toggle(blocked.map(item => item.id), false)}>Remove unavailable ({blocked.length})</Button>}
+                  onClick={() => remove(blocked.map(item => item.id))}>Remove unavailable ({blocked.length})</Button>}
                 <Button type="button" variant="primary" className="max-sm:w-full" disabled={!canLaunch} aria-describedby={missingSetup ? "pack-blocker" : undefined}
-                  aria-busy={pending} onClick={launch}>{pending ? <Spinner /> : <FileStack size={17} aria-hidden />} Create pack</Button>
+                  aria-busy={pending} onClick={launch}>{pending ? <Spinner /> : <FileStack size={17} aria-hidden />} {batch ? "Confirm retry" : "Create pack"}</Button>
               </div>
             </>
           )}
         </div>
       </dialog>
-    </div>
-  );
+    ),
+  };
 }

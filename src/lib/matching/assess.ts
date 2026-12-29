@@ -39,8 +39,11 @@ export function assessmentInput(job: Job, profile: Profile, cv: Cv) {
 }
 
 // The scheduler, extension and manual actions can reach the same job concurrently.
-const globalJobs = globalThis as typeof globalThis & { __jobsAssessing?: Set<string> };
+type Batch = { owner: "fetch" | "review" | null };
+const globalJobs = globalThis as typeof globalThis & { __jobsAssessing?: Set<string>; __jobsBatch?: Batch };
 const assessing = globalJobs.__jobsAssessing ??= new Set<string>();
+// A fetch would otherwise pick up later jobs from a confirmed serial batch.
+export const assessmentBatch: Batch = globalJobs.__jobsBatch ??= { owner: null };
 
 export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const job = getJob(jobId);

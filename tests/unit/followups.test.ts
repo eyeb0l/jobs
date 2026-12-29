@@ -224,7 +224,8 @@ test("unrelated notes do not block a pending detail edit or lose the original ex
   setStatus(jobId, "applied", { appliedAt });
   const revision = applicationDetailsRevision(getApplication(jobId)!);
   addNote(jobId, "Correspondence");
-  assert.equal(updateApplicationDetails(jobId, { ...details, appliedAt: "2025-10-26T00:00:00.000Z" }, revision), true);
+  const committed = updateApplicationDetails(jobId, { ...details, appliedAt: "2025-10-26T00:00:00.000Z" }, revision);
+  assert.equal(committed, applicationDetailsRevision(getApplication(jobId)!));
   assert.equal(getApplication(jobId)?.appliedAt, appliedAt);
   assert.equal(getApplication(jobId)?.nextActionAt, details.nextActionAt);
 });

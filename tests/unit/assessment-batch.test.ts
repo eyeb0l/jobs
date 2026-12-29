@@ -14,6 +14,7 @@ const { getMeta, saveConfig, setSecret } = await import("../../src/lib/settings"
 const { saveProfile, saveCv } = await import("../../src/lib/profile");
 const { emptyProfile, emptyCv } = await import("../../src/lib/types");
 const { setStatus } = await import("../../src/lib/applications");
+const { runFetch } = await import("../../src/lib/sources");
 
 const realFetch = globalThis.fetch;
 beforeEach(() => {
@@ -109,6 +110,49 @@ test("the estimate uses configured prices and the server enforces the remaining 
   assert.equal(review.mock, false);
   await assert.rejects(confirmAssessments(review.token, [id], true), /budget/);
   assert.equal(calls(), 0);
+});
+
+for (const owner of ["review", "fetch"]) test(`a ${owner} started first keeps its own assessment queue and counts`, async () => {
+  const reference = add();
+  await assessJob(reference);
+  const match = getJob(reference)!.match!;
+  run("DELETE FROM ai_usage");
+  delete process.env.JOBS_AI_PROVIDER;
+  setSecret("openai_api_key", "synthetic");
+  saveConfig(c => {
+    for (const source of Object.values(c.sources)) source.enabled = false;
+    c.ai.screen.enabled = c.search.broadDiscovery = false;
+    c.ai.autoScore = true;
+    c.ai.minPrescoreForAI = 0;
+  });
+  const ids = Array.from({ length: 5 }, (_, i) => add(`Coordinator ${i}`));
+  const { token } = reviewAssessments(ids);
+  const first = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  let requests = 0;
+  globalThis.fetch = async () => {
+    if (++requests === 1) {
+      first.resolve();
+      await release.promise;
+    }
+    return responseFor(match, 1000);
+  };
+  const confirm = () => confirmAssessments(token, ids, true);
+  const active = owner === "review" ? confirm() : runFetch("schedule");
+  await Promise.race([first.promise, active.then(() => assert.fail("No assessment started"))]);
+  try {
+    if (owner === "fetch") await assert.rejects(confirm(), /running/);
+    else for (const trigger of ["manual", "schedule"] as const) await assert.rejects(runFetch(trigger), /assessment batch/);
+  } finally {
+    release.resolve();
+    await active;
+  }
+  const result = await active;
+  assert.equal(result.scored, 5);
+  if ("skipped" in result) assert.deepEqual(result, { scored: 5, failed: 0, skipped: 0, errors: [] });
+  else assert.deepEqual([result.scoreFailed, result.scoreErrors], [0, []]);
+  assert.equal((await runFetch("manual")).scored, 0);
+  assert.equal(requests, 5);
+  assert.equal(calls(), 5);
 });
 
 test("an edited advert loses a late response, a changed CV stops pending requests, and a second tab cannot double charge", async () => {

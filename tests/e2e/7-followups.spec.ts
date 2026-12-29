@@ -4,7 +4,7 @@ import { expect, login, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(command: "seed" | "clean") {
+function fixture(command: "seed" | "clean" | "preparing") {
   return JSON.parse(execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/followups.ts", command], {
     encoding: "utf8",
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "",
@@ -220,6 +220,109 @@ test("tracker status: edits made during a slow save can be saved without re-subm
     await expect(form.getByText("Marked as applied.")).toBeVisible();
     expect(await copies()).toEqual([expect.objectContaining({ kind: "cover_letter", text: "Later edit" }), first]);
   } finally {
+    expect(fixture("clean").calls).toBe(before.calls);
+  }
+});
+
+test("tracker status: a pending application keeps the suggested CV version through a note refresh", async ({ page }) => {
+  fixture("preparing");
+  const editor = await page.context().newPage();
+  try {
+    await login(page);
+    await page.goto("/applications?q=Wren");
+    const jobUrl = (await page.getByRole("link", { name: "Wren service manager", exact: true }).getAttribute("href"))!;
+    await editor.goto(jobUrl);
+    await editor.getByRole("button", { name: "Tailor my CV" }).click();
+    await expect(editor.getByRole("heading", { name: "Tailored CV" })).toBeVisible();
+    await page.goto(jobUrl);
+    const form = page.locator("#application-settings");
+    await form.getByLabel("Status", { exact: true }).selectOption("applied");
+    const proposed = form.locator('input[name="submitted_cv"]');
+    await expect(proposed).toHaveValue(/^auto\|/);
+    const original = await proposed.inputValue();
+    await editor.getByLabel("Data Analyst bullet 2", { exact: true }).fill("Revised after sending the original.");
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(editor.getByText("Saved.", { exact: true })).toBeVisible();
+    await page.getByLabel("New note").fill("Called the hiring manager.");
+    await page.getByRole("button", { name: "Add note" }).click();
+    await expect(page.getByText("Note added.", { exact: true })).toBeVisible();
+    await expect(proposed).toHaveValue(original);
+    await form.getByRole("button", { name: "Update status" }).click();
+    await expect(form.getByRole("alert")).toContainText("The selected document has changed");
+    const data = await (await page.request.get("/api/export")).json();
+    const job = data.jobs.find((item: { title: string }) => item.title === "Wren service manager");
+    expect(job.application.status).toBe("preparing");
+    expect(job.submittedDocuments).toEqual([]);
+    await form.getByText("Submitted documents", { exact: true }).click();
+    const picker = form.getByLabel("Submitted CV", { exact: true });
+    await expect(picker.locator("option:checked")).toHaveText("Selected version unavailable");
+    await picker.selectOption("remove");
+    await form.getByRole("button", { name: "Update status" }).click();
+    await expect(form.getByText("Marked as applied.")).toBeVisible();
+  } finally {
+    await editor.close();
+    fixture("clean");
+  }
+});
+
+test("tracker details: edits during a save use that commit and still reject a change from another tab", async ({ page }) => {
+  const before = fixture("seed");
+  const other = await page.context().newPage();
+  try {
+    await login(page);
+    await page.goto("/applications?q=Wren");
+    await page.getByRole("link", { name: "Wren service manager", exact: true }).click();
+    const form = page.locator("#application-settings");
+    const save = form.getByRole("button", { name: "Save", exact: true });
+    const via = form.getByLabel("Via", { exact: true });
+    const step = form.getByLabel("Next step", { exact: true });
+    for (const conflict of [false, true]) {
+      const method = conflict ? "Post" : "Email";
+      const pending = conflict ? "Prepare references" : "Check for a reply";
+      await via.fill("  " + method + "  ");
+      const release = Promise.withResolvers<void>(), committed = Promise.withResolvers<void>();
+      await page.route("**/jobs/**", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        const response = await route.fetch();
+        committed.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      });
+      try {
+        await save.click();
+        await expect(form.getByRole("button", { name: "Saving…" })).toBeVisible();
+        await committed.promise;
+        await step.fill(pending);
+        if (conflict) {
+          await other.goto(page.url());
+          const details = other.locator("#application-settings");
+          await expect(details.getByLabel("Via", { exact: true })).toHaveValue(method);
+          await details.getByLabel("Via", { exact: true }).fill("Recruiter");
+          await details.getByRole("button", { name: "Save", exact: true }).click();
+          await expect(details.getByText("Saved.", { exact: true })).toBeVisible();
+        }
+      } finally {
+        release.resolve();
+      }
+      await expect(save).toBeEnabled();
+      await page.unroute("**/jobs/**");
+      await expect(step).toHaveValue(pending);
+      await save.click();
+      if (conflict) {
+        await expect(form.getByRole("alert")).toContainText("Application details changed elsewhere");
+        await expect(step).toHaveValue(pending);
+        await other.reload();
+        await expect(other.getByLabel("Via", { exact: true })).toHaveValue("Recruiter");
+        await expect(other.getByLabel("Next step", { exact: true })).toHaveValue("Check for a reply");
+      } else {
+        await expect(form.getByText("Saved.", { exact: true })).toBeVisible();
+        await page.reload();
+        await expect(via).toHaveValue(method);
+        await expect(step).toHaveValue(pending);
+      }
+    }
+  } finally {
+    await other.close();
     expect(fixture("clean").calls).toBe(before.calls);
   }
 });
