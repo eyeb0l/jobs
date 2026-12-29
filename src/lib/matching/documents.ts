@@ -70,7 +70,7 @@ function clauses(description: string) {
 
 // Preserve the first source of each signal. A later positive instruction
 // cannot cancel an earlier restriction, or turn a hint into permission.
-function read(description: string) {
+function parse(description: string) {
   const parts = clauses(description);
   const hasDocument = parts.some(part => namedDocument.test(part.sentence));
   const separateUpload = parts.find(({ sentence }) =>
@@ -157,6 +157,18 @@ function read(description: string) {
     record(constraint);
   }
   return { rules, overridesAssessment: overridesAssessment && !unclassifiedLetter, parts };
+}
+
+// Queue checks repeatedly reload the same advert. Reuse only the text analysis,
+// never an assessment, attachment decision or the caller's mutable result.
+// Keep at most one ordinary-sized advert, including its original offsets.
+let last: { description: string; analysis: ReturnType<typeof parse> } | undefined;
+
+function read(description: string) {
+  if (last?.description === description) return last.analysis;
+  const analysis = parse(description);
+  last = description.length <= 16_384 ? { description, analysis } : undefined;
+  return analysis;
 }
 
 export function advertDocuments(description: string, assessment: boolean | null = null): AdvertDocuments {

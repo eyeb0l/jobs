@@ -3,6 +3,25 @@ import { test } from "node:test";
 import { advertDocuments, chooseDocuments, documentPassages } from "../../src/lib/matching/documents";
 import { advertWords } from "../../src/lib/text";
 
+test("repeated reads use the current assessment, exact text and fresh results", () => {
+  const text = "Work in Belfast.";
+  const first = advertDocuments(text);
+  assert.equal(first.packets, "either");
+  assert.notStrictEqual(advertDocuments(text), first);
+  assert.equal(advertDocuments(text).requested, false);
+  assert.equal(advertDocuments(text, true).packets, "review");
+  assert.equal(advertDocuments(text, false).packets, "either");
+
+  const refusal = "Do not upload a cover letter.";
+  for (const gap of [" ", "\n  ", " "]) {
+    const description = text + gap + refusal;
+    const plan = advertDocuments(description);
+    assert.equal(plan.packets, "cv");
+    assert.deepEqual(documentPassages(description, plan), [{ start: text.length + gap.length, end: description.length }]);
+  }
+  assert.equal(advertDocuments(text + " Please upload a cover letter.").packets, "both");
+});
+
 test("rejection turns on whether the missing or the included document disqualifies the applicant", () => {
   for (const frame of [
     "Any application % a covering letter will be rejected.",
