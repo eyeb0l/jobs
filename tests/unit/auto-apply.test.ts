@@ -30,6 +30,9 @@ const { submissionHistory } = await import("../../src/lib/auto-apply/duplicates"
 const { documentHash, applicationAnswers, beginEditing, canAttach, changeRule, continueApplication, currentAttempt, confirmSubmission, expireAttempts, formChecked, grantSubmit, nextTask, retryCheck, stopAttempt, usedToday, recentAttempts, queuePreview } = await import("../../src/lib/auto-apply/queue");
 const { collectDocuments, prepareDocuments } = await import("../../src/lib/auto-apply/documents");
 
+// This disposable WAL database tests transactions and clean reopens, not power loss.
+db().exec("PRAGMA synchronous = NORMAL");
+
 const browser = createApiToken("Home", { autofill: true }).id;
 const other = createApiToken("Other", { autofill: true }).id;
 const listing = "108765432";

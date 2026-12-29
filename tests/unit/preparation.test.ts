@@ -23,6 +23,9 @@ process.env.JOBS_KEY_FILE = path.join(dir, "master.key");
 process.env.JOBS_AI_PROVIDER = "mock";
 delete process.env.OPENAI_API_KEY;
 delete process.env.ANTHROPIC_API_KEY;
+// This disposable WAL database tests transactions and clean reopens, not power loss.
+db().exec("PRAGMA synchronous = NORMAL");
+
 after(() => { db().close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
 function addJob(company = "Example") {
