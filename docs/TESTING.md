@@ -29,10 +29,10 @@ Several agents share 6 cores and 14 GB of RAM. When too many suites overlap, tes
   ```
 
 - **Compare with `main` once.** If a test also fails there in the same conditions, find the cause before repeating it. More runs only measure how often it fails. Share one `main` checkout between agents instead of building one each.
-- **Check phone screens without the desktop suite.** `mobile-chromium` depends on the whole desktop project, and `--grep` doesn't filter dependencies. This runs only first-run setup and the screens on both:
+- **Check one screen without running the desktop suite.** `pnpm test:screens` runs first-run setup once, then the main screens on both devices. The tailored CV needs draft 2 from the full flow, so use `pnpm test:e2e` for that screen. Keep dependencies enabled so the isolated app has a profile. With a matching build, check just the Jobs page on a phone with
 
   ```sh
-  E2E_BUILT=1 E2E_PORT=3281 E2E_ARTIFACT_DIR=artifacts/screens pnpm test:e2e --no-deps --project=desktop-chromium --project=mobile-chromium --grep 'first-run setup|screen: (?!tailored)'
+  E2E_BUILT=1 E2E_PORT=3281 E2E_ARTIFACT_DIR=artifacts/screens pnpm test:screens --project=mobile-chromium --grep 'screen: jobs$'
   ```
 
 ## Browser tests (headless Chromium)
