@@ -5,11 +5,11 @@ import OpenAI from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import type { Decision, DecisionCreateParams } from "openai/resources/decisions";
 import type { z } from "zod";
-import { get, now, run } from "../db";
-import { monthStartUtc } from "../text";
+import { all, get, now, run } from "../db";
+import { monthRangeUtc, monthStartUtc } from "../text";
 import { isMockAI } from "../env";
 import { getConfig, getSecret } from "../settings";
-import { DECISIONS_MODEL, modelInfo, supportsFastMode, type DecisionTask, type Effort, type Task } from "./models";
+import { DECISIONS_MODEL, ledgerUsd, modelInfo, supportsFastMode, type DecisionTask, type ModelInfo, type Task } from "./models";
 
 export class AIUnavailableError extends Error {}
 export class AIBudgetError extends Error {}
@@ -49,11 +49,55 @@ export function aiAvailable(task: Task): boolean {
   return info.provider === "openai" ? !!getSecret("openai_api_key") : !!getSecret("anthropic_api_key");
 }
 
-export function monthSpendUsd(): number {
-  return get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ?", monthStartUtc())?.s ?? 0;
+export function monthSpendUsd(date = new Date()): number {
+  const spend = get<{ s: number | null }>("SELECT SUM(cost_usd) AS s FROM ai_usage WHERE created_at >= ? AND created_at < ?", ...monthRangeUtc(date));
+  return ledgerUsd(spend?.s ?? 0);
 }
 
-function record(task: Task | DecisionTask, provider: string, model: string, inTok: number, outTok: number, ok: boolean, { fast = false, error }: { fast?: boolean; error?: string } = {}) {
+type UsageTotals = { calls: number; cost: number; failed: number; failedCost: number; unmetered: number };
+const usageTotals = `COUNT(*) AS calls, SUM(cost_usd) AS cost, COUNT(*) FILTER (WHERE ok = 0) AS failed,
+  SUM(CASE WHEN ok = 0 THEN cost_usd ELSE 0 END) AS failedCost,
+  COUNT(*) FILTER (WHERE provider != 'mock' AND input_tokens = 0 AND output_tokens = 0) AS unmetered`;
+
+/** Only completed UTC months with activity. A missing record cannot establish zero spend. */
+export function usageHistory(date = new Date()) {
+  const start = new Date(Date.UTC(date.getUTCFullYear() - 1, date.getUTCMonth(), 1)).toISOString();
+  return all<UsageTotals & { month: string }>(
+    `SELECT substr(created_at, 1, 7) AS month, ${usageTotals}
+     FROM ai_usage WHERE created_at >= ? AND created_at < ?
+     GROUP BY month ORDER BY month DESC`,
+    start, monthStartUtc(date),
+  );
+}
+
+/** Use the budget's UTC month and one snapshot for both the breakdown and totals. Never select raw diagnostics. */
+export function monthlyUsage(date = new Date()) {
+  const [start, reset] = monthRangeUtc(date);
+  const rows = all<UsageTotals & { task: string; model: string; fast: number; inp: number; out: number }>(
+    `SELECT task, model, fast, SUM(input_tokens) AS inp, SUM(output_tokens) AS out, ${usageTotals}
+     FROM ai_usage WHERE created_at >= ? AND created_at < ?
+     GROUP BY task, model, fast ORDER BY cost DESC, task, model, fast`,
+    start, reset,
+  );
+  const totals = { calls: 0, cost: 0, failed: 0, failedCost: 0, unmetered: 0 };
+  for (const row of rows) {
+    totals.calls += row.calls;
+    totals.cost += row.cost;
+    totals.failed += row.failed;
+    totals.failedCost += row.failedCost;
+    totals.unmetered += row.unmetered;
+  }
+  totals.cost = ledgerUsd(totals.cost);
+  totals.failedCost = ledgerUsd(totals.failedCost);
+  return { rows, totals, reset };
+}
+
+type Usage = { input_tokens: number; output_tokens: number; speed?: string | null };
+
+function record(task: Task | DecisionTask, provider: string, model: string, usage: Usage | null | undefined, fast: boolean, error?: string) {
+  // Treat invalid counters as unreported. In particular they cannot refund a previous call.
+  const inTok = usage && Number.isSafeInteger(usage.input_tokens) && usage.input_tokens > 0 ? usage.input_tokens : 0;
+  const outTok = usage && Number.isSafeInteger(usage.output_tokens) && usage.output_tokens > 0 ? usage.output_tokens : 0;
   const info = modelInfo(model);
   // Fast mode costs twice the standard price on every model we know of, so assume that for one we don't.
   const rates = !fast ? info : info.fastMode ?? { inputPerM: info.inputPerM * 2, outputPerM: info.outputPerM * 2 };
@@ -67,102 +111,140 @@ function record(task: Task | DecisionTask, provider: string, model: string, inTo
     inTok,
     outTok,
     cost,
-    ok ? 1 : 0,
-    error?.slice(0, 500) ?? null,
+    error ? 0 : 1,
+    error ?? null,
     fast ? 1 : 0,
   );
+}
+
+/** One ledger row per logical request, including SDK retries. Read usage before validating the
+ * answer, since an unusable answer may still be billed. Neither exception text nor output is safe to store. */
+async function paidRequest<R extends { usage?: Usage | null; service_tier?: string | null }, T>(
+  task: Task | DecisionTask, info: ModelInfo, requestedFast: boolean,
+  send: (key: string) => Promise<R>, read: (reply: R, fast: boolean) => T,
+): Promise<T> {
+  checkBudget();
+  const provider = info.provider === "openai" ? "OpenAI" : "Anthropic";
+  const apiKey = getSecret(info.provider === "openai" ? "openai_api_key" : "anthropic_api_key");
+  if (!apiKey) throw new AIUnavailableError(`Add an ${provider} API key in Settings to use ${info.label}.`);
+
+  let reply: R | undefined;
+  let fast = requestedFast;
+  let failure: string | undefined;
+  try {
+    reply = await send(apiKey);
+    const tier = info.provider === "openai" ? reply.service_tier : reply.usage?.speed;
+    if (tier) fast = tier === "fast" || tier === "priority";
+    return await read(reply, fast);
+  } catch (err) {
+    failure = reply ? "Unusable response" : "Provider request failed";
+    if (reply) throw err;
+    // Fast mode has its own rate limit and capacity on Claude, so standard speed may still work.
+    if (requestedFast && err instanceof Anthropic.APIError && (err.status === 429 || err.status === 529)) {
+      throw new Error("Anthropic’s fast mode limit was reached. Try again shortly, or turn off Fast mode.");
+    }
+    throw friendlyError(err, provider);
+  } finally {
+    record(task, info.provider, info.id, reply?.usage, fast, failure);
+  }
+}
+
+function structuredOutput<T>(schema: z.ZodType<T>, text?: string): T {
+  if (!text) throw new Error("The model returned no usable output.");
+  try {
+    return schema.parse(JSON.parse(text));
+  } catch {
+    throw new Error("The model returned invalid structured output.");
+  }
 }
 
 function checkBudget() {
   const { monthlyBudgetUsd } = getConfig().ai;
   if (monthlyBudgetUsd > 0 && monthSpendUsd() >= monthlyBudgetUsd) {
-    throw new AIBudgetError(`Monthly AI budget of $${monthlyBudgetUsd.toFixed(2)} reached. Raise it in Settings to continue.`);
+    const limit = monthlyBudgetUsd.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 9 });
+    throw new AIBudgetError(`Monthly AI budget of $${limit} reached. It resets at the start of next month (UTC).`);
   }
 }
 
 // Models that support Anthropic's server-side refusal fallback ("default" routing).
 const FALLBACK_MODELS = new Set(["claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1"]);
 
-export async function generateStructured<T>(req: StructuredRequest<T>): Promise<StructuredResult<T>> {
+/** A caller can check contract details the provider's JSON schema cannot express.
+ * Do this inside the metered read, as with Decisions, before recording success. */
+export async function generateStructured<T>(req: StructuredRequest<T>, check?: (reply: StructuredResult<T>) => void): Promise<StructuredResult<T>> {
+  function checked(reply: StructuredResult<T>) {
+    check?.(reply);
+    return reply;
+  }
   const route = getConfig().ai.routes[req.task];
   const info = modelInfo(route.model);
   const useFast = (req.fast ?? route.fast) && supportsFastMode(info.id, req.task);
 
   if (isMockAI()) {
     const data = req.schema.parse(req.mock());
-    record(req.task, "mock", "mock", 0, 0, true, { fast: useFast });
-    return { data, model: "mock", provider: "mock", fast: useFast };
+    const reply = checked({ data, model: "mock", provider: "mock", fast: useFast });
+    record(req.task, "mock", "mock", null, useFast);
+    return reply;
   }
 
-  checkBudget();
   const maxTokens = req.maxOutputTokens ?? 16000;
 
   if (info.provider === "openai") {
-    const apiKey = getSecret("openai_api_key");
-    if (!apiKey) throw new AIUnavailableError("Add an OpenAI API key in Settings to use " + info.label + ".");
-    const client = new OpenAI({ apiKey, timeout: 180_000, maxRetries: 1 });
-    try {
-      const response = await client.responses.parse({
+    return paidRequest(req.task, info, useFast, async apiKey => {
+      const client = new OpenAI({ apiKey, timeout: 180_000, maxRetries: 1 });
+      // Even responses.create() walks the output to construct output_text. Read the
+      // envelope first so a missing message cannot hide usage or the served tier.
+      const response = await client.responses.create({
         model: info.id,
         store: false,
         instructions: req.system,
         input: req.input,
-        reasoning: { effort: route.effort as Effort },
+        reasoning: { effort: route.effort },
         max_output_tokens: maxTokens,
         text: { format: zodTextFormat(req.schema as z.ZodType, req.schemaName) },
         // Without a tier, OpenAI uses the project's default, which can itself be fast. So ask for standard explicitly.
         ...(info.fastMode ? { service_tier: useFast ? ("fast" as const) : ("default" as const) } : {}),
-      });
-      // Charges follow the tier that served the call, which can differ from the one requested.
-      const tier = response.service_tier;
-      const fast = tier ? tier === "fast" || tier === "priority" : useFast;
-      record(req.task, "openai", info.id, response.usage?.input_tokens ?? 0, response.usage?.output_tokens ?? 0, !!response.output_parsed, { fast });
-      if (!response.output_parsed) throw new Error(`The model returned no usable output (status: ${response.status}).`);
-      return { data: req.schema.parse(response.output_parsed), model: info.id, provider: "openai", fast };
-    } catch (err) {
-      if (!(err instanceof Error && err.message.startsWith("The model returned"))) {
-        record(req.task, "openai", info.id, 0, 0, false, { fast: useFast, error: String(err) });
-      }
-      throw friendlyError(err, "OpenAI");
-    }
+      }).asResponse();
+      return response.json() as Promise<OpenAI.Responses.Response>;
+    }, (response, fast) => {
+      if (response.status !== "completed") throw new Error("The model returned an incomplete response.");
+      // Commentary can precede the answer. Only final messages contain structured text.
+      if (!Array.isArray(response.output)) throw new Error("The model returned no usable output.");
+      const parts = response.output.flatMap(item =>
+        item?.type === "message" && (item.phase == null || item.phase === "final_answer") ? item.content : []);
+      if (parts.some(part => part?.type === "refusal")) throw new Error("The model declined this request.");
+      const data = structuredOutput(req.schema, parts.find(part => part?.type === "output_text")?.text);
+      return checked({ data, model: info.id, provider: info.provider, fast });
+    });
   }
 
-  const apiKey = getSecret("anthropic_api_key");
-  if (!apiKey) throw new AIUnavailableError("Add an Anthropic API key in Settings to use " + info.label + ".");
-  const client = new Anthropic({ apiKey, timeout: 300_000, maxRetries: 1 });
   const effort = route.effort === "none" ? "low" : route.effort;
   const useFallback = FALLBACK_MODELS.has(info.id);
   const fastBeta = useFast ? info.fastMode?.beta : undefined;
-  const betas = [...(useFallback ? ["server-side-fallback-2026-07-01"] : []), ...(fastBeta ? [fastBeta] : [])];
-  try {
-    const response = await client.beta.messages.parse({
+  // Keep the structured-output header normally added by messages.parse().
+  const betas = ["structured-outputs-2025-12-15"];
+  if (useFallback) betas.push("server-side-fallback-2026-07-01");
+  if (fastBeta) betas.push(fastBeta);
+  return paidRequest(req.task, info, useFast, apiKey => {
+    const client = new Anthropic({ apiKey, timeout: 300_000, maxRetries: 1 });
+    return client.beta.messages.create({
       model: info.id,
       max_tokens: maxTokens,
       system: req.system,
       messages: [{ role: "user", content: req.input }],
       output_config: { effort, format: betaZodOutputFormat(req.schema as z.ZodType) },
-      ...(betas.length ? { betas } : {}),
+      betas,
       ...(useFallback ? { fallbacks: "default" as const } : {}),
       ...(useFast ? { speed: "fast" as const } : {}),
     });
-    // Charges follow the speed that served the call. A server-side fallback can run at standard speed.
-    const { speed } = response.usage;
-    const fast = speed ? speed === "fast" : useFast;
-    record(req.task, "anthropic", info.id, response.usage.input_tokens, response.usage.output_tokens, response.stop_reason !== "refusal", { fast });
+  }, (response, fast) => {
     if (response.stop_reason === "refusal") throw new Error("The model declined this request.");
     if (response.stop_reason === "max_tokens") throw new Error("The model ran out of output tokens before finishing.");
-    if (!response.parsed_output) throw new Error("The model returned no usable output.");
-    return { data: req.schema.parse(response.parsed_output), model: response.model, provider: "anthropic", fast };
-  } catch (err) {
-    if (!(err instanceof Error && err.message.startsWith("The model"))) {
-      record(req.task, "anthropic", info.id, 0, 0, false, { fast: useFast, error: String(err) });
-    }
-    // Fast mode has its own rate limit and capacity on Claude, so standard speed may still work.
-    if (useFast && err instanceof Anthropic.APIError && (err.status === 429 || err.status === 529)) {
-      throw new Error("Anthropic’s fast mode limit was reached. Try again shortly, or turn off Fast mode.");
-    }
-    throw friendlyError(err, "Anthropic");
-  }
+    if (response.stop_reason !== "end_turn") throw new Error("The model returned an incomplete response.");
+    if (!Array.isArray(response.content)) throw new Error("The model returned no usable output.");
+    const data = structuredOutput(req.schema, response.content.find(block => block?.type === "text")?.text);
+    return checked({ data, model: response.model, provider: info.provider, fast });
+  });
 }
 
 export type DecisionQuestion = DecisionCreateParams["questions"][number];
@@ -184,40 +266,39 @@ export function decisionsAvailable(): boolean {
   return isMockAI() || !!getSecret("openai_api_key");
 }
 
+type DecisionResult = { answers: DecisionAnswer[]; model: string };
+
 /**
  * Ask typed questions about some input with OpenAI's Decisions endpoint. Answers are probabilities,
  * choices or scores, never text, so this is for screening and classification, not for anything a
  * person reads or that must cite facts. Answers come back in question order; any one can be a refusal.
+ * A caller can validate the answers before the ledger records the request as successful.
  */
-export async function decide(req: DecisionRequest): Promise<{ answers: DecisionAnswer[]; model: string }> {
+export function decide(req: DecisionRequest): Promise<DecisionResult>;
+export function decide<T>(req: DecisionRequest, read: (reply: DecisionResult) => T): Promise<T>;
+export async function decide<T>(req: DecisionRequest, read?: (reply: DecisionResult) => T) {
+  const result = (reply: DecisionResult) => read ? read(reply) : reply;
   if (isMockAI()) {
     const answers = req.mock();
     if (answers.length !== req.questions.length) throw new Error("The mock returned the wrong number of answers.");
-    record(req.task, "mock", "mock", 0, 0, true);
-    return { answers, model: "mock" };
+    const value = result({ answers, model: "mock" });
+    record(req.task, "mock", "mock", null, false);
+    return value;
   }
-  const apiKey = getSecret("openai_api_key");
-  if (!apiKey) throw new AIUnavailableError(`Add an OpenAI API key in Settings to use ${DECISIONS_MODEL.label}.`);
-  checkBudget();
-  const client = new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 });
-  try {
-    const res = await client.decisions.create({
+  return paidRequest(req.task, DECISIONS_MODEL, false, apiKey => {
+    const client = new OpenAI({ apiKey, timeout: 60_000, maxRetries: 1 });
+    return client.decisions.create({
       model: DECISIONS_MODEL.id,
       input: req.input,
       questions: req.questions,
       ...(req.cacheKey ? { prompt_cache_key: req.cacheKey } : {}),
     });
-    const model = res.model || DECISIONS_MODEL.id;
-    const ok = res.answers.length === req.questions.length;
-    record(req.task, "openai", model, res.usage?.input_tokens ?? 0, res.usage?.output_tokens ?? 0, ok);
-    if (!ok) throw new Error(`The model returned ${res.answers.length} answers for ${req.questions.length} questions.`);
-    return { answers: res.answers, model };
-  } catch (err) {
-    if (!(err instanceof Error && err.message.startsWith("The model returned"))) {
-      record(req.task, "openai", DECISIONS_MODEL.id, 0, 0, false, { error: String(err) });
+  }, res => {
+    if (!Array.isArray(res.answers) || res.answers.length !== req.questions.length) {
+      throw new Error("The model returned the wrong number of answers.");
     }
-    throw friendlyError(err, "OpenAI");
-  }
+    return result({ answers: res.answers, model: res.model || DECISIONS_MODEL.id });
+  });
 }
 
 function friendlyError(err: unknown, provider: string): Error {
@@ -226,7 +307,7 @@ function friendlyError(err: unknown, provider: string): Error {
     if (status === 401 || status === 403) return new Error(`${provider} rejected the API key (${status}). Check it in Settings.`);
     if (status === 429) return new Error(`${provider} rate limit or quota reached. Try again shortly.`);
     if (status === 404) return new Error(`${provider} doesn't recognise the configured model. Check Settings → AI models.`);
-    return new Error(`${provider} error ${status ?? ""}: ${err.message}`.trim());
+    if (status) return new Error(`${provider} error ${status}. Check the model settings or try again shortly.`);
   }
-  return err instanceof Error ? err : new Error(String(err));
+  return new Error(`${provider} request failed. Try again shortly.`);
 }

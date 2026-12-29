@@ -13,7 +13,7 @@ import { SCREEN_BLOCKER_CUTOFF } from "@/lib/jobs";
 import { MAX_BACKLOG_BATCH, backlogBatchJobs, getBacklogBatch, recentBacklogBatches, skippedJobs } from "@/lib/matching/backlog";
 import { getConfig } from "@/lib/settings";
 import { SOURCE_LABELS } from "@/lib/sources";
-import { formatDate } from "@/lib/text";
+import { deadlinePassed, formatDate } from "@/lib/text";
 
 export const metadata = { title: "Review skipped vacancies" };
 
@@ -117,7 +117,7 @@ export default async function SkippedJobsPage({ searchParams }: { searchParams: 
                     {" · "}{job.closingDate ? `Closing date: ${formatDate(job.closingDate)}` : "Closing date unknown"}
                   </p>
                   <p className="mt-2 text-[0.86rem] text-muted">
-                    Availability unverified{job.closingDate && Date.parse(job.closingDate.slice(0, 10) + "T23:59:59Z") < Date.now() ? "; recorded closing date has passed" : ""}.
+                    Availability unverified{deadlinePassed(job.closingDate) ? "; recorded closing date has passed" : ""}.
                     {" "}{job.screenBlocker === null ? "Legal/licensing eligibility unknown." : `Possible legal/licensing blocker: ${Math.round(job.screenBlocker * 100)}% (AI estimate; verify requirements).`}
                     {" "}Qualifications have not been independently verified.
                   </p>

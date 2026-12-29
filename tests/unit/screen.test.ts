@@ -108,9 +108,9 @@ test("with screening on, the screen score gates auto-assessment instead of the p
   const blocked = add("Strong screen, hard blocker", "x", 90);
   const unscreened = add("Not screened, high keywords", "x", 60);
   const unscreenedLow = add("Not screened, low keywords", "x", 5);
-  saveScreen(high, toScreenResult(fit([0, 0, 0, 0.2, 0.8])), "test");
-  saveScreen(low, toScreenResult(fit([0.7, 0.3, 0, 0, 0])), "test");
-  saveScreen(blocked, toScreenResult(fit([0, 0, 0, 0, 1], 0.95)), "test");
+  saveScreen(getJob(high)!, toScreenResult(fit([0, 0, 0, 0.2, 0.8])), "test");
+  saveScreen(getJob(low)!, toScreenResult(fit([0.7, 0.3, 0, 0, 0])), "test");
+  saveScreen(getJob(blocked)!, toScreenResult(fit([0, 0, 0, 0, 1], 0.95)), "test");
 
   const gated = unscoredCandidates(20, 50, 50).map((j) => j.id);
   assert.deepEqual(gated, [high, unscreened], "screened jobs first by screen score, then unscreened by prescore");

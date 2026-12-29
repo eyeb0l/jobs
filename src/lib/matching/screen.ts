@@ -96,14 +96,13 @@ function mockAnswers(job: Job, profile: Profile, cv: Cv): DecisionAnswer[] {
 
 /** Screen one job without saving anything (the evaluation script uses this directly). */
 export async function screenOne(job: Job, profile: Profile, cv: Cv): Promise<{ screen: ScreenResult; model: string }> {
-  const { answers, model } = await decide({
+  return decide({
     task: "job_screen",
     input: screenInput(profile, cv, job),
     questions: SCREEN_QUESTIONS,
     cacheKey: "job_screen",
     mock: () => mockAnswers(job, profile, cv),
-  });
-  return { screen: toScreenResult(answers), model };
+  }, ({ answers, model }) => ({ screen: toScreenResult(answers), model }));
 }
 
 const SETUP_PROBLEM = /API key|budget|recognise the configured model|rate limit/i;
@@ -120,12 +119,14 @@ export async function screenJob(jobId: string, snapshot?: ScreenBatchSnapshot): 
   if (!job) return { ok: false, error: "Job not found" };
   try {
     const { screen, model } = await screenOne(job, snapshot ? snapshot.profile : getProfile(), snapshot ? snapshot.cv : getCv().cv);
-    saveScreen(jobId, screen, model);
+    if (!saveScreen(job, screen, model)) {
+      return { ok: false, error: "The advert changed during screening. The result was not saved." };
+    }
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // A missing key, the budget or a rate limit isn't this job's fault: leave it to be screened next time.
-    if (!SETUP_PROBLEM.test(msg)) saveScreenError(jobId, msg);
+    if (!SETUP_PROBLEM.test(msg)) saveScreenError(job, msg);
     return { ok: false, error: msg };
   }
 }

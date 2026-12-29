@@ -4,10 +4,11 @@ import { DECISIONS_MODEL } from "../ai/models";
 import { newId, sha256 } from "../crypto";
 import { all, get, now, run, tx } from "../db";
 import { isMockAI } from "../env";
-import { getJob, type Job } from "../jobs";
+import { advertRevision, getJob, NO_PAST_DEADLINE, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
 import { fetchRunning } from "../sources";
+import { deadlinePassed, ukDayStart } from "../text";
 import { SCREEN_QUESTIONS, screenInput, screenMany } from "./screen";
 
 export const MAX_BACKLOG_BATCH = 25;
@@ -43,12 +44,12 @@ export function skippedJobs(options: BacklogOptions): Job[] {
       AND j.screen_score IS NULL AND j.screened_at IS NULL
       AND j.prescore IS NOT NULL AND j.prescore < ?
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)
-      AND (? = 1 OR j.closing_date IS NULL OR julianday(j.closing_date) IS NULL OR date(j.closing_date) >= date('now'))
-      AND (j.title LIKE ? OR j.company LIKE ? OR j.location LIKE ?)
+      AND (? = 1 OR ${NO_PAST_DEADLINE})
+      AND (j.title LIKE ? ESCAPE '!' OR j.company LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')
       ORDER BY j.created_at DESC, j.id LIMIT ?`,
     getConfig().ai.minPrescoreForAI,
-    options.includeClosed ? 1 : 0,
-    ...Array<string>(3).fill(`%${options.q.trim().slice(0, 200)}%`),
+    options.includeClosed ? 1 : 0, ukDayStart(),
+    ...Array<string>(3).fill(`%${options.q.trim().slice(0, 200).replace(/[!%_]/g, "!$&")}%`),
     options.limit,
   );
   return ids.map(({ id }) => getJob(id)!);
@@ -60,7 +61,8 @@ function requestSnapshot(jobs: Job[]) {
   const requests = jobs.map((job) => ({ input: screenInput(profile, cv, job), questions: SCREEN_QUESTIONS }));
   const fingerprint = sha256(JSON.stringify({
     requests,
-    ids: jobs.map((j) => [j.id, j.prescore, j.closingDate]),
+    // A job can pass its advertised deadline while the estimate is open.
+    ids: jobs.map((j) => [j.id, j.prescore, advertRevision(j), deadlinePassed(j.closingDate)]),
     threshold: getConfig().ai.minPrescoreForAI,
     model: DECISIONS_MODEL,
     mock: isMockAI(),

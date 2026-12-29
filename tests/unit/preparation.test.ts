@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { addNote, applicationStats, getApplication, setStatus, updateApplicationDetails } from "../../src/lib/applications";
 import { defaultConversation } from "../../src/lib/application-defaults";
 import { createBulkBatch, getBulkPack, markPackApplied } from "../../src/lib/bulk-apply";
+import { reviewBulkBatch } from "../../src/lib/bulk-review";
 import { writeCoverLetter } from "../../src/lib/cv/generate";
 import { masterCv } from "../../src/lib/cv/master";
 import { createDocument, deleteDocument, getDocument, updateDocument } from "../../src/lib/documents";
@@ -140,8 +141,8 @@ test("CV-only adverts suppress inferred letters on the board, job and bulk pack 
     const { job, id, defaults } = await drafts();
     updateJobDetails(job, { description: instruction + extra });
     if (flow === "bulk pack") {
-      const pack = createBulkBatch([job], true);
-      markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!.version);
+      const pack = createBulkBatch(reviewBulkBatch([job]).token, ["reuse"]);
+      markPackApplied(pack, job, getBulkPack(pack)!.items[0]!.document!);
     } else if (flow === "stale form") setStatus(job, "applied", { submissions: defaults });
     else setStatus(job, "applied");
     const copies = submissionRecords(job);

@@ -3,18 +3,19 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { aiAvailable } from "@/lib/ai/client";
-import { addNote, getApplication, setStatus, updateApplicationDetails } from "@/lib/applications";
+import { addNote, setStatus, StaleApplicationError, updateApplicationDetails } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
 import { saveImportedJob } from "@/lib/capture";
 import { tailorCv, writeCoverLetter } from "@/lib/cv/generate";
 import { changeCopies, copyRequest } from "@/lib/duplicate-review";
 import { extractJobFromText, importFromUrl } from "@/lib/import";
 import { jobBackLink, jobHref, withJobList } from "@/lib/job-search";
-import { advertInput, DESCRIPTION_LIMIT, changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, unscoredCandidates, updateJobDetails } from "@/lib/jobs";
-import { assessJob, assessMany } from "@/lib/matching/assess";
+import { advertInput, DESCRIPTION_LIMIT, changeTriage, deleteJob, findByUrl, getJob, parseTriageChange, setTriage, stillPending, updateJobDetails } from "@/lib/jobs";
+import { assessJob } from "@/lib/matching/assess";
+import { confirmAssessments, reviewAssessments } from "@/lib/matching/assessment-batch";
 import { prepareConversation } from "@/lib/preparation";
-import { getConfig } from "@/lib/settings";
-import { fetchRunning, runFetch, SOURCE_LABELS } from "@/lib/sources";
+import { fetchBlocker, runFetch } from "@/lib/sources";
+import { fetchProblems } from "@/lib/sources/health";
 import { inferRemote } from "@/lib/sources/http";
 import { advertWords, dateInput, validDateInput } from "@/lib/text";
 import { APPLICATION_STATUSES, type ApplicationStatus, type NormalisedJob, type RemoteType, type Triage } from "@/lib/types";
@@ -25,21 +26,21 @@ const r = (ok: boolean, message: string): ActionResult => ({ ok, message, at: Da
 
 export async function fetchNowAction(_: ActionResult): Promise<ActionResult> {
   await requireAuth();
-  if (fetchRunning()) return r(false, "A fetch is already running.");
+  const blocker = fetchBlocker();
+  if (blocker) return r(false, blocker);
   try {
     const s = await runFetch("manual");
     revalidatePath("/", "layout");
-    const errors = s.sources.filter((x) => x.error).map((x) => `${SOURCE_LABELS[x.source] ?? x.source}: ${x.error}`);
-    if (!s.sources.length) return r(false, "No sources are enabled. Turn some on in Settings → Job sources.");
+    const problems = fetchProblems(s);
     const parts = [`${s.added} new job${s.added === 1 ? "" : "s"} added`];
     if (s.screened) parts.push(`${s.screened} screened`);
-    if (s.screenErrors?.length) parts.push(`screening problem: ${s.screenErrors[0]}`);
     if (s.scored) parts.push(`${s.scored} assessed`);
-    if (s.scoreErrors.length) parts.push(`assessment problem: ${s.scoreErrors[0]}`);
-    if (errors.length) parts.push(`errors — ${errors.join("; ")}`);
-    return r(errors.length === 0 || s.added > 0, parts.join(" · ") + ".");
-  } catch (err) {
-    return r(false, err instanceof Error ? err.message : "Fetch failed.");
+    if (problems) parts.push(problems);
+    else if (s.sources.every(source => source.skipped)) parts.push("Remotive checked within the last 6 hours");
+    return r(!problems || s.added > 0, parts.join(" · ") + ".");
+  } catch {
+    revalidatePath("/", "layout");
+    return r(false, "Fetch failed. Check Recent fetches in Settings and try again.");
   }
 }
 
@@ -96,15 +97,24 @@ export async function assessAction(_: ActionResult, fd: FormData): Promise<Actio
   return res.ok ? r(true, "Assessment updated.") : r(false, res.error);
 }
 
-export async function assessBatchAction(_: ActionResult): Promise<ActionResult> {
+export async function reviewAssessmentsAction(scope: string[] | "all") {
   await requireAuth();
-  if (!aiAvailable("job_match")) return r(false, "Add an API key for the matching model in Settings first.");
-  const cfg = getConfig();
-  const ids = unscoredCandidates(0, Math.max(5, cfg.ai.maxAutoScorePerRun)).map((j) => j.id);
-  if (!ids.length) return r(true, "There are no jobs ready for bulk assessment.");
-  const res = await assessMany(ids);
-  revalidatePath("/", "layout");
-  return r(res.failed === 0, `${res.scored} assessed${res.failed ? `, ${res.failed} failed (${res.errors[0]})` : ""}.`);
+  try {
+    return reviewAssessments(scope);
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Cannot prepare this estimate." };
+  }
+}
+
+export async function assessBatchAction(token: string, ids: string[], confirmed: boolean): Promise<ActionResult> {
+  await requireAuth();
+  try {
+    const { scored, failed, skipped, errors } = await confirmAssessments(token, ids, confirmed);
+    revalidatePath("/", "layout");
+    return r(!failed && !skipped, `${scored} assessed${failed ? `, ${failed} failed (${errors[0]})` : ""}${skipped ? `, ${skipped} skipped` : ""}.`);
+  } catch (err) {
+    return r(false, err instanceof Error ? err.message : "Cannot start this batch.");
+  }
 }
 
 function advertUrl(url: string) {
@@ -115,7 +125,7 @@ async function afterCreate({ id, duplicate }: ReturnType<typeof saveImportedJob>
   const from = String(fd.get("from") ?? "");
   if (duplicate) redirect(withJobList(`/jobs/${id}?existing=1`, from));
   revalidatePath("/", "layout");
-  if (aiAvailable("job_match")) await assessJob(id);
+  if (aiAvailable("job_match") && stillPending(id, "assess")) await assessJob(id);
   redirect(withJobList(`/jobs/${id}?added=1`, from));
 }
 
@@ -223,15 +233,20 @@ export async function deleteJobAction(fd: FormData) {
   redirect(jobBackLink(String(fd.get("from") ?? "")).href);
 }
 
-export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+type ApplicationResult = (NonNullable<ActionResult> & { revision?: string }) | null;
+
+export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
   if (!Object.hasOwn(APPLICATION_STATUSES, status)) return r(false, "Unknown status.");
   const conversation = fd.get("conversation");
   if (conversation && conversation !== "agency" && conversation !== "employer") return r(false, "Unknown conversation type.");
+  let revision;
   try {
-    setStatus(id, status, { note: String(fd.get("note") ?? "") || undefined,
+    revision = setStatus(id, status, {
+      revision: String(fd.get("revision") ?? ""),
+      note: String(fd.get("note") ?? "") || undefined,
       conversation: conversation === "agency" || conversation === "employer" ? conversation : undefined,
       submissions: {
         cv: { choice: String(fd.get("submitted_cv") ?? ""), text: String(fd.get("submitted_cv_text") ?? "") },
@@ -239,11 +254,12 @@ export async function setStatusAction(_: ActionResult, fd: FormData): Promise<Ac
       },
     });
   } catch (err) {
+    if (err instanceof StaleApplicationError) revalidatePath(`/jobs/${id}`);
     return r(false, err instanceof Error ? err.message : "Could not save the application.");
   }
   await prepareConversation(id);
   revalidatePath("/", "layout");
-  return r(true, `Marked as ${APPLICATION_STATUSES[status].toLowerCase()}.`);
+  return { ok: true, message: `Marked as ${APPLICATION_STATUSES[status].toLowerCase()}.`, at: Date.now(), revision };
 }
 
 export async function quickStatusAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -252,7 +268,7 @@ export async function quickStatusAction(_: ActionResult, fd: FormData): Promise<
   const status = String(fd.get("status")) as ApplicationStatus;
   if (!Object.hasOwn(APPLICATION_STATUSES, status)) return r(false, "Unknown status.");
   try {
-    setStatus(id, status);
+    setStatus(id, status, { revision: String(fd.get("revision") ?? "") });
   } catch (err) {
     return r(false, err instanceof Error ? err.message : "Could not save the application.");
   }
@@ -265,12 +281,12 @@ export async function addNoteAction(_: ActionResult, fd: FormData): Promise<Acti
   await requireAuth();
   const note = String(fd.get("note") ?? "").trim();
   if (!note) return r(false, "Write a note first.");
-  addNote(String(fd.get("id")), note.slice(0, 5000));
+  if (!addNote(String(fd.get("id")), note.slice(0, 5000))) return r(false, "This job has been deleted. Copy your note before leaving.");
   revalidatePath(`/jobs/${fd.get("id")}`);
   return r(true, "Note added.");
 }
 
-export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
+export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
   await requireAuth();
   const s = (k: string) => String(fd.get(k) ?? "").trim() || null;
   const applied = s("appliedAt");
@@ -278,17 +294,15 @@ export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Pro
   if ((applied && !validDateInput(applied)) || (nextActionAt && !validDateInput(nextActionAt))) {
     return r(false, "Check the application and follow-up dates.");
   }
-  const id = String(fd.get("id"));
-  const app = getApplication(id);
-  if (!app) return r(false, "This application no longer exists.");
-  updateApplicationDetails(id, {
+  const saved = updateApplicationDetails(String(fd.get("id")), {
     nextAction: s("nextAction"),
     nextActionAt,
-    appliedAt: applied === dateInput(app.appliedAt) ? app.appliedAt : applied ? new Date(applied).toISOString() : null,
+    appliedAt: applied ? new Date(applied).toISOString() : null,
     method: s("method"),
-  });
+  }, String(fd.get("revision") ?? ""));
+  if (!saved) return r(false, "Application details changed elsewhere. Copy your edits, then reload before saving.");
   revalidatePath("/", "layout");
-  return r(true, "Saved.");
+  return { ok: true, message: "Saved.", at: Date.now(), revision: saved };
 }
 
 export async function generateAction(_: ActionResult, fd: FormData): Promise<ActionResult> {

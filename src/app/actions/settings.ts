@@ -8,7 +8,7 @@ import { requireAuth } from "@/lib/auth";
 import { changeRule, confirmSubmission, retryCheck, stopForBrowser } from "@/lib/auto-apply/queue";
 import { TASKS, modelInfo, type Effort, type Task } from "@/lib/ai/models";
 import { isMockAI } from "@/lib/env";
-import { AutoApplySchema, getConfig, getSecret, saveConfig, setSecret, type SecretName } from "@/lib/settings";
+import { AutoApplySchema, getConfig, getSecret, saveConfig, SECRET_NAMES, secretStatus, setSecret } from "@/lib/settings";
 import { getCv } from "@/lib/profile";
 import { approveTransfers, discoveryMatcher, suggestTransfers } from "@/lib/matching/transfer";
 import { cvTerms } from "@/lib/sources/cv-terms";
@@ -30,23 +30,29 @@ const num = (fd: FormData, k: string) => {
 
 export async function saveKeysAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
-  const names: SecretName[] = ["openai_api_key", "anthropic_api_key", "adzuna_app_key", "reed_api_key"];
-  if (names.some(n => fd.get(`clear_${n}`) === "on" && String(fd.get(n) ?? "").trim())) {
+  if (SECRET_NAMES.some(n => fd.get(`clear_${n}`) === "on" && String(fd.get(n) ?? "").trim())) {
     return r(false, "Choose either a replacement key or removal for each provider.");
   }
-  let changed = 0;
-  for (const n of names) {
+  let saved = false;
+  let removed = false;
+  let fallback = false;
+  for (const n of SECRET_NAMES) {
     const v = String(fd.get(n) ?? "").trim();
     if (fd.get(`clear_${n}`) === "on") {
+      const status = secretStatus(n);
+      if (!status.saved) continue;
       setSecret(n, null);
-      changed++;
+      removed = true;
+      fallback ||= status.server;
     } else if (v) {
       setSecret(n, v);
-      changed++;
+      saved = true;
     }
   }
   revalidatePath("/", "layout");
-  return r(true, changed ? "Keys saved (encrypted)." : "Nothing changed.");
+  if (fallback) return r(true, "Keys updated. A server key is now in use in place of a removed key.");
+  if (removed) return r(true, "Keys updated. Selected keys removed.");
+  return r(true, saved ? "Keys saved (encrypted)." : "Nothing changed.");
 }
 
 export async function saveAiAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
@@ -108,7 +114,9 @@ export async function testKeysAction(_: ActionResult): Promise<ActionResult> {
     } catch (err) {
       ok = false;
       const status = (err as { status?: number }).status;
-      results.push(`${m}: ${status === 401 ? "key rejected" : status === 404 ? "model not available to this key" : (err as Error).message}`);
+      const reason = status === 401 || status === 403 ? "key rejected" : status === 404 ? "model not available to this key"
+        : status ? `request failed (HTTP ${status})` : "request failed";
+      results.push(`${m}: ${reason}`);
     }
   }
   return r(ok, results.join(" · "));

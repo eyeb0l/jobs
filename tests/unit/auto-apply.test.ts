@@ -1184,7 +1184,7 @@ test("writing and verification use the shared model path, with no release after 
     return Response.json({
       id: "resp_test", object: "response", status: "completed", model: "gpt-6.1-terra",
       output: [{ id: "msg_test", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: JSON.stringify(data), annotations: [] }] }],
-      usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+      usage: { input_tokens: 1000, output_tokens: 100, total_tokens: 1100 },
     });
   });
   delete process.env.JOBS_AI_PROVIDER;
@@ -1207,6 +1207,10 @@ test("writing and verification use the shared model path, with no release after 
     }
     assert.deepEqual(calls, Array(3).fill(["tailored_cv", "fact_check"]).flat());
     assert.equal(listDocuments(jobId).filter(d => d.content.verification.aiError).length, 2);
+    const rows = db().prepare("SELECT ok, error, cost_usd > 0 AS charged FROM ai_usage WHERE task = 'verify' ORDER BY rowid").all();
+    assert.deepEqual(rows.map(r => [r.ok, r.error, r.charged]), [
+      [0, "Unusable response", 1], [0, "Unusable response", 1], [1, null, 1],
+    ]);
     assert.equal(getApplication(jobId), null);
   } finally {
     process.env.JOBS_AI_PROVIDER = "mock";

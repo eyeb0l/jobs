@@ -52,16 +52,23 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await page.getByRole("button", { name: "Save details" }).click();
   await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
 
-  // Bulk apply says what is missing instead of starting a batch that can only fail.
+  // Free review stays available, but a new CV still requires the configured models.
   await page.goto("/jobs?view=all");
   await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
   const bulk = page.getByRole("region", { name: "Bulk apply" });
-  const launch = bulk.getByRole("button", { name: "Bulk apply — tailor CVs" });
-  await expect(launch).toBeDisabled();
+  const launch = bulk.getByRole("button", { name: "Bulk apply — review jobs" });
+  await expect(launch).toBeEnabled();
   await expect(launch).toHaveAccessibleDescription(/CV-tailoring model has no API key/);
   await expect(bulk).toHaveCSS("opacity", "1");
   await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-bulk-apply-no-keys.png", scale: "css" });
-  await bulk.getByRole("link", { name: "Add a key" }).click();
+  await launch.click();
+  const review = page.getByRole("dialog", { name: "Review CV pack" });
+  const create = review.getByRole("button", { name: "Create pack" });
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAccessibleDescription(/CV-tailoring model has no API key/);
+  await expect(review).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("review-missing-key.png"), scale: "css" });
+  await review.getByRole("link", { name: "Add a key" }).click();
   await expect(page).toHaveURL(/\/settings\?tab=ai$/);
 
   await page.goto("/settings?tab=extension");
@@ -91,11 +98,14 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await expect(page.getByText("Keys saved (encrypted).")).toBeVisible();
   await page.goto("/jobs?view=all");
   await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
-  await expect(launch).toBeDisabled();
+  await expect(launch).toBeEnabled();
   await expect(launch).toHaveAccessibleDescription(/fact-check model has no API key/);
   await expect(bulk).toHaveCSS("opacity", "1");
   await page.screenshot({ path: (process.env.E2E_ARTIFACT_DIR || "test-results") + "/screens/no-keys-bulk-apply-no-fact-check-key.png", scale: "css" });
-  await bulk.getByRole("link", { name: "Add a key or turn off fact-checking" }).click();
+  await launch.click();
+  await expect(create).toBeDisabled();
+  await expect(create).toHaveAccessibleDescription(/fact-check model has no API key/);
+  await review.getByRole("link", { name: "Add a key or turn off fact-checking" }).click();
   await page.getByRole("checkbox", { name: /Fact-check generated documents/ }).uncheck();
   await page.getByRole("button", { name: "Save AI settings" }).click();
   await expect(page.getByText("AI settings saved.")).toBeVisible();
@@ -103,4 +113,16 @@ test("first run without API keys: save CV facts and a pasted advert, then track 
   await page.getByRole("checkbox", { name: "Select Service designer", exact: true }).check();
   await expect(launch).toBeEnabled();
   await expect(launch).toHaveAccessibleDescription("");
+  await launch.click();
+  await expect(create).toBeEnabled();
+  await expect(review).toContainText("AI fact-checking is off.");
+  await expect(review).toContainText(/Estimated cost US \$0\.\d{4}/);
+  await expect(review).toContainText("left this month");
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+    await expect(create).toBeInViewport();
+    expect(await review.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({ path: info.outputPath(`review-ai-cost-${width}.png`), scale: "css" });
+  }
+  await review.getByRole("button", { name: "Cancel" }).click();
 });

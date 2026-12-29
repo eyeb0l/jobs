@@ -71,9 +71,11 @@ export function usedToday() {
 
 /** Show interruptions even if Chrome has stopped polling. Never assume a lost
  * submit acknowledgement means failure. Reads do not mutate the database. */
-function withExpiry<T extends Pick<Attempt, "state" | "updated_at" | "listing">>(a: T): T {
+function withExpiry<T extends Pick<Attempt, "state" | "updated_at" | "listing" | "reason">>(a: T): T {
   const minutes = (Date.now() - Date.parse(a.updated_at)) / 60_000;
-  if (a.state === "sending" && minutes >= 2) return { ...a, state: "unknown", reason: uncertain(a.listing) };
+  if ((a.state === "sending" && minutes >= 2) || (a.state === "unknown" && !a.reason)) {
+    return { ...a, state: "unknown", reason: uncertain(a.listing) };
+  }
   const timeout = timeouts[a.state];
   if (timeout && minutes >= timeout) return { ...a, state: "review", reason: "Interrupted before submission. Check the listing and try again." };
   return a;
@@ -99,10 +101,12 @@ export function attemptLabel({ state, listing }: Pick<Attempt, "state" | "listin
   return state === "unknown" ? "Check " + listingSite(listing) : states[state];
 }
 
-/** An automatic application that was sent, or may have been. Listings outlive a deleted job, and jobs outlive a changed link, so match on either. */
-export function possibleSubmission(jobId: string, url: string | null) {
-  const attempt = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE (job_id = ? OR listing = ?) AND state IN ('sending','unknown','sent')
-    ORDER BY state = 'sent', updated_at DESC, rowid DESC LIMIT 1`, jobId, directListing(url)?.listing ?? null);
+/** Receipts survive a deleted job. A reimport may list the same board vacancy
+ * as either its advert or its application link. Prioritise unresolved sends. */
+export function possibleSubmission(jobId: string, url: string | null, applyUrl: string | null) {
+  const attempt = get<Attempt>(`SELECT * FROM auto_apply_attempts WHERE (job_id = ? OR listing IN (?, ?)) AND state IN ('sending','unknown','sent')
+    ORDER BY state = 'sent', updated_at DESC, rowid DESC LIMIT 1`,
+    jobId, directListing(url)?.listing ?? null, applyUrl === url ? null : directListing(applyUrl)?.listing ?? null);
   return attempt && withExpiry(attempt);
 }
 

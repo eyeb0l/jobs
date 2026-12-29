@@ -112,12 +112,14 @@ export function saveConfig(update: (c: Config) => Config | void) {
 export const SECRET_NAMES = ["openai_api_key", "anthropic_api_key", "adzuna_app_key", "reed_api_key"] as const;
 export type SecretName = (typeof SECRET_NAMES)[number];
 
-export function getSecret(name: SecretName): string | null {
-  const envName = name.toUpperCase();
+function savedSecret(name: SecretName): string | null {
   const row = get<{ value: string }>("SELECT value FROM settings WHERE key = ?", `secret:${name}`);
-  if (row) return open(row.value, `secret:${name}`);
+  return row ? open(row.value, `secret:${name}`) : null;
+}
+
+export function getSecret(name: SecretName): string | null {
   // Allow environment variables as a fallback (e.g. OPENAI_API_KEY) — handy for ops.
-  return process.env[envName] || null;
+  return savedSecret(name) ?? (process.env[name.toUpperCase()] || null);
 }
 
 export function setSecret(name: SecretName, value: string | null) {
@@ -134,10 +136,10 @@ export function setSecret(name: SecretName, value: string | null) {
   );
 }
 
-export function secretHint(name: SecretName): string | null {
-  const v = getSecret(name);
-  if (!v) return null;
-  return v.length > 8 ? `…${v.slice(-4)}` : "set";
+/** Only the saved override can be removed in Settings. Never send a server key to the browser. */
+export function secretStatus(name: SecretName) {
+  const value = savedSecret(name);
+  return { saved: value ? (value.length > 8 ? `…${value.slice(-4)}` : "set") : null, server: !!process.env[name.toUpperCase()] };
 }
 
 export function getMeta(key: string): string | null {

@@ -3,13 +3,14 @@
 import { ArrowUpRight, Check, Download, FileText, MapPin, RotateCcw, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { markBulkAppliedAction, retryBulkApplyAction } from "@/app/actions/bulk-apply";
+import { markBulkAppliedAction } from "@/app/actions/bulk-apply";
 import { canRetry, packCounts, pastPreparing, pollDelay, readyToSend, type BulkItem, type BulkPack } from "@/lib/bulk-pack";
 import { jobHref, withJobList } from "@/lib/job-search";
 import { APPLICATION_STATUSES } from "@/lib/types";
+import { usePackReview } from "./bulk-select";
 import { ActionForm, Spinner, SubmitButton } from "./forms";
 import { ClosingDate, DocumentBadges, statusTone } from "./job-meta";
-import { Badge, EmptyState, LinkButton, Notice, ScoreChip, buttonClass } from "./ui";
+import { Badge, Button, EmptyState, LinkButton, Notice, ScoreChip, buttonClass } from "./ui";
 
 /** The newest snapshot from either the server render (after an action) or the status API. */
 function useLivePack(initial: BulkPack) {
@@ -55,18 +56,6 @@ function useLivePack(initial: BulkPack) {
   return { pack, offline: offline && running };
 }
 
-function Retry({ batch, item, label }: { batch: string; item?: BulkItem; label: string }) {
-  return (
-    <ActionForm action={retryBulkApplyAction} className="contents">
-      <input type="hidden" name="batch" value={batch} />
-      {item && <input type="hidden" name="job" value={item.jobId} />}
-      <SubmitButton variant="secondary" size="sm" pendingText="Retrying…" aria-label={item ? `${label} ${item.title}` : undefined}>
-        <RotateCcw size={14} aria-hidden /> {label}
-      </SubmitButton>
-    </ActionForm>
-  );
-}
-
 function StatusBadge({ item }: { item: BulkItem }) {
   if (item.status === "held") return <Badge tone="warn">Writing on hold</Badge>;
   if (item.status === "queued") return <Badge>Queued</Badge>;
@@ -77,7 +66,7 @@ function StatusBadge({ item }: { item: BulkItem }) {
   return <Badge tone="good"><Check size={13} aria-hidden /> Ready</Badge>;
 }
 
-function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: string }) {
+function Actions({ batch, item, from, retry }: { batch: string; item: BulkItem; from: string; retry: () => void }) {
   const { document: doc, title } = item;
   const sendable = readyToSend(item);
   const canApply = sendable && !pastPreparing(item.applicationStatus);
@@ -87,7 +76,11 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
       {item.status === "held" && <LinkButton href={jobHref(item.jobId, from)} size="sm">
         {item.documentCheck === "incomplete" ? "Check full advert" : "Check writing rules"}
       </LinkButton>}
-      {canRetry(item) && <Retry batch={batch} item={item} label="Retry" />}
+      {canRetry(item) && (
+        <Button type="button" variant="secondary" size="sm" onClick={retry} aria-label={`Retry ${title}`} aria-haspopup="dialog">
+          <RotateCcw size={14} aria-hidden /> Retry
+        </Button>
+      )}
       {doc && sendable && (
         <>
           {(["pdf", "docx"] as const).map(format => (
@@ -117,6 +110,7 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
         <ActionForm action={markBulkAppliedAction} className="contents">
           <input type="hidden" name="batch" value={batch} />
           <input type="hidden" name="job" value={item.jobId} />
+          <input type="hidden" name="document" value={doc.id} />
           <input type="hidden" name="version" value={doc.version} />
           <SubmitButton variant="secondary" size="sm" pendingText="Saving…" aria-label={`Mark as applied: ${title}`}>
             <Check size={14} aria-hidden /> Mark as applied
@@ -127,7 +121,7 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
   );
 }
 
-function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: string }) {
+function PackItem({ batch, item, from, retry }: { batch: string; item: BulkItem; from: string; retry: () => void }) {
   const { document: doc } = item;
   const href = jobHref(item.jobId, from);
   const notes = doc ? [
@@ -176,7 +170,7 @@ function PackItem({ batch, item, from }: { batch: string; item: BulkItem; from: 
         )}
         {item.error && <p className={`mt-1.5 text-[0.88rem] ${item.status === "failed" ? "text-bad" : "text-warn"}`}>{item.error}</p>}
       </div>
-      <div className="max-sm:col-span-2 sm:col-start-2"><Actions batch={batch} item={item} from={from} /></div>
+      <div className="max-sm:col-span-2 sm:col-start-2"><Actions batch={batch} item={item} from={from} retry={retry} /></div>
     </li>
   );
 }
@@ -185,6 +179,7 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
   const { pack, offline } = useLivePack(initial);
   const { id, items, running, stopped } = pack;
   const counts = packCounts(items);
+  const { checkSelection, reviewDialog } = usePackReview({ batch: id });
   const from = `/jobs/bulk/${id}`;
   if (!items.length) {
     return <EmptyState title="This pack is empty" description="The jobs in it have been deleted." action={<LinkButton href="/jobs">Browse jobs</LinkButton>} />;
@@ -216,7 +211,12 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
                 <Download size={16} aria-hidden /> Download all ready CVs ({format === "pdf" ? "PDF" : "Word"} .zip)
               </a>
             ))}
-            {counts.retryable > 1 && !running && <Retry batch={id} label={`Retry ${counts.retryable} unfinished CVs`} />}
+            {counts.retryable > 1 && !running && (
+              <Button type="button" variant="secondary" size="sm" aria-haspopup="dialog"
+                onClick={() => checkSelection(items.filter(canRetry).map(item => item.jobId))}>
+                <RotateCcw size={14} aria-hidden /> Retry {counts.retryable} unfinished CVs
+              </Button>
+            )}
           </div>
         )}
         {counts.toCheck > 0 && counts.sendable > 0 && (
@@ -232,8 +232,9 @@ export function BulkPackView({ initial }: { initial: BulkPack }) {
         </Notice>
       )}
       <ol className="panel mt-4 divide-y divide-line">
-        {items.map(item => <PackItem key={item.jobId} batch={id} item={item} from={from} />)}
+        {items.map(item => <PackItem key={item.jobId} batch={id} item={item} from={from} retry={() => checkSelection([item.jobId])} />)}
       </ol>
+      {reviewDialog}
     </>
   );
 }

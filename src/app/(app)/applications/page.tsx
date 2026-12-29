@@ -1,15 +1,17 @@
-import { CalendarClock, Phone, Search, X } from "lucide-react";
+import { CalendarClock, Download, Phone, Search, X } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
 import { SubmitButton } from "@/components/forms";
+import { FollowUpBoard, FollowUpControls } from "@/components/followups";
 import { ClosingDate, statusTone } from "@/components/job-bits";
 import { StatusSelect } from "@/components/status-select";
 import { Badge, EmptyState, Input, LinkButton, PageHeader, ScoreChip, Select, cx } from "@/components/ui";
-import { listApplications, recentApplicationCutoff, type ApplicationListItem } from "@/lib/applications";
+import { followUpRevision, listApplications, recentApplicationCutoff, statusRevision, type ApplicationListItem } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
+import { FOLLOW_UP_FILTERS, followUps, isFollowUpFilter, matchesApplication } from "@/lib/followups";
 import { jobHref, param, withJobList, type SearchParams } from "@/lib/job-search";
 import { isPreparationStage } from "@/lib/preparation";
-import { formatDate, relativeDays, ukDate } from "@/lib/text";
+import { dateInput, formatDate, relativeDays, ukDate } from "@/lib/text";
 import { ACTIVE_STATUSES, APPLICATION_STATUSES, CLOSED_STATUSES } from "@/lib/types";
 
 export const metadata = { title: "Applications" };
@@ -17,7 +19,7 @@ export const metadata = { title: "Applications" };
 const filters = {
   all: "All applications",
   active: "Active",
-  followups: "Follow-ups",
+  ...FOLLOW_UP_FILTERS,
   recent: "Applied in the last 7 days",
   interviews: "Screening and interviewing",
   closed: "Closed",
@@ -27,11 +29,15 @@ const filters = {
 function AppCard({ a, from, showStatus }: { a: ApplicationListItem; from: string; showStatus?: boolean }) {
   const today = ukDate();
   const due = a.nextActionAt;
+  const revision = due && followUpRevision(a);
+  const recorded = a.appliedAt ?? a.createdAt;
+  const recordedDay = dateInput(recorded);
+  const recordedLabel = recordedDay.slice(0, 4) === today.slice(0, 4) ? relativeDays(recorded) : formatDate(recorded);
   const href = jobHref(a.jobId, from);
   return (
     <li className="panel relative flex min-w-0 flex-col only:max-w-xl gap-3 p-4">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <div className="min-w-0 wrap-anywhere">
           <Link href={href} className="text-[1.04rem] font-semibold leading-snug after:absolute after:inset-0 hover:text-accent hover:underline">
             {a.title}
           </Link>
@@ -42,7 +48,7 @@ function AppCard({ a, from, showStatus }: { a: ApplicationListItem; from: string
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.84rem] text-muted">
         {showStatus && <Badge tone={statusTone(a.status)}>{APPLICATION_STATUSES[a.status]}</Badge>}
-        {a.appliedAt ? `Applied ${relativeDays(a.appliedAt)}` : `Added ${relativeDays(a.createdAt)}`}
+        {!a.appliedAt ? `Added ${recordedLabel}` : showStatus && a.status === "applied" ? recordedLabel : `Applied ${recordedLabel}`}
         {a.status === "preparing" && a.closingDate && <ClosingDate date={a.closingDate} />}
       </div>
       {isPreparationStage(a.status) && (
@@ -55,15 +61,16 @@ function AppCard({ a, from, showStatus }: { a: ApplicationListItem; from: string
           "relative z-10 flex items-center gap-2 rounded-lg px-3 py-2 text-sm hover:underline",
           due && due < today ? "bg-bad-soft text-bad" : due === today ? "bg-warn-soft text-warn" : "bg-sunken text-ink-2",
         )}>
-          <CalendarClock size={16} aria-hidden />
-          <span>
-            {due && <strong className="mr-1.5 font-semibold">{due < today ? "Overdue · " : ""}{due === today ? "Today" : formatDate(due, { day: "numeric", month: "short" })}</strong>}
+          <CalendarClock size={16} className="shrink-0" aria-hidden />
+          <span className="min-w-0 wrap-anywhere">
+            {due && <strong className="mr-1.5 font-semibold">{due < today ? "Overdue · " : ""}{due === today ? "Today" : formatDate(due, due.slice(0, 4) === today.slice(0, 4) ? { day: "numeric", month: "short" } : undefined)}</strong>}
             {a.nextAction || "Follow up"}
           </span>
         </Link>
       )}
+      {revision && <FollowUpControls key={revision} jobId={a.jobId} revision={revision} label={a.title} today={today} />}
       <div className="mt-auto border-t border-line pt-3">
-        <StatusSelect key={a.status} jobId={a.jobId} status={a.status} label={a.title} />
+        <StatusSelect key={a.status} jobId={a.jobId} status={a.status} revision={statusRevision(a)} label={a.title} />
       </div>
     </li>
   );
@@ -78,14 +85,16 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const stage = Object.hasOwn(filters, param(params.stage)) ? param(params.stage) : "all";
   const apps = listApplications();
   const activeCount = apps.filter(a => ACTIVE_STATUSES.includes(a.status)).length;
+  const today = ukDate();
+  const dueCount = apps.filter(a => a.nextActionAt && a.nextActionAt <= today).length;
   const since = recentApplicationCutoff();
-  const matched = apps.filter(a => {
-    if (q && ![a.title, a.company, a.location].some(value => value?.toLowerCase().includes(q.toLowerCase()))) return false;
+  const reminders = isFollowUpFilter(stage);
+  const matched = reminders ? followUps(apps, q, stage, today) : apps.filter(a => {
+    if (!matchesApplication(a, q)) return false;
     switch (stage) {
       case "all": return true;
       case "active": return ACTIVE_STATUSES.includes(a.status);
       case "closed": return CLOSED_STATUSES.includes(a.status);
-      case "followups": return !!a.nextActionAt;
       case "interviews": return isPreparationStage(a.status);
       case "recent": return !!a.appliedAt && a.appliedAt >= since;
       default: return a.status === stage;
@@ -94,13 +103,18 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
   const groups = ACTIVE_STATUSES.map(status => ({ status, items: matched.filter(a => a.status === status) })).filter(g => g.items.length);
   const closed = matched.filter(a => CLOSED_STATUSES.includes(a.status));
   const filtered = !!q || stage !== "all";
-  const from = filtered ? `/applications?${new URLSearchParams({ q, stage })}` : "/applications";
+  const query = new URLSearchParams({ q, stage });
+  const from = filtered ? `/applications?${query}` : "/applications";
 
   return (
     <div className="pb-16">
       <PageHeader
         title="Applications"
-        description={apps.length ? `${activeCount} active and ${apps.length - activeCount} closed.` : "Track your applications and recruiter conversations."}
+        description={apps.length ? <>
+          {activeCount} active and {apps.length - activeCount} closed.{" "}
+          <Link href="/applications?stage=followups" className="font-medium text-accent hover:underline">Follow-ups</Link>
+          {dueCount > 0 && <> · <Link href="/applications?stage=due" className="font-medium text-accent hover:underline">{dueCount} due</Link></>}
+        </> : "Track your applications and recruiter conversations."}
         actions={
           <>
             <LinkButton href="/jobs?view=saved">Saved jobs</LinkButton>
@@ -133,14 +147,24 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
               <Link href="/applications" className="inline-flex min-h-9 items-center gap-1 text-accent hover:underline"><X size={15} /> Clear filters</Link>
             </div>
           )}
-          <div className="mt-7 space-y-8">
-            {!matched.length ? (
+          <FollowUpBoard key={`followups:${from}`}>
+            {!matched.length && reminders && !q ? (
+              <EmptyState title={stage === "overdue" ? "No overdue follow-ups" : stage === "due" ? "No follow-ups due" : "No scheduled follow-ups"}
+                description="Set a next step and date on any application."
+                action={<LinkButton href="/applications">All applications</LinkButton>} />
+            ) : !matched.length ? (
               <EmptyState title="No matching applications" description="Try a different search or stage." action={<LinkButton href="/applications">Clear filters</LinkButton>} />
-            ) : stage === "followups" ? (
+            ) : reminders ? (
               <section>
-                <h2 className="mb-4 text-lg font-semibold tracking-tight">Follow-ups</h2>
+                <div className="flex flex-wrap items-center justify-between gap-x-4">
+                  <h2 className="text-lg font-semibold tracking-tight">{FOLLOW_UP_FILTERS[stage]}</h2>
+                  <a href={`/api/followups?${query}`} download className="inline-flex min-h-10 items-center gap-2 text-sm font-medium text-accent hover:underline">
+                    <Download size={16} aria-hidden /> Download calendar (.ics)
+                  </a>
+                </div>
+                <p className="mt-1 mb-4 text-sm text-muted">The calendar includes these dates, job titles and employers. Changes won’t sync.</p>
                 <ul className={grid}>
-                  {matched.sort((a, b) => a.nextActionAt!.localeCompare(b.nextActionAt!)).map(a => <AppCard key={a.id} a={a} from={from} showStatus />)}
+                  {matched.map(a => <AppCard key={a.id} a={a} from={from} showStatus />)}
                 </ul>
               </section>
             ) : (
@@ -171,7 +195,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
                             </Link>
                             <p className="mt-1 text-[0.84rem] text-muted">{APPLICATION_STATUSES[a.status]} · {formatDate(a.updatedAt)}</p>
                           </div>
-                          <StatusSelect key={a.status} jobId={a.jobId} status={a.status} label={a.title} />
+                          <StatusSelect key={a.status} jobId={a.jobId} status={a.status} revision={statusRevision(a)} label={a.title} />
                         </li>
                       ))}
                     </ul>
@@ -179,7 +203,7 @@ export default async function ApplicationsPage({ searchParams }: { searchParams:
                 )}
               </>
             )}
-          </div>
+          </FollowUpBoard>
         </>
       )}
     </div>

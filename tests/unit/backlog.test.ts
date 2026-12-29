@@ -148,7 +148,7 @@ test("interrupted batches retain results and permit explicit retries without aut
   assert.equal(backlogBatchJobs(quoteBacklog(options))[0]!.id, id, "a new quote can explicitly retry a failed job");
   assert.equal(getConfig().ai.screen.enabled, false, "the new flow doesn't enable automatic screening");
   // A saved result is retained on the normal job record.
-  saveScreen(id, { score: 60, hardBlocker: null, fit: [] }, "test");
+  saveScreen(getJob(id)!, { score: 60, hardBlocker: null, fit: [] }, "test");
   assert.equal(getJob(id)!.screenScore, 60);
 });
 
@@ -175,6 +175,7 @@ test("provider refusal is retained as a failure and the rest of the batch can fi
     assert.ok(jobs.some((j) => j.screenError?.includes("declined")));
     assert.ok(jobs.some((j) => j.screenScore === 77));
     assert.equal(calls(), 2);
+    assert.equal(get<{ n: number }>("SELECT COUNT(*) n FROM ai_usage WHERE ok = 0 AND input_tokens = 1000")!.n, 1);
   } finally {
     globalThis.fetch = originalFetch;
     setSecret("openai_api_key", null);
@@ -231,7 +232,10 @@ test("every dispatch uses the confirmed CV, preferences and adverts despite edit
   };
   try {
     const result = await confirmBacklog(quote.id, true);
-    assert.equal(result.screened, 3);
+    assert.equal(result.screened, 2);
+    assert.equal(result.failed, 1);
+    assert.match(result.errors[0]!, /advert changed/);
+    assert.equal(getJob(jobs[1]!.id)?.screenScore, null, "the changed advert must not inherit the old result");
     assert.deepEqual(inputs, expected, "all paid requests must match the confirmed inputs");
     assert.equal(calls(), 3);
     assert.equal(getBacklogBatch(quote.id)!.status, "done");

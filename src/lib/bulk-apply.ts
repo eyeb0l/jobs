@@ -1,21 +1,18 @@
 import "server-only";
 import { SETUP_PROBLEM, aiAvailable } from "./ai/client";
 import { setStatusInTransaction } from "./applications";
-import { attemptLabel, possibleSubmission } from "./auto-apply/queue";
-import { MAX_BULK_JOBS, pastPreparing, readyToSend, type BulkItem, type BulkItemStatus, type BulkPack } from "./bulk-pack";
-import { newId } from "./crypto";
+import { pastPreparing, readyToSend, type BulkChoice, type BulkItem, type BulkItemStatus, type BulkPack } from "./bulk-pack";
+import { checkBulkReview, inspectBulkJob, submissionWarning, writingHold } from "./bulk-review";
 import { unresolvedFlags, warningCount, type DocContent } from "./cv/doc-types";
 import { toDocx, toPdfs } from "./cv/export";
 import { tailorCv } from "./cv/generate";
 import { fileBaseName } from "./cv/render";
 import { all, get, now, run, tx } from "./db";
-import { getDocument, listDocuments } from "./documents";
-import { listingSite } from "./job-url";
+import { getDocument } from "./documents";
 import { applicationWarning, documentCheck, documentPolicyFor, getJob, hasVacancy } from "./jobs";
-import type { AdvertDocuments } from "./matching/documents";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
-import { suggestedDocument, suggestedSelections } from "./submissions";
+import { suggestedSelections } from "./submissions";
 import { APPLICATION_STATUSES, cvIsEmpty, type ApplicationStatus } from "./types";
 
 /** What has to be set up before any CV can be tailored, with where to fix it. */
@@ -40,41 +37,39 @@ function requireSetup() {
   if (problem) throw new Error(problem);
 }
 
-/** Save a batch, ready for `runBulkQueue`. Jobs deleted since they were selected, and recruiter calls with no advert, are left out. */
-export function createBulkBatch(jobIds: string[], reuseExisting = false): string {
-  requireSetup();
-  const ids = [...new Set(jobIds)];
-  if (!ids.length) throw new Error("Select at least one job.");
-  if (ids.length > MAX_BULK_JOBS) throw new Error(`Select up to ${MAX_BULK_JOBS} jobs at a time.`);
-  const id = newId();
-  tx(() => {
-    const jobs = ids.filter(hasVacancy);
-    if (!jobs.length) throw new Error("These jobs are no longer in your list, or have no advert to tailor a CV to.");
+/** Recheck the reviewed selection and consume its unique batch ID atomically.
+ * A repeated confirmation can never queue a second set of paid writes. */
+export function createBulkBatch(token: string, choices: BulkChoice[]): string {
+  return tx(() => {
+    const { id, jobs, retry } = checkBulkReview(token, choices);
+    // Reusing an existing CV works offline. Never queue a new write without both prerequisites.
+    if (jobs.some(job => !job.documentId)) requireSetup();
     const ts = now();
+    if (retry) {
+      // Consume the entire review, even if only a subset is retried or the next attempt fails immediately.
+      const claimed = run("UPDATE bulk_apply_batches SET stopped = NULL, retry_revision = ? WHERE id = ? AND retry_revision IS ?",
+        id, retry.batch, retry.revision);
+      if (!claimed.changes) throw new Error("This pack changed or the retry already started. Check the pack again.");
+      for (const job of jobs) {
+        const updated = run(
+          `UPDATE bulk_apply_items SET status = ?, document_id = ?, error = NULL, queued_at = ?, finished_at = ?, review_basis = ?
+           WHERE batch_id = ? AND job_id = ? AND document_id IS NULL AND status IN ('failed', 'interrupted', 'ready')`,
+          job.documentId ? "ready" : "queued", job.documentId, ts, job.documentId ? ts : null, job.basis, retry.batch, job.id,
+        );
+        if (!updated.changes) throw new Error("A CV is no longer available to retry. Refresh the pack and review again.");
+      }
+      return retry.batch;
+    }
+    if (get("SELECT 1 FROM bulk_apply_batches WHERE id = ?", id)) throw new Error("This pack has already been started. Check Bulk packs.");
     run("INSERT INTO bulk_apply_batches (id, created_at) VALUES (?, ?)", id, ts);
-    for (const [position, jobId] of jobs.entries()) {
-      const existing = reuseExisting ? suggestedDocument(listDocuments(jobId).filter(d => d.kind === "cv")) : undefined;
+    for (const [position, job] of jobs.entries()) {
       run(
-        "INSERT INTO bulk_apply_items (batch_id, job_id, position, status, document_id, queued_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        id, jobId, position, existing ? "ready" : "queued", existing?.id ?? null, ts, existing ? ts : null,
+        `INSERT INTO bulk_apply_items (batch_id, job_id, position, status, document_id, queued_at, finished_at, review_basis)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, job.id, position, job.documentId ? "ready" : "queued", job.documentId, ts, job.documentId ? ts : null, job.basis,
       );
     }
-  });
-  return id;
-}
-
-/** Queue a pack's unfinished CVs again, or just one job's. Returns how many were queued. */
-export function retryBulkBatch(batchId: string, jobId: string | null = null): number {
-  requireSetup();
-  return tx(() => {
-    const { changes } = run(
-      `UPDATE bulk_apply_items SET status = 'queued', error = NULL, queued_at = ?, finished_at = NULL
-       WHERE batch_id = ? AND (? IS NULL OR job_id = ?)
-         AND (status IN ('failed', 'interrupted') OR (status = 'ready' AND document_id IS NULL))`,
-      now(), batchId, jobId, jobId,
-    );
-    if (changes) run("UPDATE bulk_apply_batches SET stopped = NULL WHERE id = ?", batchId);
-    return Number(changes);
+    return id;
   });
 }
 
@@ -82,7 +77,7 @@ export function retryBulkBatch(batchId: string, jobId: string | null = null): nu
 const CONCURRENCY = 3;
 const queue = ((globalThis as { __jobsBulkQueue?: { active: number } }).__jobsBulkQueue ??= { active: 0 });
 
-interface Claim { batch_id: string; job_id: string; queued_at: string }
+interface Claim { batch_id: string; job_id: string; review_basis: string | null }
 
 /** Take the next queued CV. A job in two packs waits for the first, so it isn't written (and paid for) twice. */
 function claim() {
@@ -91,7 +86,7 @@ function claim() {
        SELECT i.rowid FROM bulk_apply_items i WHERE i.status = 'queued'
          AND NOT EXISTS (SELECT 1 FROM bulk_apply_items o WHERE o.job_id = i.job_id AND o.status = 'running')
        ORDER BY i.queued_at, i.position LIMIT 1
-     ) RETURNING batch_id, job_id, queued_at`,
+     ) RETURNING batch_id, job_id, review_basis`,
   );
 }
 
@@ -113,38 +108,39 @@ function next() {
   return claim();
 }
 
-// A missing part of the advert can contain the employer's writing rules.
-function writingHold(policy?: AdvertDocuments) {
-  if (policy?.packets !== "review") return null;
-  if (policy.reason === "incomplete") return "Check and confirm the full advert on the job before drafting or using a CV.";
-  if (policy.reason === "authorship") return "Check the employer’s rules on AI or outside help on the job before drafting or using a CV.";
-  return null;
-}
+class ReviewChanged extends Error {}
 
 async function write(item: Claim) {
-  const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => run(
-    "UPDATE bulk_apply_items SET status = ?, document_id = ?, error = ?, finished_at = ? WHERE batch_id = ? AND job_id = ?",
-    status, documentId, error, now(), item.batch_id, item.job_id,
+  const finish = (status: BulkItemStatus, documentId: string | null, error: string | null) => all<{ batch_id: string }>(
+    `UPDATE bulk_apply_items SET status = ?, document_id = ?, error = ?, finished_at = ?
+     WHERE job_id = ? AND (batch_id = ? OR (? AND status = 'queued' AND review_basis = ?)) RETURNING batch_id`,
+    status, documentId, error, now(), item.job_id, item.batch_id, status === "ready" ? 1 : 0, item.review_basis,
   );
   try {
     if (!hasVacancy(item.job_id)) throw new Error("There’s no advert to tailor this CV to. Add one to the job, then retry.");
-    const hold = writingHold(getJob(item.job_id)?.documentPolicy);
-    if (hold) {
-      finish("interrupted", null, hold);
-      return;
-    }
-    const sinceQueued = get<{ id: string }>(
-      "SELECT id FROM documents WHERE job_id = ? AND kind = 'cv' AND created_at > ? ORDER BY created_at DESC LIMIT 1",
-      item.job_id, item.queued_at,
-    );
-    const documentId = sinceQueued?.id ?? await tailorCv(item.job_id);
-    // The fact-check can use a different model from the writer. Its errors are recorded on the CV, not thrown.
+    const assertCurrent = () => {
+      const current = inspectBulkJob(item.job_id);
+      if (current.item.blocked) throw new ReviewChanged(current.item.blocked);
+      if (current.basis !== item.review_basis) {
+        throw new ReviewChanged("The job, CV, profile or AI settings changed. Check the changes before retrying.");
+      }
+    };
+    assertCurrent();
+    const documentId = await tailorCv(item.job_id, { assertCurrent });
+    // Share only this fresh write with overlapping packs that reviewed the same inputs.
+    // Creation times can tie, or belong to a separate CV written outside the pack.
     const checkError = getDocument(documentId)?.content.verification.aiError;
     tx(() => {
-      finish("ready", documentId, null);
-      if (checkError && SETUP_PROBLEM.test(checkError)) stopBatch(item.batch_id, `The AI fact-check couldn’t run. ${checkError}`);
+      const packs = finish("ready", documentId, null);
+      if (checkError && SETUP_PROBLEM.test(checkError)) {
+        for (const pack of packs) stopBatch(pack.batch_id, `The AI fact-check couldn’t run. ${checkError}`);
+      }
     });
   } catch (err) {
+    if (err instanceof ReviewChanged) {
+      finish("interrupted", null, err.message);
+      return;
+    }
     const message = (err instanceof Error ? err.message : String(err)).slice(0, 500);
     tx(() => {
       finish("failed", null, message);
@@ -200,16 +196,6 @@ interface ItemRow {
   submission_recorded: number;
 }
 
-function autoApplied(r: ItemRow): BulkItem["autoApply"] {
-  const attempt = r.applied ? undefined : possibleSubmission(r.job_id, r.url);
-  if (!attempt) return null;
-  return {
-    site: listingSite(attempt.listing), label: attemptLabel(attempt),
-    message: attempt.state === "sending" ? "Jobs is sending an application now. Wait for the result before applying yourself."
-      : attempt.reason ?? "Jobs has already sent an application for this vacancy.",
-  };
-}
-
 function toItem(r: ItemRow): BulkItem {
   const policy = documentPolicyFor(r);
   const hold = r.status === "queued" || r.status === "running" ? null : writingHold(policy);
@@ -230,7 +216,7 @@ function toItem(r: ItemRow): BulkItem {
     applicationStatus: r.application_status,
     applied: !!r.applied,
     submissionRecorded: !!r.submission_recorded,
-    autoApply: autoApplied(r),
+    autoApply: r.applied ? null : submissionWarning(r.job_id, r.url, r.link),
     status: hold ? "held" : deleted ? "failed" : r.status,
     error: hold ?? (deleted ? "This CV was deleted." : r.error),
     document: doc && {
@@ -284,13 +270,14 @@ export function recentBulkPacks(limit = 20): BulkPackSummary[] {
 }
 
 /** Record an application made with the CV shown in the pack. The exact version is frozen as the submitted copy. */
-export function markPackApplied(batchId: string, jobId: string, version: string) {
+export function markPackApplied(batchId: string, jobId: string, shown: { id: string; version: string }) {
   tx(() => {
     const row = get<{ document_id: string | null }>(
       "SELECT document_id FROM bulk_apply_items WHERE batch_id = ? AND job_id = ? AND status = 'ready'", batchId, jobId,
     );
     const doc = row?.document_id ? getDocument(row.document_id) : null;
     if (!doc) throw new Error("This CV is no longer in the pack. Reload the page.");
+    if (doc.id !== shown.id || doc.updatedAt !== shown.version) throw new Error("This CV has changed. Reload the pack and check it before recording the application.");
     if (unresolvedFlags(doc.content)) throw new Error("Fix the statements to check in this CV first.");
     const hold = writingHold(getJob(jobId)?.documentPolicy);
     if (hold) throw new Error(hold);
@@ -301,7 +288,7 @@ export function markPackApplied(batchId: string, jobId: string, version: string)
     // Choosing this CV explicitly would replace whatever was recorded, so leave that to the application editor.
     if (recorded) throw new Error("An earlier application or submitted CV is already recorded. Update it in the job’s application details.");
     setStatusInTransaction(jobId, "applied", {
-      submissions: { ...suggestedSelections(jobId), cv: { choice: `${doc.id}|${version}` } },
+      submissions: { ...suggestedSelections(jobId), cv: { choice: `${doc.id}|${shown.version}` } },
     });
   });
 }

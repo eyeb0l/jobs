@@ -1,18 +1,20 @@
 import { ArrowRight, Bookmark, CalendarDays, Check, Circle, Inbox, MessagesSquare, Send } from "lucide-react";
 import Link from "next/link";
-import { JobActions, JobRow, statusTone } from "@/components/job-bits";
+import { FetchStatus } from "@/components/fetch-status";
+import { ClosingDate, JobActions, JobRow, statusTone } from "@/components/job-bits";
 import { TriageList } from "@/components/triage";
 import { Badge, Card, EmptyState, LinkButton, PageHeader, Section, Stat, cx } from "@/components/ui";
 import { aiStatus } from "@/lib/ai/client";
 import { applicationStats, recentEvents, upcomingActions } from "@/lib/applications";
 import { requireAuth } from "@/lib/auth";
-import { jobHref } from "@/lib/job-search";
-import { jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
+import { jobHref, jobsHref } from "@/lib/job-search";
+import { CLOSING_SOON, jobCounts, jobPlacer, listJobs, savedDeadlines } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
+import { outdatedAssessments } from "@/lib/matching/assess";
 import { getConfig } from "@/lib/settings";
 import { lastRun } from "@/lib/sources";
-import { formatDate, relativeDays, ukDate, ukDayStart } from "@/lib/text";
+import { formatDate, relativeDays, ukDate } from "@/lib/text";
 import { ACTIVE_STATUSES, APPLICATION_STATUSES, cvIsEmpty } from "@/lib/types";
 
 export const metadata = { title: "Overview" };
@@ -98,6 +100,41 @@ function Agenda({ actions }: { actions: ReturnType<typeof upcomingActions> }) {
   );
 }
 
+function SavedDeadlines() {
+  const jobs = savedDeadlines();
+  if (!jobs.length) return null;
+  return (
+    <Section title="Closing soon" className="max-lg:order-first" actions={
+      <Link href={jobsHref(CLOSING_SOON)} className="inline-flex min-h-8 items-center gap-1 text-sm font-medium text-accent hover:underline">
+        All deadlines <ArrowRight size={15} aria-hidden />
+      </Link>
+    }>
+      <Card>
+        <p className="border-b border-line px-4 py-3 text-sm text-muted">{jobs.length} saved {jobs.length === 1 ? "job closes" : "jobs close"} in the next 7 days, including today.</p>
+        <ul className="divide-y divide-line">
+          {jobs.slice(0, 3).map(job => (
+            <li key={job.id}>
+              <Link href={jobHref(job.id, "/")} className="block rounded-xl p-4 text-sm hover:bg-accent-soft/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-muted">
+                  <ClosingDate date={job.closingDate} />
+                  {!!job.preparing && <Badge>Preparing</Badge>}
+                </div>
+                <div className="mt-1 text-[0.94rem] font-semibold">{job.title}</div>
+                {job.company && <p className="mt-0.5 text-muted">{job.company}</p>}
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <details className="border-t border-line px-4 text-sm">
+          <summary className="w-fit py-3 font-medium text-accent">Add deadlines to your calendar</summary>
+          <p className="text-muted">Download this week’s job titles, employers and dates as all-day events. Check the advert for closing times. Changes won’t sync.</p>
+          <a download href="/api/deadlines" className="inline-flex min-h-11 items-center font-medium text-accent underline">Download deadlines (.ics)</a>
+        </details>
+      </Card>
+    </Section>
+  );
+}
+
 function Pipeline({ stats }: { stats: ReturnType<typeof applicationStats> }) {
   const stages = ACTIVE_STATUSES.filter(status => stats.byStatus[status]);
   const total = stages.reduce((sum, status) => sum + stats.byStatus[status]!, 0);
@@ -136,8 +173,9 @@ export default async function Dashboard() {
   const stats = applicationStats();
   const cfg = getConfig();
   const byCv = cfg.search.cvDiscovery;
-  const top = listJobs({ view: "new", limit: 5, closingFrom: ukDayStart(), sort: byCv ? "cv" : "score" },
+  const top = listJobs({ view: "new", limit: 5, closing: "current", sort: byCv ? "cv" : "score" },
     byCv ? adaptiveEvidence("cv") : undefined);
+  const outdated = outdatedAssessments(top);
   const placeOf = jobPlacer();
   const actions = upcomingActions();
   const events = recentEvents(6);
@@ -155,12 +193,13 @@ export default async function Dashboard() {
         eyebrow={<span className="inline-flex items-center gap-2"><CalendarDays size={16} aria-hidden />{today}</span>}
         title={firstName ? `${greeting()}, ${firstName}` : greeting()}
         description={followups
-          ? <Link href="/applications?stage=followups" className="font-medium text-accent hover:underline">
-              {actions[0].next_action_at < ukDate() ? (followups === 1 ? "You have an overdue follow-up." : "You have overdue follow-ups.") : `You have ${followups} follow-up${followups === 1 ? "" : "s"} scheduled.`}
+          ? <Link href={actions[0].next_action_at < ukDate() ? "/applications?stage=overdue" : "/applications?stage=followups"} className="font-medium text-accent hover:underline">
+              {actions[0].next_action_at < ukDate() ? "Review overdue follow-ups." : `You have ${followups} follow-up${followups === 1 ? "" : "s"} scheduled.`}
             </Link>
           : top.length ? "Your latest matches are ready to review." : undefined}
         actions={<JobActions from="/" />}
       />
+      <FetchStatus last={last} />
 
       <Setup steps={[
         { done: !cvIsEmpty(cv), label: "Add your CV", href: "/profile?tab=cv" },
@@ -187,7 +226,7 @@ export default async function Dashboard() {
             <TriageList empty={!top.length}>
               {top.length ? (
                 <ul className="panel divide-y divide-line">
-                  {top.map(job => <JobRow key={job.id} job={job} place={placeOf(job)} from="/" />)}
+                  {top.map(job => <JobRow key={job.id} job={job} outdated={outdated.has(job.id)} place={placeOf(job)} from="/" />)}
                 </ul>
               ) : counts.new ? (
                 <EmptyState title="All new jobs are past their closing date"
@@ -218,6 +257,7 @@ export default async function Dashboard() {
         </div>
         <div className="contents min-w-0 lg:block">
           <Agenda actions={actions} />
+          <SavedDeadlines />
           <Pipeline stats={stats} />
         </div>
       </div>

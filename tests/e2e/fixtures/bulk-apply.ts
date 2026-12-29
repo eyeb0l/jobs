@@ -8,7 +8,7 @@ if (!dir || !/^e2e-\d+$/.test(path.basename(dir)) || path.dirname(path.resolve(d
 }
 const { all, get, now, run, tx } = await import("../../../src/lib/db");
 const { setStatus } = await import("../../../src/lib/applications");
-const { getDocument, updateDocument } = await import("../../../src/lib/documents");
+const { createDocument, getDocument, updateDocument } = await import("../../../src/lib/documents");
 const { insertJob } = await import("../../../src/lib/jobs");
 
 const source = "bulk-fixture";
@@ -16,6 +16,7 @@ const [command, title] = process.argv.slice(2);
 
 const call = "Slipway recruiter call";
 const listing = "900009999";
+const finder = "nijobfinder:900009999";
 const job = () => get<{ id: string }>("SELECT id FROM jobs WHERE source = ? AND title = ?", source, title!)!.id;
 
 /** Newest pack entry for a seeded job. */
@@ -25,11 +26,32 @@ const entry = () => get<{ rowid: number; document_id: string | null }>(
 
 function clean() {
   run("DELETE FROM jobs WHERE source = ? OR (source = 'recruiter' AND title = ?)", source, call);
-  run("DELETE FROM auto_apply_attempts WHERE listing = ?", listing);
+  run("DELETE FROM auto_apply_attempts WHERE listing IN (?, ?)", listing, finder);
   run("DELETE FROM bulk_apply_batches WHERE id NOT IN (SELECT batch_id FROM bulk_apply_items)");
 }
 
 switch (command) {
+  case "review":
+    clean();
+    tx(() => {
+      for (let i = 1; i <= 26; i++) {
+        insertJob({
+          source, externalId: String(i), title: `Bayline officer ${i}`, company: "North Quay", location: "Belfast", remote: "hybrid",
+          url: `https://careers.example/bayline/${i}`, closingDate: i === 2 ? "2020-01-01" : null,
+          description: "Prepare monthly reports and help with administration.",
+        }, { prescore: 100 - i, filterReason: null, coverLetterRequested: false, locationOk: true });
+      }
+    });
+    break;
+  case "add-cv": {
+    const { masterCv } = await import("../../../src/lib/cv/master");
+    const { getProfile, getCv } = await import("../../../src/lib/profile");
+    createDocument(job(), masterCv(getCv().cv, getProfile()), "mock");
+    break;
+  }
+  case "delete-cv":
+    run("DELETE FROM documents WHERE job_id = ? AND kind = 'cv'", job());
+    break;
   case "seed":
     clean();
     tx(() => {
@@ -84,6 +106,11 @@ switch (command) {
     run(`INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, reason, started_at, updated_at)
       VALUES (?, ?, ?, '', '{}', '', 'unknown', 'NIJobs may have received this application. Check My Applications before taking any action. Jobs won’t retry.', ?, ?)`,
       listing, job(), listing, now(), now());
+    break;
+  case "lost-receipt":
+    run("UPDATE jobs SET apply_url = 'https://www.nijobfinder.co.uk/job/900009999/office-manager/' WHERE id = ?", job());
+    run(`INSERT INTO auto_apply_attempts (id, job_id, listing, browser_id, rule, basis, state, started_at, updated_at)
+      VALUES (?, NULL, ?, '', '{}', '', 'unknown', ?, ?)`, finder, finder, now(), now());
     break;
   case "clean":
     clean();

@@ -3,7 +3,7 @@ import { after } from "next/server";
 import { aiAvailable } from "@/lib/ai/client";
 import { CaptureSchema, jobFromCapture, saveImportedJob } from "@/lib/capture";
 import { json, preflight, requireToken } from "@/lib/extension-api";
-import { getJob } from "@/lib/jobs";
+import { getJob, stillPending } from "@/lib/jobs";
 import { assessJob } from "@/lib/matching/assess";
 
 export const dynamic = "force-dynamic";
@@ -38,7 +38,7 @@ export async function POST(req: Request) {
   // The fit assessment can take a while with a real model, so it runs after the response.
   if (!saved.duplicate && aiAvailable("job_match") && job.matchScore === null) {
     after(async () => {
-      await assessJob(saved.id);
+      if (stillPending(saved.id, "assess")) await assessJob(saved.id);
       revalidatePath("/", "layout");
     });
   }

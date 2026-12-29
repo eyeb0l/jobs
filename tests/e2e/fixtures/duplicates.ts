@@ -6,7 +6,7 @@ if (!dir || !/^e2e-\d+$/.test(path.basename(dir)) || path.dirname(path.resolve(d
   throw new Error("Duplicate fixtures require the local Playwright database, mock AI and its own test key.");
 }
 const { all, run } = await import("../../../src/lib/db");
-const { insertJob, saveMatch } = await import("../../../src/lib/jobs");
+const { getJob, insertJob, saveMatch } = await import("../../../src/lib/jobs");
 const { setStatus } = await import("../../../src/lib/applications");
 
 const FULL = `Harbour Mills is hiring for its planning office at Belfast harbour. You will track orders from arrival to dispatch, report weekly on delays and agree fixes with depot managers.
@@ -35,7 +35,7 @@ if (command === "seed") {
   ids.snippet = add("adzuna", "Operations Analyst - Belfast (Hybrid)", "Harbour Mills Northern Ireland Ltd", FULL, { ...snippet(FULL), location: "Belfast, County Antrim" }, "new", 71);
   ids.reed = add("reed", "Operations Analyst", "The Harbour Mills Group", FULL, {}, "saved");
   ids.assessed = add("greenhouse", "Operations Analyst (Ref: OPS-114)", "Harbour Mills", FULL);
-  saveMatch({ id: ids.assessed, description: FULL }, { score: 82, verdict: "strong", headline: "Your reporting work fits this role.", strengths: [], gaps: [], hardBlockers: [],
+  saveMatch(getJob(ids.assessed)!, { score: 82, verdict: "strong", headline: "Your reporting work fits this role.", strengths: [], gaps: [], hardBlockers: [],
     requirementsListed: 5, requirementsEvidenced: 4, locationFit: "good", locationNote: "Belfast", seniorityFit: "match", salaryNote: null,
     coverLetterRequested: false, applicationNotes: null }, "mock");
   // A separate vacancy: the same title and employer in another city.
