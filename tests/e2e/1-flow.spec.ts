@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { PASSPHRASE, expect, login, shot, test } from "./helpers";
+import { PASSPHRASE, expect, login, signIn, shot, test } from "./helpers";
 
 const CV_TEXT = `Alex Example
 Data Analyst
@@ -202,7 +202,7 @@ test("export a general CV from the profile", async ({ page }, info) => {
 });
 
 test("add a job, assess it, tailor CV and write a cover letter", async ({ page }, info) => {
-  await login(page);
+  await signIn(page);
   await page.getByRole("link", { name: "Jobs", exact: true }).first().click();
   const all = page.getByRole("navigation", { name: "Sections" }).getByRole("link", { name: /^All/ });
   await all.click();
@@ -349,11 +349,11 @@ test("settings: keys are stored masked, sources save", async ({ page }) => {
 });
 
 test("sign out and back in", async ({ page }) => {
-  await login(page);
+  await signIn(page);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/login$/);
   await page.getByLabel("Passphrase").fill("wrong passphrase");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText("That passphrase isn't right.")).toBeVisible();
-  await login(page);
+  await signIn(page);
 });

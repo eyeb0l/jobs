@@ -78,7 +78,21 @@ export const test = base.extend<{ health: void }>({
 
 export { expect };
 
+// Worker-local and in memory only. Each test still starts with a fresh,
+// unauthenticated context until it explicitly calls login().
+let session: Awaited<ReturnType<BrowserContext["cookies"]>>[number] | undefined;
+
+// For tests that navigate to their own destination or use page.request.
 export async function login(page: Page) {
+  if (process.env.E2E_BASE_URL) return signIn(page);
+  if (session) return page.context().addCookies([session]);
+  await signIn(page);
+  session = (await page.context().cookies(page.url())).find(cookie => cookie.name === "jobs_session");
+  expect(session).toBeDefined();
+}
+
+// Always exercise the form and land on the overview with a separate session.
+export async function signIn(page: Page) {
   await page.goto("/login");
   await page.getByLabel("Passphrase").fill(PASSPHRASE);
   await page.getByRole("button", { name: "Sign in" }).click();
