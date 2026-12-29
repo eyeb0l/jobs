@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { expect, login, shot, test } from "./helpers";
+import { expect, login, signIn, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
@@ -352,7 +352,7 @@ test("closing soon and saved searches: filter, revisit, edit and remove without 
   fixture("deadlines");
   try {
     expect((await request.get("/api/deadlines")).status()).toBe(401);
-    await login(page);
+    await signIn(page);
     const deadlines = page.locator("section").filter({ has: page.getByRole("heading", { name: "Closing soon" }) });
     await expect(deadlines.getByRole("link", { name: /Ledger clerk/ })).toContainText("Closes today");
     await expect(deadlines.getByRole("link", { name: /Finance assistant/ })).toContainText("Closes tomorrow");
