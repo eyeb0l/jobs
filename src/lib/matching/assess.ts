@@ -4,7 +4,7 @@ import { MATCH_SYSTEM, factBase, jobBlock, preferencesBlock } from "../ai/prompt
 import { sha256 } from "../crypto";
 import { getJob, saveMatch, saveMatchError, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
-import type { Cv, NormalisedJob, Profile } from "../types";
+import type { Cv, Profile } from "../types";
 import { advertDocuments } from "./documents";
 import { prescore } from "./heuristic";
 import { MatchSchema, type MatchResult } from "./schema";
@@ -16,24 +16,49 @@ function verdictFor(score: number): MatchResult["verdict"] {
 /** Bind the assessment to the inputs read before the model call. Editing a link
  * or changing CV facts must not redirect a previous high score to a new job. */
 export function matchBasis(job: Job, profile: Profile, cv: Cv) {
-  return sha256(JSON.stringify([job.url, job.applyUrl, jobBlock(job), job.description, preferencesBlock(profile), factBase(cv)]));
+  return basisFor(job, preferencesBlock(profile), factBase(cv));
 }
+
+function basisFor(job: Job, preferences: string, facts: string) {
+  return sha256(JSON.stringify([job.url, job.applyUrl, jobBlock(job), job.description, preferences, facts]));
+}
+
+/** Resolve the current CV once per page, and only if it includes a full assessment. */
+export function outdatedAssessments(jobs: Job[]) {
+  const assessed = jobs.filter(j => j.matchScore !== null);
+  if (!assessed.length) return new Set<string>();
+  const preferences = preferencesBlock(getProfile());
+  const facts = factBase(getCv().cv);
+  return new Set(assessed.filter(j => j.matchBasis !== basisFor(j, preferences, facts)).map(j => j.id));
+}
+
+export const ASSESSMENT_OUTPUT_TOKENS = 6000;
+
+export function assessmentInput(job: Job, profile: Profile, cv: Cv) {
+  return `<candidate_preferences>\n${preferencesBlock(profile)}\n</candidate_preferences>\n\n<candidate_fact_base>\n${factBase(cv) || "(empty — the candidate has not added a CV yet)"}\n</candidate_fact_base>\n\n${jobBlock(job)}`;
+}
+
+// The scheduler, extension and manual actions can reach the same job concurrently.
+const globalJobs = globalThis as typeof globalThis & { __jobsAssessing?: Set<string> };
+const assessing = globalJobs.__jobsAssessing ??= new Set<string>();
 
 export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const job = getJob(jobId);
   if (!job) return { ok: false, error: "Job not found" };
   if (!aiAvailable("job_match")) return { ok: false, error: "No API key for the job-matching model. Add one in Settings." };
+  if (assessing.has(jobId)) return { ok: false, error: "An assessment of this job is already running." };
   const profile = getProfile();
   const { cv } = getCv();
 
+  assessing.add(jobId);
   try {
     const { data, model } = await generateStructured({
       task: "job_match",
       schema: MatchSchema,
       schemaName: "job_fit",
       system: MATCH_SYSTEM,
-      input: `<candidate_preferences>\n${preferencesBlock(profile)}\n</candidate_preferences>\n\n<candidate_fact_base>\n${factBase(cv) || "(empty — the candidate has not added a CV yet)"}\n</candidate_fact_base>\n\n${jobBlock(job)}`,
-      maxOutputTokens: 6000,
+      input: assessmentInput(job, profile, cv),
+      maxOutputTokens: ASSESSMENT_OUTPUT_TOKENS,
       mock: (): MatchResult => {
         const p = prescore(job, profile, cv);
         const score = Math.max(15, Math.min(95, p.score + 20));
@@ -64,8 +89,11 @@ export async function assessJob(jobId: string): Promise<{ ok: true } | { ok: fal
     return { ok: true };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    saveMatchError(job, msg);
+    // Missing credentials, rate limits and budget stops are temporary. Keep these jobs retryable.
+    if (!SETUP_PROBLEM.test(msg) && !/rate limit/i.test(msg)) saveMatchError(job, msg);
     return { ok: false, error: msg };
+  } finally {
+    assessing.delete(jobId);
   }
 }
 
@@ -86,7 +114,7 @@ export async function assessMany(ids: string[], concurrency = 3, eligible?: (id:
           failed++;
           if (errors.length < 3 && !errors.includes(r.error)) errors.push(r.error);
           // Stop early on configuration problems rather than burning through the queue.
-          if (SETUP_PROBLEM.test(r.error)) queue.length = 0;
+          if (SETUP_PROBLEM.test(r.error) || /rate limit/i.test(r.error)) queue.length = 0;
         }
       }
     }),

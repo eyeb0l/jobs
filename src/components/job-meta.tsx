@@ -28,10 +28,12 @@ export function ClosingDate({ date }: { date: string }) {
   if (Number.isNaN(closing.getTime())) return null;
   const today = ukDate();
   const day = ukDate(closing);
+  const tomorrow = Date.parse(day) - Date.parse(today) === 86400_000;
   return (
-    <span className={cx("inline-flex items-center gap-1", day <= today && "font-medium text-warn")}>
+    <time dateTime={day} title={formatDate(date)} className={cx("inline-flex items-center gap-1", (day <= today || tomorrow) && "font-medium text-warn")}>
       <CalendarDays size={14} aria-hidden />
-      {day === today ? "Closes today" : `${day < today ? "Closing date passed" : "Closes"} ${formatDate(date, { day: "numeric", month: "short" })}`}
-    </span>
+      {day === today ? "Closes today" : tomorrow ? "Closes tomorrow" :
+        `${day < today ? "Closing date passed" : "Closes"} ${formatDate(date, { day: "numeric", month: "short", year: day.slice(0, 4) === today.slice(0, 4) ? undefined : "numeric" })}`}
+    </time>
   );
 }

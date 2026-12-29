@@ -1,8 +1,9 @@
 import "server-only";
-import { JOB_TEXT_LIMIT } from "./ai/prompts";
-import { newId, openJSON, sealJSON } from "./crypto";
+import { JOB_TEXT_LIMIT, jobBlock } from "./ai/prompts";
+import { newId, openJSON, sealJSON, sha256 } from "./crypto";
 import { all, db, get, now, run, tx } from "./db";
 import { advertKeys, compareListings, fingerprintOf, worthComparing, type Listing, type Match } from "./dedupe";
+import type { JobSearch } from "./job-search";
 import { canonicalJobUrl, directListing, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
@@ -12,7 +13,7 @@ import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
 import { discoveryMatcher } from "./matching/transfer";
 import { keywordExclusion } from "./matching/heuristic";
-import { advertWords, dateInput, ukDate } from "./text";
+import { advertWords, deadlinePassed, ukDate, ukDayStart } from "./text";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
 import type { NormalisedJob, RemoteType, Triage } from "./types";
@@ -46,6 +47,7 @@ export interface Job {
   prescore: number | null;
   matchScore: number | null;
   matchVerdict: string | null;
+  matchBasis: string | null;
   matchModel: string | null;
   matchedAt: string | null;
   matchError: string | null;
@@ -205,6 +207,7 @@ function toJob(r: JobRow): Job {
     prescore: r.prescore,
     matchScore: r.match_score,
     matchVerdict: r.match_verdict,
+    matchBasis: r.match_basis,
     matchModel: r.match_model,
     matchedAt: r.matched_at,
     matchError: r.match_error,
@@ -435,13 +438,12 @@ const tables = "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id";
 const columns = `j.*, a.status AS application_status, ${HAS_VACANCY} AS has_vacancy`;
 const SELECT = `SELECT ${columns} ${tables}`;
 
-export function getJob(id: string): (Job & { match: MatchResult | null; matchBasis: string | null; screen: ScreenResult | null }) | null {
+export function getJob(id: string): (Job & { match: MatchResult | null; screen: ScreenResult | null }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
   if (!row) return null;
   return {
     ...toJob(row),
     match: openJSON<MatchResult>(row.match_json, `job.match:${id}`),
-    matchBasis: row.match_basis,
     screen: openJSON<ScreenResult>(row.screen_json ?? null, `job.screen:${id}`),
   };
 }
@@ -473,19 +475,28 @@ function idsByLocation(filter: LocationFilter): string[] {
   }).flatMap((row) => JSON.parse(row.ids) as string[]);
 }
 
-export interface JobFilter {
-  view?: "new" | "saved" | "dismissed" | "all";
-  location?: LocationFilter;
-  q?: string;
-  source?: string;
-  minScore?: number;
-  sort?: "score" | "recent" | "cv";
+export interface JobFilter extends Partial<Omit<JobSearch, "sort" | "page" | "cvDefault">> {
+  sort?: Exclude<JobSearch["sort"], "adaptive">;
   limit?: number;
   offset?: number;
-  closingFrom?: string;
+  asOf?: Date;
 }
 
-function filteredJobs(f: JobFilter) {
+/** A missing deadline is not evidence that a vacancy has closed. Bind the start of the UK day. */
+export const NO_PAST_DEADLINE = "(julianday(j.closing_date) IS NULL OR julianday(j.closing_date) >= julianday(?))";
+
+const PENDING_VACANCY = `${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed'
+  AND j.match_score IS NULL AND ${NO_PAST_DEADLINE}`;
+const PENDING_ASSESSMENT = `${PENDING_VACANCY} AND j.match_error IS NULL`;
+const PENDING_SCREEN = `${PENDING_VACANCY} AND j.screened_at IS NULL AND j.screen_error IS NULL AND j.screen_review_only = 0`;
+
+/** Recheck on dispatch, including when a batch crosses midnight or another tab edits a vacancy. */
+export function stillPending(id: string, stage: "screen" | "assess", automatic = false) {
+  const condition = stage === "screen" ? PENDING_SCREEN : PENDING_ASSESSMENT;
+  return !!get(`SELECT 1 FROM jobs j WHERE j.id = ? AND ${condition}${automatic ? " AND j.screen_review_only = 0" : ""}`, id, ukDayStart());
+}
+
+function filteredJobs(f: JobFilter, locationIds = idsByLocation) {
   const where: string[] = ["j.location_ok = 1"];
   const params: (string | number)[] = [];
   if (f.view && f.view !== "all") {
@@ -493,19 +504,38 @@ function filteredJobs(f: JobFilter) {
     params.push(f.view);
   }
   if (f.view === "new") where.push("a.id IS NULL");
-  if (f.closingFrom) {
-    // An unknown deadline is still worth reviewing.
-    where.push("(julianday(j.closing_date) IS NULL OR julianday(j.closing_date) >= julianday(?))");
-    params.push(f.closingFrom);
+  if (f.closing === "unknown") {
+    where.push("julianday(j.closing_date) IS NULL");
+  } else if (f.closing) {
+    const date = f.asOf ?? new Date();
+    where.push(f.closing === "current" ? NO_PAST_DEADLINE :
+      f.closing === "past" ? "julianday(j.closing_date) < julianday(?)" :
+      "julianday(j.closing_date) >= julianday(?) AND julianday(j.closing_date) < julianday(?)");
+    params.push(ukDayStart(date));
+    if (f.closing === "today" || f.closing === "week") params.push(ukDayStart(date, f.closing === "today" ? 1 : 7));
   }
+  if (f.added) {
+    where.push("j.created_at >= ?");
+    params.push(ukDayStart(f.asOf, { today: 0, week: -6, month: -29 }[f.added]));
+  }
+  if (f.tracking === "untracked") where.push("a.id IS NULL");
+  if (f.tracking === "tracked") where.push("a.id IS NOT NULL");
+  if (f.tracking === "shortlist") {
+    where.push(`${HAS_VACANCY} AND (a.id IS NULL OR (a.status = 'preparing' AND a.applied_at IS NULL))`);
+  }
+  if (f.assessment === "assessed") where.push("j.match_score IS NOT NULL");
+  if (f.assessment === "unassessed") where.push(`${HAS_VACANCY} AND j.match_score IS NULL`);
+  if (f.assessment === "failed") where.push("j.match_error IS NOT NULL");
   if (f.q) {
-    where.push("(j.title LIKE ? ESCAPE '!' OR j.company LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')");
+    const fields = ["j.title", "j.company", "j.location"];
+    if (f.inAdvert) fields.push("j.description");
+    where.push(`(${fields.map(field => `${field} LIKE ? ESCAPE '!'`).join(" OR ")})`);
     const like = `%${f.q.replace(/[!%_]/g, "!$&")}%`;
-    params.push(like, like, like);
+    params.push(...fields.map(() => like));
   }
   if (f.location) {
     where.push("j.id IN (SELECT value FROM json_each(?))");
-    params.push(JSON.stringify(idsByLocation(f.location)));
+    params.push(JSON.stringify(locationIds(f.location)));
   }
   if (f.source) {
     where.push("j.source = ?");
@@ -521,6 +551,33 @@ function filteredJobs(f: JobFilter) {
 export function countJobs(f: JobFilter): number {
   const { from, params } = filteredJobs(f);
   return get<{ n: number }>(`SELECT COUNT(*) AS n ${from}`, ...params)!.n;
+}
+
+/** Checking saved searches is explicit. Reuse expensive location classifications across the list. */
+export function searchTotals(filters: JobFilter[], asOf = new Date()) {
+  const places = new Map<LocationFilter, string[]>();
+  function locationIds(location: LocationFilter) {
+    if (!places.has(location)) places.set(location, idsByLocation(location));
+    return places.get(location)!;
+  }
+  const start = ukDayStart(asOf);
+  return filters.map(filter => {
+    const { from, params } = filteredJobs({ ...filter, asOf }, locationIds);
+    return get<{ total: number; today: number }>(
+      `SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE j.created_at >= ?) AS today ${from}`, start, ...params,
+    )!;
+  });
+}
+
+export const CLOSING_SOON = { view: "saved", tracking: "shortlist", closing: "week", sort: "closing" } as const;
+
+/** Use the same filters as the Overview link without loading advert text or scores for the calendar. */
+export function savedDeadlines(asOf = new Date()) {
+  const { from, params } = filteredJobs({ ...CLOSING_SOON, asOf });
+  return all<{ id: string; title: string; company: string | null; closingDate: string; preparing: number }>(
+    `SELECT j.id, j.title, j.company, j.closing_date AS closingDate, (a.id IS NOT NULL) AS preparing
+     ${from} ORDER BY julianday(j.closing_date), COALESCE(j.posted_at, j.created_at) DESC, j.id`, ...params,
+  );
 }
 
 export type RankedJob = Job & { rankShift?: number; cvMatch?: CvMatch; deprioritised?: string | null };
@@ -543,9 +600,8 @@ function listByCv(from: string, params: (string | number)[], limit: number, offs
   const ranked = [];
   for (const row of rows) {
     const job = row as Candidate;
-    const closing = dateInput(job.closing_date);
     const place = assessLocation({ ...job, foundNear: job.found_near, remoteRegions: regionsOf(job) }, profile, { includeROI });
-    const reason = closing && closing < today ? "Closing date passed" : !place.ok ? "Outside your current locations or work modes"
+    const reason = deadlinePassed(job.closing_date, today) ? "Closing date passed" : !place.ok ? "Outside your current locations or work modes"
       : broadDiscovery && cvDiscovery && job.remote === "remote" && !includeRemote ? "Remote jobs excluded"
       : belowSalary({ salaryMin: job.salary_min, salaryMax: job.salary_max, salaryPeriod: job.salary_period,
           salaryCurrency: job.salary_currency, salaryText: job.salary_text }, profile.salaryMin) ? "Below your minimum salary"
@@ -566,11 +622,17 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): Ranked
   const { from, params } = filteredJobs(f);
   const baseScore = "COALESCE(j.match_score, j.screen_score, j.prescore * 0.8, 0)";
   const recent = "COALESCE(j.posted_at, j.created_at) DESC, j.id";
-  const order = f.sort === "recent" ? recent : `${baseScore} DESC, ${recent}`;
+  let order = f.sort === "recent" ? recent : `${baseScore} DESC, ${recent}`;
+  if (f.sort === "closing") {
+    // Upcoming dates first, then undated adverts, with past dates at the end.
+    order = `CASE WHEN julianday(j.closing_date) >= julianday(?) THEN 0
+      WHEN julianday(j.closing_date) IS NULL THEN 1 ELSE 2 END, julianday(j.closing_date), ${recent}`;
+    params.push(ukDayStart(f.asOf));
+  }
   const limit = f.limit ?? 200;
   const offset = Math.max(0, f.offset ?? 0);
   if (f.sort === "cv") return listByCv(from, params, limit, offset, evidence);
-  if (!evidence || f.sort === "recent" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
+  if (!evidence || f.sort === "recent" || f.sort === "closing" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
     return all<JobRow>(`SELECT ${columns} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
   }
 
@@ -596,8 +658,9 @@ export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "uns
       SUM(CASE WHEN j.triage = 'saved' THEN 1 ELSE 0 END) AS saved,
       SUM(CASE WHEN j.triage = 'dismissed' THEN 1 ELSE 0 END) AS dismissed,
       COUNT(*) AS "all",
-      SUM(CASE WHEN ${HAS_VACANCY} AND j.match_score IS NULL AND j.match_error IS NULL AND j.triage != 'dismissed' THEN 1 ELSE 0 END) AS unscored
+      SUM(CASE WHEN ${PENDING_ASSESSMENT} THEN 1 ELSE 0 END) AS unscored
      FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.location_ok = 1`,
+    ukDayStart(),
   );
   return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0 };
 }
@@ -627,26 +690,40 @@ export function deleteJob(id: string) {
   run("DELETE FROM jobs WHERE id = ?", id);
 }
 
-type AssessedAdvert = Pick<Job, "id" | "description">;
+/** Cover the exact advert, including the tail beyond the prompt limit and both links. */
+export function advertRevision(job: Job) {
+  return sha256(JSON.stringify([jobBlock(job), job.description, job.url, job.applyUrl, job.closingDate]));
+}
 
-export function saveMatch({ id, description }: AssessedAdvert, match: MatchResult, model: string, basis: string | null = null) {
-  return run(
+/** An edit in another tab must not attach a result or error to the wrong vacancy.
+ * Triage alone is independent and shouldn't discard a paid result. */
+function withSameAdvert(job: Job, save: () => void) {
+  return tx(() => {
+    const [current] = jobsById([job.id]);
+    if (!current || advertRevision(current) !== advertRevision(job)) return false;
+    save();
+    return true;
+  });
+}
+
+export function saveMatch(job: Job, match: MatchResult, model: string, basis: string | null = null) {
+  return withSameAdvert(job, () => run(
     `UPDATE jobs SET match_score = ?, match_verdict = ?, match_json = ?, match_model = ?, matched_at = ?, match_error = NULL,
-       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ? AND description = ?`,
+       cover_letter_requested = ?, match_basis = ?, updated_at = ? WHERE id = ?`,
     Math.max(0, Math.min(100, Math.round(match.score))),
     match.verdict,
-    sealJSON(match, `job.match:${id}`),
+    sealJSON(match, `job.match:${job.id}`),
     model,
     now(),
     match.coverLetterRequested ? 1 : 0,
     basis,
     now(),
-    id, description,
-  ).changes === 1;
+    job.id,
+  ));
 }
 
-export function saveMatchError({ id, description }: AssessedAdvert, error: string) {
-  run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ? AND description = ?", error.slice(0, 500), now(), id, description);
+export function saveMatchError(job: Job, error: string) {
+  return withSameAdvert(job, () => run("UPDATE jobs SET match_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), job.id));
 }
 
 /** Above this probability of a hard blocker, a screened job isn't auto-assessed. */
@@ -658,15 +735,16 @@ export const SCREEN_BLOCKER_CUTOFF = 0.8;
  * whose screen failed or never ran still fall back to the prescore threshold.
  */
 export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null, automatic = false): Job[] {
-  const base = `${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL AND j.match_error IS NULL${automatic ? " AND j.screen_review_only = 0" : ""}`;
+  const base = `${SELECT} WHERE ${PENDING_ASSESSMENT}${automatic ? " AND j.screen_review_only = 0" : ""}`;
   if (minScreen === null) {
-    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, minPrescore, limit).map(toJob);
+    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, ukDayStart(), minPrescore, limit).map(toJob);
   }
   return all<JobRow>(
     `${base} AND CASE WHEN j.screen_score IS NOT NULL
          THEN j.screen_score >= ? AND COALESCE(j.screen_blocker, 0) < ?
          ELSE COALESCE(j.prescore, 0) >= ? END
        ORDER BY (j.screen_score IS NULL), COALESCE(j.screen_score, j.prescore) DESC, j.created_at DESC LIMIT ?`,
+    ukDayStart(),
     minScreen,
     SCREEN_BLOCKER_CUTOFF,
     minPrescore,
@@ -690,8 +768,7 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
   const ranked = [];
   for (const row of rows) {
     const job = toJob(row as unknown as JobRow);
-    const closing = dateInput(job.closingDate);
-    if ((closing && closing < today) || Date.parse(job.postedAt ?? job.createdAt) < cutoff ||
+    if (deadlinePassed(job.closingDate, today) || Date.parse(job.postedAt ?? job.createdAt) < cutoff ||
         (!search.includeRemote && job.remote === "remote") || !assessLocation(job, profile, search).ok ||
         belowSalary(job, profile.salaryMin) || keywordExclusion(job, profile)) continue;
     const score = matcher.score(job.description);
@@ -706,26 +783,24 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
 /** Jobs that haven't been screened or assessed yet, newest first. Failed screens aren't retried automatically. */
 export function unscreenedCandidates(limit: number): Job[] {
   return all<JobRow>(
-    `${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed' AND j.match_score IS NULL
-       AND j.screened_at IS NULL AND j.screen_error IS NULL AND j.screen_review_only = 0 ORDER BY j.created_at DESC LIMIT ?`,
-    limit,
+    `${SELECT} WHERE ${PENDING_SCREEN} ORDER BY j.created_at DESC LIMIT ?`, ukDayStart(), limit,
   ).map(toJob);
 }
 
-export function saveScreen(id: string, screen: ScreenResult, model: string) {
-  run(
+export function saveScreen(job: Job, screen: ScreenResult, model: string) {
+  return withSameAdvert(job, () => run(
     `UPDATE jobs SET screen_score = ?, screen_blocker = ?, screen_json = ?, screen_model = ?, screened_at = ?, screen_error = NULL,
        updated_at = ? WHERE id = ?`,
     Math.max(0, Math.min(100, Math.round(screen.score))),
     screen.hardBlocker,
-    sealJSON(screen, `job.screen:${id}`),
+    sealJSON(screen, `job.screen:${job.id}`),
     model,
     now(),
     now(),
-    id,
-  );
+    job.id,
+  ));
 }
 
-export function saveScreenError(id: string, error: string) {
-  run("UPDATE jobs SET screen_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), id);
+export function saveScreenError(job: Job, error: string) {
+  return withSameAdvert(job, () => run("UPDATE jobs SET screen_error = ?, updated_at = ? WHERE id = ?", error.slice(0, 500), now(), job.id));
 }

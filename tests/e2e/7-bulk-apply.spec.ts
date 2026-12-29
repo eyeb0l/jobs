@@ -7,7 +7,7 @@ import { expect, login, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(...args: ["seed" | "clean" | "calls" | "warnings"] | ["running" | "failed" | "no-ai" | "flag" | "moved-back" | "auto-applied", string]) {
+function fixture(...args: ["seed" | "review" | "clean" | "calls" | "warnings"] | ["add-cv" | "delete-cv" | "running" | "failed" | "no-ai" | "flag" | "moved-back" | "auto-applied" | "lost-receipt", string]) {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/bulk-apply.ts", ...args], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
@@ -25,6 +25,12 @@ const receivesTap = (target: Locator) => expect.poll(() => target.evaluate(el =>
 const select = (page: Page, title: string) => page.getByRole("checkbox", { name: `Select ${title}`, exact: true });
 const card = (page: Page, title: string) => page.getByTestId("pack-item").filter({ has: page.getByRole("link", { name: title, exact: true }) });
 const bar = (page: Page) => page.getByRole("region", { name: "Bulk apply" });
+const review = (page: Page) => page.getByRole("dialog", { name: "Review CV pack" });
+const create = (page: Page) => review(page).getByRole("button", { name: "Create pack" });
+async function reviewSelection(page: Page) {
+  await bar(page).getByRole("button", { name: "Bulk apply — review jobs" }).click();
+  await expect(create(page)).toBeVisible();
+}
 
 async function above(upper: Locator, lower: Locator) {
   await expect.poll(async () => {
@@ -115,7 +121,9 @@ test("bulk apply: select jobs, tailor every CV in one go, then download and trac
     await shot(page, "bulk-selected", info.project.name);
 
     const before = fixture("calls").calls;
-    await bar(page).getByRole("button", { name: "Bulk apply — tailor CVs" }).click();
+    await reviewSelection(page);
+    await expect(review(page)).toContainText("4 new CVs · 0 reused");
+    await create(page).click();
     await expect(page).toHaveURL(/\/jobs\/bulk\/[\w-]+$/);
     const packUrl = new URL(page.url()).pathname;
     await expect(page.getByText("4 of 4 CVs ready")).toBeVisible();
@@ -282,7 +290,8 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
     await above(page.getByRole("listitem").filter({ hasText: "Slipway data steward" }), bar(page));
 
-    await bar(page).getByRole("button", { name: /^Bulk apply/ }).click();
+    await reviewSelection(page);
+    await create(page).click();
     await expect(page.getByText("2 of 2 CVs ready")).toBeVisible();
     await fits(page);
     await shot(page, "bulk-pack-phone", info.project.name);
@@ -298,9 +307,16 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await expect(select(page, "Slipway recruiter call")).toHaveCount(0);
     await page.getByRole("checkbox", { name: "Select all on page" }).check();
     await expect(bar(page)).toContainText("4 jobs selected");
-    await bar(page).getByLabel("Reuse existing CVs (2)").check();
+    await reviewSelection(page);
+    await review(page).getByLabel("Reuse existing CVs (2)").check();
+    await expect(review(page)).toContainText("2 new CVs · 2 reused");
+    await review(page).getByLabel("Reuse CV for Slipway analyst").uncheck();
+    await expect(review(page)).toContainText("3 new CVs · 1 reused");
+    await review(page).getByLabel("Reuse CV for Slipway analyst").check();
+    await expect(review(page)).toContainText("2 new CVs · 2 reused");
+    await fits(page);
     await page.screenshot({ path: info.outputPath("phone-selected-dark.png"), caret: "initial" });
-    await bar(page).getByRole("button", { name: /^Bulk apply/ }).click();
+    await create(page).click();
     await expect(page.getByText("4 of 4 CVs ready")).toBeVisible();
     expect(fixture("calls").calls).toBe(calls + 2);
     fixture("flag", "Slipway planner");
@@ -354,6 +370,84 @@ test("bulk apply: phone layout, dark mode and reusing existing CVs", async ({ pa
     await expect(bar(page)).toHaveCSS("opacity", "1");
     await fits(page);
     await page.screenshot({ path: info.outputPath("desktop-selected-dark.png"), caret: "initial" });
+  } finally {
+    fixture("clean");
+  }
+});
+
+test("bulk apply: review across pages and filters, remove expired jobs and catch a deleted CV before spending", async ({ page }, info) => {
+  const { calls } = fixture("review");
+  try {
+    await login(page);
+    await page.goto("/jobs?q=Bayline&sort=score");
+    for (const n of [1, 2, 3]) await select(page, `Bayline officer ${n}`).check();
+    await page.getByRole("link", { name: "Next", exact: true }).click();
+    await select(page, "Bayline officer 26").check();
+    await page.getByLabel("Search jobs").fill("No matches here");
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(bar(page)).toContainText("4 jobs selected · 4 not on this page");
+
+    // A fresh CV became available on the first page while browsing the second.
+    fixture("add-cv", "Bayline officer 1");
+    await reviewSelection(page);
+    const dialog = review(page);
+    await expect(dialog.getByRole("listitem")).toHaveCount(4);
+    await expect(dialog).toContainText("Closing date passed");
+    await expect(create(page)).toBeDisabled();
+    await dialog.getByLabel("Reuse CV for Bayline officer 1", { exact: true }).check();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await fits(page);
+      expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      await receivesTap(dialog.getByRole("button", { name: "Remove unavailable (1)" }));
+      await page.screenshot({ path: info.outputPath(`review-${width}.png`), caret: "initial" });
+    }
+    await dialog.getByRole("button", { name: "Remove unavailable (1)" }).click();
+    await dialog.getByRole("button", { name: "Remove Bayline officer 3 from selection" }).click();
+    await expect(dialog).toContainText("1 new CV · 1 reused");
+    await expect(create(page)).toBeEnabled();
+
+    fixture("delete-cv", "Bayline officer 1");
+    await create(page).click();
+    await expect(dialog.getByRole("alert")).toContainText("changed");
+    expect(fixture("calls").calls).toBe(calls);
+    await page.screenshot({ path: info.outputPath("review-stale-390.png"), caret: "initial" });
+
+    fixture("no-ai", "Bayline officer 26");
+    await dialog.getByRole("button", { name: "Review again" }).click();
+    await expect(dialog).toContainText("outside help");
+    await expect(create(page)).toBeDisabled();
+    await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Remove unavailable (1)" }).click();
+    await page.keyboard.press("Escape");
+    await expect(dialog).not.toBeVisible();
+    await expect(bar(page)).toContainText("1 job selected · 1 not on this page");
+    fixture("add-cv", "Bayline officer 1");
+    // Only the separate application link still matches a deleted job's unresolved submission.
+    fixture("lost-receipt", "Bayline officer 1");
+    await reviewSelection(page);
+    const uncertain = "NIJobFinder may have received this application.";
+    await expect(dialog).toContainText(uncertain);
+    await dialog.getByLabel("Reuse CV for Bayline officer 1").check();
+    await expect(dialog).toContainText("No AI calls needed.");
+    await page.screenshot({ path: info.outputPath("review-receipt-390.png"), caret: "initial" });
+    await create(page).click();
+    await expect(page.getByText("1 of 1 CV ready")).toBeVisible();
+    const item = card(page, "Bayline officer 1");
+    await expect(item).toContainText(uncertain);
+    await above(item.getByText(uncertain, { exact: false }), item.getByRole("link", { name: /^Apply for/ }));
+    await item.getByRole("link", { name: "Bayline officer 1", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Bayline officer 1", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "NIJobFinder auto-apply" })).toBeVisible();
+    await expect(page.getByText("Check NIJobFinder", { exact: true })).toBeVisible();
+    await expect(page.getByText(uncertain, { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "I confirmed it was sent" })).toHaveCount(0);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 1000 });
+      await fits(page);
+      await page.screenshot({ path: info.outputPath(`job-receipt-${width}.png`), caret: "initial" });
+    }
+    expect(fixture("calls").calls).toBe(calls);
   } finally {
     fixture("clean");
   }

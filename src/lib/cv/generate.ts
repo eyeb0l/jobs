@@ -1,15 +1,16 @@
 import "server-only";
 import { z } from "zod";
 import { aiAvailable, generateStructured } from "../ai/client";
+import type { ModelInfo } from "../ai/models";
 import { GROUNDING_RULES, UK_CONTEXT, UNTRUSTED_NOTE, factBase, factCheckSystem, jobBlock, relocationPreferences } from "../ai/prompts";
 import { logDocumentEvent } from "../applications";
 import { newId } from "../crypto";
 import { createDocument, getDocument, listDocuments } from "../documents";
-import { getJob, jobPlacer } from "../jobs";
+import { getJob, jobPlacer, type Job } from "../jobs";
 import { wouldMoveFor } from "../location";
 import { getConfig } from "../settings";
 import { getCv, getProfile, saveCv } from "../profile";
-import { cvIsEmpty, relocationMode, type Cv } from "../types";
+import { cvIsEmpty, relocationMode, type Cv, type Profile } from "../types";
 import type { Clarification, CoverLetter, Statement, TailoredCv } from "./doc-types";
 import { headerFrom } from "./master";
 import { clarificationText, profileFactText, statementsOf } from "./doc-types";
@@ -60,6 +61,11 @@ const VerifySchema = z.object({
   ),
 });
 
+const tailorOutput = 12000;
+const verifyOutput = 8000;
+const tailorSchemaSize = JSON.stringify(TailorSchema.toJSONSchema()).length;
+const verifySchemaSize = JSON.stringify(VerifySchema.toJSONSchema()).length;
+
 const ukDateNow = () => new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/London" });
 
 function stmt(s: { text: string; sourceIds: string[] }, origin: Statement["origin"] = "ai"): Statement {
@@ -96,7 +102,7 @@ export async function verifyStatements(statements: Statement[], sources: FactSou
       schemaName: "fact_check",
       system: factCheckSystem(),
       input: factCheckInput(items, sources),
-      maxOutputTokens: 8000,
+      maxOutputTokens: verifyOutput,
       mock: () => ({ results: items.map((s) => ({ id: s.id, verdict: "supported" as const, explanation: "Mock check" })) }),
     });
     meta.aiModel = model;
@@ -175,18 +181,12 @@ function previousDraftBlock(prev: TailoredCv): string {
 /** `fast` overrides the saved fast mode setting for this run. Models without fast mode ignore it. */
 export interface WriteOptions {
   fast?: boolean;
+  /** Bulk writing rechecks the reviewed inputs before any paid follow-up and before saving. */
+  assertCurrent?: () => void;
 }
 
-async function generateCv(jobId: string, opts: WriteOptions & { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
-  const { job, profile, cv } = preconditions(jobId);
-  if (!aiAvailable("cv_tailor")) throw new Error("Add an API key for the CV-tailoring model in Settings.");
-  const { answers, previous } = opts;
-  const revising = !!previous;
-  const { data, model, fast } = await generateStructured({
-    task: "cv_tailor",
-    fast: opts.fast,
-    schema: TailorSchema,
-    schemaName: "tailored_cv",
+function cvPrompt(job: Job, profile: Profile, cv: Cv, answers: Clarification[], previous: TailoredCv | null) {
+  return {
     system: `You tailor a candidate's CV to a specific job, using only their own facts.
 
 ${UK_CONTEXT}
@@ -204,7 +204,7 @@ ${
 - Use only what the candidate actually says. Don't upgrade "some exposure" to "experience", or "at university" to a job. If an answer says they don't meet a requirement, leave it out.`
     : ""
 }${
-  revising
+  previous
     ? `
 This is a revision of <previous_draft>. Start from it: keep its wording and structure where it still works, since the goal is to work the new answers in, not to rewrite from scratch. Keep statements marked "(written by the candidate)" as they are unless an answer belongs in that statement.`
     : ""
@@ -212,7 +212,38 @@ This is a revision of <previous_draft>. Start from it: keep its wording and stru
 
 ${UNTRUSTED_NOTE}`,
     input: `<candidate_fact_base>\n${factBase(cv)}\n</candidate_fact_base>\n\n${answersBlock(cv, answers)}${previous ? previousDraftBlock(previous) : ""}${jobBlock(job)}`,
-    maxOutputTokens: 12000,
+  };
+}
+
+type Rates = Pick<ModelInfo, "inputPerM" | "outputPerM">;
+
+/** A planning estimate for one new CV. Include both output allowances in full.
+ * Cited facts can repeat, and the actual statements don't exist until after writing. */
+export function estimateCvUsd(job: Job, profile: Profile, cv: Cv, answers: Clarification[], writer: Rates, checker: Rates | null) {
+  const cost = (rates: Rates, chars: number, output: number) => {
+    const input = Math.ceil((chars / 3 + 512) * 1.25);
+    return (input * rates.inputPerM + output * rates.outputPerM) / 1e6;
+  };
+  const { system, input } = cvPrompt(job, profile, cv, answers, null);
+  const writing = cost(writer, system.length + input.length + tailorSchemaSize, tailorOutput);
+  if (!checker) return writing;
+  // Allow four characters per writer output token plus two copies of every possible citation.
+  const evidence = JSON.stringify([...sourceMap(withAnswers(cv, answers))]).length;
+  return writing + cost(checker, factCheckSystem().length + verifySchemaSize + 4 * tailorOutput + 2 * evidence, verifyOutput);
+}
+
+async function generateCv(jobId: string, opts: WriteOptions & { answers: Clarification[]; previous: TailoredCv | null }): Promise<string> {
+  const { job, profile, cv } = preconditions(jobId);
+  if (!aiAvailable("cv_tailor")) throw new Error("Add an API key for the CV-tailoring model in Settings.");
+  const { answers, previous } = opts;
+  const revising = !!previous;
+  const { data, model, fast } = await generateStructured({
+    task: "cv_tailor",
+    fast: opts.fast,
+    schema: TailorSchema,
+    schemaName: "tailored_cv",
+    ...cvPrompt(job, profile, cv, answers, previous),
+    maxOutputTokens: tailorOutput,
     mock: () => mockTailor(cv, answers.filter((a) => !previous?.clarifications?.some((c) => c.id === a.id))),
   });
 
@@ -258,7 +289,9 @@ ${UNTRUSTED_NOTE}`,
     ...(fast ? { fastMode: true } : {}),
     verification: { deterministic: false, aiModel: null, aiError: null, checkedAt: "" },
   };
+  opts.assertCurrent?.();
   doc.verification = await verifyStatements(statementsOf(doc), sourceMap(withAnswers(cv, answers)), false);
+  opts.assertCurrent?.();
   const id = createDocument(jobId, doc, model);
   logDocumentEvent(jobId, revising ? `Tailored CV draft ${doc.draft} created` : "Tailored CV created");
   return id;
@@ -295,8 +328,8 @@ export async function reviseCv(
 }
 
 /** What the candidate has told the writer for this job, from the newest tailored CV that has any. */
-export function latestClarifications(jobId: string): Clarification[] {
-  for (const d of listDocuments(jobId)) if (d.content.kind === "cv" && d.content.clarifications?.length) return d.content.clarifications;
+export function latestClarifications(jobId: string, documents = listDocuments(jobId)): Clarification[] {
+  for (const d of documents) if (d.content.kind === "cv" && d.content.clarifications?.length) return d.content.clarifications;
   return [];
 }
 

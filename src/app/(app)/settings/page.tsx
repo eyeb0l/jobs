@@ -4,22 +4,22 @@ import { changePassphraseAction } from "@/app/actions/auth";
 import { revokeExtensionTokenAction, saveAiAction, setExtensionAutofillAction, saveKeysAction, saveSourcesAction, testKeysAction } from "@/app/actions/settings";
 import { ExtensionConnect } from "@/components/extension-connect";
 import { AutoApplySettings } from "@/components/auto-apply";
+import { AiSpend } from "@/components/ai-spend";
+import { RecentFetches } from "@/components/fetch-status";
 import { ActionForm, PassphraseInput, SubmitButton } from "@/components/forms";
 import { ModelRoute } from "@/components/model-route";
 import { SectionIndex, Tabs } from "@/components/tabs";
 import { Badge, Card, Field, Input, Notice, PageHeader, Section, Textarea } from "@/components/ui";
-import { monthSpendUsd } from "@/lib/ai/client";
-import { DECISION_TASKS, DECISIONS_MODEL, TASKS, type DecisionTask, type Task } from "@/lib/ai/models";
+import { DECISIONS_MODEL, TASKS, type Task } from "@/lib/ai/models";
 import { listApiTokens } from "@/lib/api-tokens";
-import { all } from "@/lib/db";
 import { dataDir, isMockAI, keyFile } from "@/lib/env";
 import { isAnywhere, isNI, ukSearchCities } from "@/lib/places";
 import { TransferableSkills } from "@/components/transferable-skills";
 import { DiscoverySettings } from "@/components/cv-discovery";
 import { cvTerms } from "@/lib/sources/cv-terms";
 import { getCv, getProfile } from "@/lib/profile";
-import { getConfig, secretHint } from "@/lib/settings";
-import { recentRuns, searchKeywords, SOURCE_LABELS } from "@/lib/sources";
+import { getConfig, secretStatus, type SecretName } from "@/lib/settings";
+import { searchKeywords, SOURCE_LABELS } from "@/lib/sources";
 import { MAX_RELOCATION_SEARCHES, boardPlan } from "@/lib/sources/plan";
 import { formatDate, relativeDays } from "@/lib/text";
 import { relocationMode } from "@/lib/types";
@@ -46,22 +46,22 @@ function Toggle({ name, label, defaultChecked, hint }: { name: string; label: Re
   );
 }
 
-function KeyField({ name, label, hint, placeholder }: { name: Parameters<typeof secretHint>[0]; label: string; hint?: React.ReactNode; placeholder?: string }) {
-  const current = secretHint(name);
+function KeyField({ name, label, placeholder }: { name: SecretName; label: string; placeholder?: string }) {
+  const { saved, server } = secretStatus(name);
+  const keyLabel = label.endsWith("key") ? label : `${label} key`;
   return (
     <Field
       label={
         <span className="flex items-center gap-2">
-          {label} {current ? <Badge tone="good">Saved {current}</Badge> : <Badge tone="outline">Not set</Badge>}
+          {label} {saved || server ? <Badge tone="good">{saved ? `Saved ${saved}` : "Server key"}</Badge> : <Badge tone="outline">Not set</Badge>}
         </span>
       }
       htmlFor={name}
-      hint={hint}
     >
-      <Input id={name} name={name} type="password" autoComplete="off" placeholder={current ? "Leave blank to keep the saved key" : placeholder} />
-      {current && (
+      <Input id={name} name={name} type="password" autoComplete="off" placeholder={saved || server ? "Leave blank to keep the current key" : placeholder} />
+      {saved && (
         <label className="flex items-center gap-2 text-[0.82rem] text-muted">
-          <input type="checkbox" name={`clear_${name}`} /> Remove saved key
+          <input type="checkbox" name={`clear_${name}`} /> Remove saved {keyLabel}{server && " and use the server key instead"}
         </label>
       )}
     </Field>
@@ -112,13 +112,6 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const { tab: requested } = await searchParams;
   const tab = requested === "sources" || requested === "extension" || requested === "auto-apply" || requested === "security" ? requested : "ai";
   const c = getConfig();
-  const usage = tab === "ai" ? all<{ task: string; model: string; fast: number; n: number; cost: number; inp: number; out: number }>(
-    `SELECT task, model, fast, COUNT(*) AS n, SUM(cost_usd) AS cost, SUM(input_tokens) AS inp, SUM(output_tokens) AS out
-     FROM ai_usage WHERE created_at >= ? GROUP BY task, model, fast ORDER BY cost DESC`,
-    new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString(),
-  ) : [];
-  const spend = tab === "ai" ? monthSpendUsd() : 0;
-  const runs = tab === "sources" ? recentRuns(6) : [];
   const effectiveKeywords = tab === "sources" ? searchKeywords() : [];
   const profile = getProfile();
   const targets = relocationMode(profile) === "no" ? [] : profile.relocationLocations.filter(place => !isAnywhere(place));
@@ -161,7 +154,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 </ActionForm>
                 <ActionForm action={testKeysAction} className="mt-4 flex flex-col items-start gap-3">
                   <SubmitButton variant="ghost" size="sm" pendingText="Checking…" disabled={isMockAI()}>
-                    {isMockAI() ? "Key testing is off in test mode" : "Test saved keys against the configured models"}
+                    {isMockAI() ? "Key testing is off in test mode" : "Test active keys against the configured models"}
                   </SubmitButton>
                 </ActionForm>
               </Section>
@@ -183,7 +176,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                       <Field label="Min local score to auto-assess" htmlFor="minPrescoreForAI" hint="0–100. Collecting all vacancies uses CV points for screening and assessment.">
                         <Input id="minPrescoreForAI" name="minPrescoreForAI" type="number" required min={0} max={100} step="any" inputMode="decimal" defaultValue={c.ai.minPrescoreForAI} />
                       </Field>
-                      <Field label="Monthly budget (USD)" htmlFor="monthlyBudgetUsd" hint="AI calls stop once reached. Enter 0 for no limit.">
+                      <Field label="Monthly budget (USD)" htmlFor="monthlyBudgetUsd" hint="New calls stop at the limit. Calls in progress can exceed it. Enter 0 for no limit.">
                         <Input id="monthlyBudgetUsd" name="monthlyBudgetUsd" type="number" required min={0} step="any" inputMode="decimal" defaultValue={c.ai.monthlyBudgetUsd} />
                       </Field>
                     </div>
@@ -208,44 +201,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 </ActionForm>
               </Section>
 
-              <Section id="spend" title="Spend this month" description={`Estimated from token usage: $${spend.toFixed(2)}${c.ai.monthlyBudgetUsd ? ` of $${c.ai.monthlyBudgetUsd.toFixed(2)}` : ""}.`} className="border-t border-line">
-                {c.ai.monthlyBudgetUsd > 0 && (
-                  <progress className="mb-4 block h-2.5 w-full accent-[var(--btn)]" aria-label="Budget used this month" value={spend} max={c.ai.monthlyBudgetUsd} />
-                )}
-                {usage.length ? (
-                  <div className="panel overflow-x-auto px-4 py-2">
-                    <table className="w-full text-left text-[0.88rem]" aria-label="AI usage by task and model">
-                      <thead className="text-muted">
-                        <tr className="border-b border-line">
-                          <th className="py-2 pr-4 font-medium">Task</th>
-                          <th className="hidden py-2 pr-4 font-medium sm:table-cell">Model</th>
-                          <th className="py-2 pr-4 text-right font-medium">Calls</th>
-                          <th className="hidden py-2 pr-4 text-right font-medium sm:table-cell">Tokens in / out</th>
-                          <th className="py-2 text-right font-medium">Cost</th>
-                        </tr>
-                      </thead>
-                      <tbody className="tabular-nums">
-                        {usage.map((u) => (
-                          <tr key={u.task + u.model + u.fast} className="border-b border-line">
-                            <td className="py-2 pr-4">{TASKS[u.task as Task]?.label ?? DECISION_TASKS[u.task as DecisionTask]?.label ?? u.task}
-                              {!!u.fast && <Badge tone="accent" className="ml-2">Fast</Badge>}
-                              <span className="mt-1 block text-xs text-muted sm:hidden">{u.model} · {u.inp.toLocaleString("en-GB")} in / {u.out.toLocaleString("en-GB")} out</span>
-                            </td>
-                            <td className="hidden py-2 pr-4 text-ink-2 sm:table-cell">{u.model}</td>
-                            <td className="py-2 pr-4 text-right">{u.n}</td>
-                            <td className="hidden py-2 pr-4 text-right sm:table-cell">
-                              {u.inp.toLocaleString("en-GB")} / {u.out.toLocaleString("en-GB")}
-                            </td>
-                            <td className="py-2 text-right whitespace-nowrap">${u.cost.toFixed(3)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-[0.9rem] text-muted">No AI usage yet this month.</p>
-                )}
-              </Section>
+              <AiSpend budget={c.ai.monthlyBudgetUsd} />
             </>
           )}
 
@@ -343,37 +299,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 </ActionForm>
               </Section>
 
-              <Section id="fetches" title="Recent fetches" className="border-t border-line">
-                {runs.length ? (
-                  <ul className="divide-y divide-line text-[0.88rem]">
-                    {runs.map((run) => (
-                      <li key={run.id} className="py-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-medium">{formatDate(run.started_at, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
-                          <Badge tone={run.status === "ok" ? "good" : run.status === "running" ? "accent" : "bad"}>{run.status}</Badge>
-                          <span className="text-muted">{run.trigger}</span>
-                          {run.summary?.cvDiscovery && <Badge tone="accent">{run.summary.broadDiscovery ? "All vacancies" : "CV discovery"}</Badge>}
-                          {run.summary && <span className="text-muted">· {run.summary.added} added · {run.summary.scored} assessed</span>}
-                        </div>
-                        {run.error && <p className="mt-1 text-bad">{run.error}</p>}
-                        {run.summary && (
-                          <ul className="mt-1.5 flex flex-col gap-0.5 text-[0.8rem] text-muted">
-                            {run.summary.sources.map((s) => (
-                              <li key={s.source}>
-                                <span className="text-ink-2">{SOURCE_LABELS[s.source] ?? s.source}</span>:{" "}
-                                {s.skipped ? `skipped (${s.skipped})` : s.error ? <span className="text-bad">{s.error}</span> : `${s.fetched} found, ${s.added} new, ${s.duplicates} already seen, ${s.outOfArea} outside your area, ${s.irrelevant} not relevant${s.belowMinimum ? `, ${s.belowMinimum} below minimum pay` : ""}${s.closed ? `, ${s.closed} closed` : ""}${s.excluded ? `, ${s.excluded} excluded` : ""}${s.tooOld ? `, ${s.tooOld} too old` : ""}`}
-                                {s.warning && <span className="text-bad"> · {s.warning}</span>}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[0.9rem] text-muted">No fetches yet.</p>
-                )}
-              </Section>
+              <RecentFetches />
             </>
           )}
 
@@ -385,7 +311,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               <Section id="privacy" title="How your data is protected">
                 <ul className="flex list-disc flex-col gap-2 pl-5 text-[0.92rem] text-ink-2">
                   <li>The app listens only on this machine (127.0.0.1) and is published to your tailnet with Tailscale Serve over HTTPS. It is not on the public internet.</li>
-                  <li>Your profile, CV, notes, generated documents, fit assessments and API keys are encrypted with AES-256-GCM before they reach the database.</li>
+                  <li>Your profile, CV, notes, saved searches, generated documents, fit assessments and API keys are encrypted with AES-256-GCM before they reach the database.</li>
                   <li>Database: <code className="text-[0.85em]">{dataDir()}</code> · encryption key: <code className="text-[0.85em]">{keyFile()}</code>. Both are readable only by your user account. Back up the key separately; without it the data can't be decrypted.</li>
                   <li>Your name, email, phone and postcode are never sent to AI providers. Documents get them added locally. OpenAI Responses requests use <code className="text-[0.85em]">store: false</code>.</li>
                   <li>Sign-in sessions last 30 days, and passphrase guessing is throttled.</li>
@@ -409,7 +335,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               </Section>
               <Section id="data" title="Your data" className="border-t border-line">
                 <p className="max-w-[70ch] text-[0.92rem] text-muted">
-                  This JSON export includes your profile, CV text and facts, settings, jobs, documents, applications, preparation and notes.
+                  This JSON export includes your profile, CV text and facts, settings, saved searches, jobs, documents, applications, preparation and notes.
                   It excludes the original upload, passphrase, API keys and browser connection codes.
                 </p>
                 <p className="mt-2 text-sm font-medium text-warn">The download is unencrypted. Store it somewhere private.</p>

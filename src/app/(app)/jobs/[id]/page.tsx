@@ -8,7 +8,6 @@ import {
   assessAction,
   deleteJobAction,
   generateAction,
-  setStatusAction,
   triageAction,
   updateAppDetailsAction,
   updateJobAction,
@@ -16,21 +15,22 @@ import {
 import { FastModeToggle } from "@/components/fast-mode";
 import { ActionForm, DeleteAction, SubmitButton } from "@/components/forms";
 import { ClosingDate, REMOTE_LABEL, RelocationBadges, salaryLabel, statusTone } from "@/components/job-bits";
-import { ApplicationFields } from "@/components/application-fields";
+import { ApplicationDetailsFields, ApplicationForm } from "@/components/application-fields";
 import { AttemptBadge, ReviewAttempt } from "@/components/auto-apply";
 import { DuplicateNotice } from "@/components/duplicates";
-import { directListing } from "@/lib/job-url";
+import { directListing, listingSite } from "@/lib/job-url";
 import { duplicatesOf } from "@/lib/duplicate-review";
-import { currentAttempt } from "@/lib/auto-apply/queue";
+import { currentAttempt, possibleSubmission } from "@/lib/auto-apply/queue";
 import { getConfig } from "@/lib/settings";
 import { isPreparationStage } from "@/lib/preparation";
 import { Preparation } from "@/components/preparation";
 import { submissionRecords, suggestedDocument } from "@/lib/submissions";
 import { JobFields } from "@/components/job-form";
-import { Badge, Card, Field, Input, Notice, ScoreChip, Textarea, buttonClass } from "@/components/ui";
+import { Badge, Card, Notice, ScoreChip, Textarea, buttonClass } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
+import { matchBasis } from "@/lib/matching/assess";
 import { defaultConversation } from "@/lib/application-defaults";
-import { getApplication } from "@/lib/applications";
+import { applicationDetailsRevision, getApplication, statusRevision } from "@/lib/applications";
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
@@ -83,7 +83,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   if (!job) notFound();
   const app = getApplication(id);
   const advert = directListing(job.url);
-  const attempt = advert && currentAttempt(advert.listing);
+  const attempt = possibleSubmission(id, job.url, job.applyUrl) ?? (advert && currentAttempt(advert.listing));
   const docs = listDocuments(id);
   const records = submissionRecords(id);
   const submitted = records.filter(record => record.source !== "none");
@@ -99,7 +99,9 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const { cv_tailor: cvRoute, cover_letter: letterRoute } = getConfig().ai.routes;
   const salary = salaryLabel(job);
   const place = jobPlacer()(job);
-  const relocation = relocationSummary(job, place, getProfile());
+  const profile = getProfile();
+  const relocation = relocationSummary(job, place, profile);
+  const oldAssessment = m && job.matchBasis !== matchBasis(job, profile, cv);
 
   return (
     <div className="pb-16">
@@ -109,7 +111,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
       {existing && <Notice className="mb-6">This job is already in your list. Your existing record is shown below.</Notice>}
       {attempt && (
         <Notice className="mb-5" tone={attempt.state === "unknown" ? "warn" : "neutral"}>
-          <Link href="/settings?tab=auto-apply#activity" className="mr-2 font-medium underline">{advert.site} auto-apply</Link>
+          <Link href="/settings?tab=auto-apply#activity" className="mr-2 font-medium underline">{listingSite(attempt.listing)} auto-apply</Link>
           <AttemptBadge state={attempt.state} listing={attempt.listing} />
           {attempt.reason && <p className="mt-1">{attempt.reason}</p>}
           {attempt.job_id === job.id && (attempt.state === "unknown" || attempt.state === "review") && (
@@ -217,10 +219,15 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                       ? "This is the local estimate from when the job was added. An AI assessment weighs your whole CV against the advert."
                       : "Run an assessment to see how your CV lines up."}
                 </p>
-                {job.matchError && !m && <p className="mt-2 text-[0.88rem] text-bad">Last attempt failed: {job.matchError}</p>}
+                {job.matchError && <p className="mt-2 text-[0.88rem] text-bad">Last attempt failed: {job.matchError}</p>}
               </div>
             </div>
 
+            {oldAssessment && (
+              <Notice tone="warn" className="mt-4">
+                This assessment may be out of date. <a className="font-medium underline" href="#reassess">Re-assess</a> to check the current advert against your latest CV and preferences.
+              </Notice>
+            )}
             {hits.length > 0 && (
               <details className="mt-4 rounded-lg bg-sunken px-4 py-3 text-sm">
                 <summary className="cursor-pointer font-medium">What matches your CV ({hits.length})</summary>
@@ -322,6 +329,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               </div>
             )}
 
+            <div id="reassess" />
             <ActionForm action={assessAction} className="mt-5 flex flex-wrap items-center gap-3">
               <input type="hidden" name="id" value={job.id} />
               <SubmitButton variant={m ? "ghost" : "secondary"} size="sm" pendingText="Assessing…" disabled={!canMatch}>
@@ -449,48 +457,34 @@ export default async function JobPage({ params, searchParams }: { params: Promis
               <h2 className="font-semibold">Application</h2>
               {app && <Badge tone={statusTone(app.status)}>{APPLICATION_STATUSES[app.status]}</Badge>}
             </div>
-            <ActionForm key={job.id} action={setStatusAction} protectEdits refreshFieldsOnSuccess className="mt-4 flex flex-col gap-3">
-              <input type="hidden" name="id" value={job.id} />
-              <ApplicationFields
-                initialStatus={app?.status ?? "applied"} initialConversation={app?.conversation ?? defaultConversation(job.company)}
-                defaultsUsed={app?.submissionDefaultsUsed ?? false} source={job.source}
-                pickers={(["cv", "cover_letter"] as const).map(kind => {
-                  const record = records.find(d => d.kind === kind);
-                  const available = docs.filter(d => d.kind === kind);
-                  const suggested = !record && (kind === "cv" || !job.documentPolicy.letterRefused) && suggestedDocument(available);
-                  return {
-                    kind, recorded: !!record && record.source !== "none", omitted: record?.source === "none",
-                    revision: record?.source === "none" ? "none" : record?.revision ?? "",
-                    suggested: suggested ? `auto|${suggested.id}|${suggested.updatedAt}` : "",
-                    options: available.map(d => ({
-                      value: `${d.id}|${d.updatedAt}`,
-                      label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}${d.status === "final" ? " · final" : ""}` : `Cover letter · ${d.status}`,
-                        formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), d.id.slice(-4)].join(" · "),
-                    })),
-                  };
-                })} />
-              <SubmitButton variant={app ? "secondary" : "primary"} pendingText="Saving…">
-                {app ? "Update status" : "Track this application"}
-              </SubmitButton>
-            </ActionForm>
+            <ApplicationForm key={job.id} jobId={job.id}
+              initialStatus={app?.status} initialConversation={app?.conversation ?? defaultConversation(job.company)}
+              revision={statusRevision(app, { id: job.id, source: job.source, company: job.company, records })}
+              canStart={!app || (app.status === "preparing" && !app.submissionDefaultsUsed && !records.length &&
+                !app.nextAction && !app.nextActionAt && !app.method && app.conversation === defaultConversation(job.company))}
+              defaultsUsed={app?.submissionDefaultsUsed ?? false} source={job.source}
+              pickers={(["cv", "cover_letter"] as const).map(kind => {
+                const record = records.find(d => d.kind === kind);
+                const available = docs.filter(d => d.kind === kind);
+                const suggested = !record && (kind === "cv" || !job.documentPolicy.letterRefused) && suggestedDocument(available);
+                return {
+                  kind, recorded: !!record && record.source !== "none", omitted: record?.source === "none",
+                  suggested: suggested ? `auto|${suggested.id}|${suggested.updatedAt}` : "",
+                  options: available.map(d => ({
+                    value: `${d.id}|${d.updatedAt}`,
+                    label: [d.content.kind === "cv" ? `CV · draft ${d.content.draft ?? 1}${d.status === "final" ? " · final" : ""}` : `Cover letter · ${d.status}`,
+                      formatDate(d.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), d.id.slice(-4)].join(" · "),
+                  })),
+                };
+              })} />
             {isPreparationStage(app?.status) && <a href="#preparation" className="mt-2 inline-flex min-h-10 items-center text-sm text-accent underline">Open preparation briefing</a>}
             {app && (
-              <ActionForm action={updateAppDetailsAction} protectEdits className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
+              <ActionForm key={app.id} action={updateAppDetailsAction} protectEdits refreshFieldsOnSuccess className="mt-5 flex flex-col gap-3 border-t border-line pt-5">
                 <input type="hidden" name="id" value={job.id} />
-                <div className="grid gap-3 grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))]">
-                  <Field label="Applied on" htmlFor="appliedAt">
-                    <Input id="appliedAt" name="appliedAt" type="date" defaultValue={dateInput(app.appliedAt)} />
-                  </Field>
-                  <Field label="Via" htmlFor="method">
-                    <Input id="method" name="method" defaultValue={app.method ?? ""} placeholder="Company site" />
-                  </Field>
-                </div>
-                <Field label="Next step" htmlFor="nextAction">
-                  <Input id="nextAction" name="nextAction" defaultValue={app.nextAction ?? ""} placeholder="Follow up with recruiter" />
-                </Field>
-                <Field label="By" htmlFor="nextActionAt">
-                  <Input id="nextActionAt" name="nextActionAt" type="date" defaultValue={app.nextActionAt ?? ""} />
-                </Field>
+                <ApplicationDetailsFields saved={{
+                  revision: applicationDetailsRevision(app), appliedAt: dateInput(app.appliedAt),
+                  method: app.method ?? "", nextAction: app.nextAction ?? "", nextActionAt: app.nextActionAt ?? "",
+                }} />
                 <SubmitButton variant="ghost" size="sm" pendingText="Saving…">
                   Save
                 </SubmitButton>
@@ -516,7 +510,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
                     <div className="text-[0.76rem] text-faint">{formatDate(e.createdAt, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</div>
                     {e.kind === "note" ? (
                       <p className="mt-0.5 whitespace-pre-wrap text-ink-2">{e.note}</p>
-                    ) : e.kind === "document" ? (
+                    ) : e.kind === "document" || e.kind === "followup" ? (
                       <p className="mt-0.5 text-muted">{e.note}</p>
                     ) : (
                       <p className="mt-0.5 text-muted">

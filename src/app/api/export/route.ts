@@ -5,6 +5,7 @@ import { listDocuments } from "@/lib/documents";
 import { getJob } from "@/lib/jobs";
 import { getCv, getProfile } from "@/lib/profile";
 import { listPreparations } from "@/lib/preparation";
+import { savedSearches } from "@/lib/saved-searches";
 import { submittedDocuments } from "@/lib/submissions";
 import { getConfig } from "@/lib/settings";
 
@@ -21,6 +22,7 @@ export async function GET() {
     cv,
     cvText: rawText,
     config: getConfig(),
+    savedSearches: savedSearches(),
     jobs: ids.map(({ id }) => ({ ...getJob(id), application: getApplication(id), documents: listDocuments(id),
       submittedDocuments: submittedDocuments(id), preparations: listPreparations(id) })),
     applications: listApplications().length,

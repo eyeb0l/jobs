@@ -13,7 +13,7 @@ export default async function BulkPacksPage() {
   return (
     <div className="pb-16">
       <Link href="/jobs" className="mb-3 inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-accent hover:underline"><ArrowLeft size={16} aria-hidden /> Jobs</Link>
-      <PageHeader title="Bulk apply packs" description="Tick jobs in your list and choose “Bulk apply” to have a tailored CV written for each one. Recent packs are kept here." />
+      <PageHeader title="Bulk apply packs" description="Select jobs in your list, then choose “Bulk apply” to review the jobs and reuse or write CVs. Recent packs are kept here." />
       <div className="mt-6">
         {packs.length ? (
           <ul className="panel divide-y divide-line">

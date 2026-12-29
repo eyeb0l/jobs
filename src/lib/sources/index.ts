@@ -2,7 +2,7 @@ import "server-only";
 import { aiAvailable, decisionsAvailable } from "../ai/client";
 import { newId } from "../crypto";
 import { all, get, now, run } from "../db";
-import { broadCandidates, findDuplicate, insertJob, unscoredCandidates, unscreenedCandidates } from "../jobs";
+import { broadCandidates, findDuplicate, insertJob, stillPending, unscoredCandidates, unscreenedCandidates } from "../jobs";
 import { assessLocation } from "../location";
 import { assessMany } from "../matching/assess";
 import { belowSalary } from "../matching/salary";
@@ -15,6 +15,7 @@ import { getConfig, getMeta, getSecret, setMeta } from "../settings";
 import type { NormalisedJob } from "../types";
 import { fetchAshby, fetchGreenhouse, fetchLever } from "./ats";
 import { cvTerms } from "./cv-terms";
+import { SKIP } from "./health";
 import { fetchHscni, fetchJobApplyNI, fetchNics } from "./ni";
 import { boardPlan } from "./plan";
 import { himalayasPages, fetchRemotive } from "./remote";
@@ -52,6 +53,7 @@ export interface SourceSummary {
   error?: string;
   warning?: string;
   skipped?: string;
+  failedBoards?: number;
 }
 
 export interface RunSummary {
@@ -61,9 +63,11 @@ export interface RunSummary {
   screened?: number;
   screenFailed?: number;
   screenErrors?: string[];
+  screenKeyMissing?: boolean;
   scored: number;
   scoreFailed: number;
   scoreErrors: string[];
+  scoreKeyMissing?: boolean;
   keywords: string[];
   cvDiscovery?: boolean;
   broadDiscovery?: boolean;
@@ -118,7 +122,7 @@ async function doFetch(): Promise<RunSummary> {
   const s = config.sources;
   const search = config.search;
   const broad = search.cvDiscovery && search.broadDiscovery;
-  type Batch = { jobs: NormalisedJob[]; duplicates: number; warning?: string };
+  type Batch = { jobs: NormalisedJob[]; duplicates: number; warning?: string; error?: string; failedBoards?: number };
   const tasks: { source: string; run: () => Promise<NormalisedJob[] | Batch>; skip?: string }[] = [];
 
   // One fetch can take several minutes. Re-resolve consent before sending
@@ -136,7 +140,7 @@ async function doFetch(): Promise<RunSummary> {
   if (s.jobapplyni.enabled) {
     tasks.push({
       source: "jobapplyni",
-      skip: !broad && !keywords.length ? "No search keywords" : undefined,
+      skip: !broad && !keywords.length ? SKIP.keywords : undefined,
       run: () => {
         // A cross-post keeps its JobApplyNI URL but uses the Civil Service dedupe key.
         const saved = new Set(all<{ url: string }>(
@@ -156,7 +160,7 @@ async function doFetch(): Promise<RunSummary> {
     const appKey = getSecret("adzuna_app_key");
     tasks.push({
       source: "adzuna",
-      skip: !s.adzuna.appId || !appKey ? "Missing Adzuna app ID/key" : !broad && !keywords.length ? "No search keywords" : undefined,
+      skip: !s.adzuna.appId || !appKey ? SKIP.adzuna : !broad && !keywords.length ? SKIP.keywords : undefined,
       run: () => fetchAdzuna({ appId: s.adzuna.appId, appKey: appKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, broad, allowTerm: termGuard("adzuna") }),
     });
   }
@@ -164,7 +168,7 @@ async function doFetch(): Promise<RunSummary> {
     const apiKey = getSecret("reed_api_key");
     tasks.push({
       source: "reed",
-      skip: !apiKey ? "Missing Reed API key" : !broad && !keywords.length ? "No search keywords" : undefined,
+      skip: !apiKey ? SKIP.reed : !broad && !keywords.length ? SKIP.keywords : undefined,
       run: () => fetchReed({ apiKey: apiKey!, searches, radiusMiles: search.radiusMiles, maxAgeDays: search.maxAgeDays, broad, known: known("reed"), allowTerm: termGuard("reed") }),
     });
   }
@@ -174,17 +178,21 @@ async function doFetch(): Promise<RunSummary> {
     ["ashby", fetchAshby],
   ] as const) {
     const cfg = s[name];
-    if (cfg.enabled && cfg.boards.length) {
+    if (cfg.enabled) {
       tasks.push({
         source: name,
+        skip: cfg.boards.length ? undefined : SKIP.boards,
         run: async () => {
           const results = await Promise.allSettled(cfg.boards.map((b) => fn(b)));
-          const ok = results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-          const failed = results
-            .map((r, i) => (r.status === "rejected" ? `${cfg.boards[i]}: ${String(r.reason?.message ?? r.reason)}` : null))
-            .filter(Boolean);
-          if (failed.length && !ok.length) throw new Error(failed.join("; "));
-          return ok;
+          const jobs = results.flatMap(r => r.status === "fulfilled" ? r.value : []);
+          const failedBoards = results.filter(r => r.status === "rejected").length;
+          if (!failedBoards) return jobs;
+          // A successful board can be empty. Keep its result and any good
+          // vacancies without copying private board names or errors to history.
+          const issue = failedBoards === results.length
+            ? { error: "No company boards could be read." }
+            : { warning: "Some company boards could not be read." };
+          return { jobs, duplicates: 0, failedBoards, ...issue };
         },
       });
     }
@@ -195,7 +203,7 @@ async function doFetch(): Promise<RunSummary> {
     const tooSoon = last && Date.now() - Date.parse(last) < 6 * 3600_000 - 60_000;
     tasks.push({
       source: "remotive",
-      skip: tooSoon ? "Polled within the last 6 hours (Remotive's limit)" : undefined,
+      skip: tooSoon ? SKIP.interval : undefined,
       run: async () => {
         setMeta("remotive_last", now());
         return fetchRemotive();
@@ -203,7 +211,7 @@ async function doFetch(): Promise<RunSummary> {
     });
   }
   if (search.includeRemote && s.himalayas.enabled) {
-    tasks.push({ source: "himalayas", skip: !broad && !keywords.length ? "No search keywords" : undefined, run: () => himalayasPages(broad ? undefined : keywords, termGuard("himalayas")) });
+    tasks.push({ source: "himalayas", skip: !broad && !keywords.length ? SKIP.keywords : undefined, run: () => himalayasPages(broad ? undefined : keywords, termGuard("himalayas")) });
   }
 
   const cutoff = Date.now() - search.maxAgeDays * 86400_000;
@@ -229,6 +237,7 @@ async function doFetch(): Promise<RunSummary> {
       sum.fetched += r.duplicates;
     }
     if ("warning" in r && r.warning) sum.warning = r.warning;
+    if ("failedBoards" in r && r.failedBoards) sum.failedBoards = r.failedBoards;
     if ("error" in r && r.error) sum.error = r.error;
     if ("skipped" in r && r.skipped) sum.skipped = r.skipped;
     for (const job of r.jobs) {
@@ -297,7 +306,7 @@ async function doFetch(): Promise<RunSummary> {
   const eligible = (stage: "screen" | "assess") => (id: string) => {
     const current = getConfig();
     return initial === JSON.stringify([current.search, current.ai]) &&
-      (!broad || broadCandidates(1, stage, screening, id).length > 0);
+      (broad ? broadCandidates(1, stage, screening, id).length > 0 : stillPending(id, stage, true));
   };
   let screen = { screened: 0, failed: 0, errors: [] as string[] };
   if (screening && config.ai.screen.maxPerRun > 0) {
@@ -309,7 +318,9 @@ async function doFetch(): Promise<RunSummary> {
   let scored = 0;
   let scoreFailed = 0;
   let scoreErrors: string[] = [];
-  if (config.ai.autoScore && config.ai.maxAutoScorePerRun > 0 && aiAvailable("job_match")) {
+  const autoScore = config.ai.autoScore && config.ai.maxAutoScorePerRun > 0;
+  const scoring = autoScore && aiAvailable("job_match");
+  if (scoring) {
     const pending = broad ? broadCandidates(config.ai.maxAutoScorePerRun, "assess", screening) : unscoredCandidates(
       config.ai.minPrescoreForAI,
       config.ai.maxAutoScorePerRun,
@@ -328,9 +339,11 @@ async function doFetch(): Promise<RunSummary> {
     screened: screen.screened,
     screenFailed: screen.failed,
     screenErrors: screen.errors,
+    screenKeyMissing: config.ai.screen.enabled && config.ai.screen.maxPerRun > 0 && !screening,
     scored,
     scoreFailed,
     scoreErrors,
+    scoreKeyMissing: autoScore && !scoring,
     // Fetch history is plain JSON. Don't copy CV skills into it.
     keywords: matcher ? [] : keywords,
     cvDiscovery: !!matcher,

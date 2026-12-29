@@ -5,6 +5,13 @@ import type { ApplicationStatus } from "./types";
 /** Client-safe shape of a bulk-apply pack, shared by the page, the status API and the server code. */
 export const MAX_BULK_JOBS = 20;
 
+export type BulkChoice = "new" | "reuse" | "remove";
+
+/** Only the remaining rows that need a new CV contribute to the estimate. */
+export function newCvCost(items: { id: string; usd: number }[], reuse: ReadonlySet<string>) {
+  return items.reduce((sum, item) => reuse.has(item.id) ? sum : sum + item.usd, 0);
+}
+
 export type BulkItemStatus = "queued" | "running" | "ready" | "failed" | "interrupted";
 
 export interface BulkItem {

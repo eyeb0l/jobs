@@ -289,6 +289,10 @@ const MIGRATIONS: (string | ((db: DatabaseSync) => void))[] = [
     db.exec(`CREATE INDEX IF NOT EXISTS jobs_url_identity ON jobs (url_identity);
       CREATE INDEX IF NOT EXISTS jobs_apply_identity ON jobs (apply_identity);`);
   },
+  /* 14: bind queued CVs to the inputs reviewed before launch. */ (db) => {
+    const cols = db.prepare("PRAGMA table_info(bulk_apply_items)").all() as { name: string }[];
+    if (!cols.some(c => c.name === "review_basis")) db.exec("ALTER TABLE bulk_apply_items ADD COLUMN review_basis TEXT");
+  },
 ];
 
 const g = globalThis as unknown as { __jobsDb?: DatabaseSync };

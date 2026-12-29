@@ -5,8 +5,8 @@ import path from "node:path";
 import { createDecipheriv, createHash, randomBytes, randomInt } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
-import { DEFAULT_MODEL, modelInfo, TASKS } from "../src/lib/ai/models";
-import { monthStartUtc } from "../src/lib/text";
+import { DEFAULT_MODEL, ledgerUsd, modelInfo, TASKS } from "../src/lib/ai/models";
+import { monthRangeUtc } from "../src/lib/text";
 import { factCheckInput, sourceMap } from "../src/lib/cv/verify";
 import { factCheckSystem } from "../src/lib/ai/prompts";
 import { candidateCv, groundingCases, semanticCases } from "../tests/fixtures/cv-grounding";
@@ -30,8 +30,8 @@ function readVerifier() {
     const secretName = info.provider === "anthropic" ? "anthropic_api_key" : "openai_api_key";
     const sealedKey = setting.get(`secret:${secretName}`)?.value as string | undefined;
     const budget = ai?.monthlyBudgetUsd ?? 20;
-    const spend = source.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM ai_usage WHERE created_at>=?").get(monthStartUtc())!.cost;
-    return { route, info, secretName, sealedKey, remainingBudget: budget > 0 ? Math.max(0, budget - Number(spend)) : null };
+    const spend = source.prepare("SELECT COALESCE(SUM(cost_usd),0) AS cost FROM ai_usage WHERE created_at>=? AND created_at<?").get(...monthRangeUtc())!.cost;
+    return { route, info, secretName, sealedKey, remainingBudget: budget > 0 ? Math.max(0, budget - ledgerUsd(Number(spend))) : null };
   } finally { source.close(); }
 }
 const { route, info, secretName, sealedKey, remainingBudget } = readVerifier();
@@ -194,7 +194,7 @@ try {
   const usage = all<{ input_tokens: number; output_tokens: number; cost_usd: number }>(
     "SELECT created_at, task, provider, model, input_tokens, output_tokens, fast, cost_usd, ok FROM ai_usage ORDER BY id",
   );
-  // A paid response may fail SDK validation before the client records its usage.
+  // Keep the independent provider totals alongside the app's ledger, including retries.
   const sent: typeof attempts = report.requests.flatMap((r: any) => r.attempts);
   let inputTokens = 0, outputTokens = 0, missingUsage = 0;
   for (const { status, usage } of sent) {

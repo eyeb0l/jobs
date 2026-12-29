@@ -30,15 +30,15 @@ const { sha256 } = await import("../../src/lib/crypto");
 const { all, db, get, run } = await import("../../src/lib/db");
 const { DECISIONS_MODEL, DOCUMENT_GENERATION_TASKS, MODELS, TASKS, fastModeCost, modelInfo, supportsFastMode } = await import("../../src/lib/ai/models");
 type Task = import("../../src/lib/ai/models").Task;
-const { generateStructured } = await import("../../src/lib/ai/client");
-const { ConfigSchema, getConfig, saveConfig, setSecret } = await import("../../src/lib/settings");
+const { generateStructured, monthSpendUsd, monthlyUsage, decide } = await import("../../src/lib/ai/client");
+const { ConfigSchema, getConfig, getSecret, saveConfig, setSecret, secretStatus } = await import("../../src/lib/settings");
 const { saveCv, saveProfile } = await import("../../src/lib/profile");
 const { ProfileSchema } = await import("../../src/lib/types");
 const { insertJob } = await import("../../src/lib/jobs");
 const { getDocument } = await import("../../src/lib/documents");
 const { reviseCv, tailorCv, writeCoverLetter } = await import("../../src/lib/cv/generate");
 const { fastChoice } = await import("../../src/components/fast-mode");
-const { saveAiAction } = await import("../../src/app/actions/settings");
+const { saveAiAction, saveKeysAction } = await import("../../src/app/actions/settings");
 const { generateAction } = await import("../../src/app/actions/jobs");
 const { reviseCvAction, saveDocumentAction } = await import("../../src/app/actions/documents");
 
@@ -304,6 +304,140 @@ test("no call asks for fast mode when it is off, unsupported or not a document t
   }
 });
 
+for (const model of [OPENAI, CLAUDE]) {
+  test(`${model}: invalid answers still count once towards the budget at the served rate`, async t => {
+    route("cv_tailor", model, false);
+    const openai = model === OPENAI;
+    const usage = { input_tokens: 1_000_000, output_tokens: 250_000 };
+    const cost = openai ? 4.5 : 18;
+    const cases = ["complete", "bad json", "wrong schema", "empty", "refusal", "truncated", "no content", "malformed"];
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async (_url: unknown, init?: RequestInit) => {
+      const scenario = cases[calls++];
+      const text = scenario === "bad json" ? 'private reply "' : scenario === "wrong schema" ? '{"ok":"private reply"}' : '{"ok":true}';
+      if (!openai) assert.match(new Headers(init?.headers).get("anthropic-beta")!, /structured-outputs/);
+      return Response.json(openai ? {
+        object: "response", model, service_tier: "priority", usage, status: scenario === "truncated" ? "incomplete" : "completed",
+        output: scenario === "no content" ? undefined : scenario === "malformed" ? [{ type: "message", content: [null] }] : [
+          { type: "message", phase: "commentary", content: [{ type: "output_text", text: "Working…" }] },
+          { type: "message", phase: "final_answer", content: scenario === "refusal" ? [{ type: "refusal" }]
+            : scenario === "empty" ? [] : [{ type: "output_text", text }] },
+        ],
+      } : {
+        model, usage: { ...usage, speed: "fast" },
+        content: scenario === "no content" ? undefined : scenario === "malformed" ? [null] : scenario === "empty" ? [] : [{ type: "text", text }],
+        stop_reason: scenario === "refusal" ? "refusal" : scenario === "truncated" ? "max_tokens" : "end_turn",
+      });
+    });
+    saveConfig(c => { c.ai.monthlyBudgetUsd = cost * cases.length; });
+    for (const scenario of cases) {
+      if (scenario === "complete") assert.deepEqual((await call("cv_tailor")).data, { ok: true });
+      else await assert.rejects(call("cv_tailor"), err => {
+        assert.doesNotMatch(String(err), /private reply/);
+        assert.match(String(err), /invalid|no usable|declined|incomplete|output tokens/);
+        return true;
+      });
+      const rows = all<{ input_tokens: number; output_tokens: number; fast: number; cost_usd: number; ok: number; error: string | null }>(
+        "SELECT input_tokens, output_tokens, fast, cost_usd, ok, error FROM ai_usage ORDER BY id");
+      assert.equal(rows.length, calls, scenario);
+      const { error, ...row } = rows.at(-1)!;
+      assert.doesNotMatch(error ?? "", /private reply/);
+      assert.deepEqual(row, { ...usage, fast: 1, cost_usd: cost, ok: Number(scenario === "complete") }, scenario);
+    }
+    await assert.rejects(call("cv_tailor"), /budget/);
+    assert.equal(calls, cases.length, "budget rejection does not contact the provider");
+    assert.equal(monthSpendUsd(), calls * cost);
+  });
+}
+
+test("a provider error can contain sensitive data and never goes into the ledger or returned message", async t => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ error: { message: "private provider diagnostic" } }, { status: 400 }));
+  await assert.rejects(call("verify"), error => {
+    assert.match(String(error), /OpenAI error 400/);
+    assert.doesNotMatch(String(error), /private provider diagnostic/);
+    return true;
+  });
+  assert.equal(usage().length, 1);
+  assert.doesNotMatch(JSON.stringify(all("SELECT * FROM ai_usage")), /private provider diagnostic/);
+});
+
+test("a Decisions response with missing answers still records the reported cost", async t => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ model: DECISIONS_MODEL.id, usage: { input_tokens: 1_000_000, output_tokens: 10 } }));
+  await assert.rejects(decide({ task: "job_screen", input: "test", questions: [], mock: () => [] }), /answers/);
+  assert.deepEqual(usage().map(row => ({ ...row })), [
+    { task: "job_screen", model: DECISIONS_MODEL.id, fast: 0, cost_usd: 0.1, ok: 0 },
+  ]);
+});
+
+test("the AI budget and task breakdown share the UTC month across a Belfast date change", () => {
+  const july = new Date("2026-08-01T00:30:00+01:00");
+  const last = "2026-07-31T23:59:59.999Z";
+  const reset = "2026-08-01T00:00:00.000Z";
+  const add = (when: string, tokens: number, cost: number, ok: number, fast = 0, provider = "openai") =>
+    run(`INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, cost_usd, ok, fast, error)
+         VALUES (?, 'cv_tailor', ?, ?, ?, ?, ?, ?, 'private diagnostic')`, when, provider, provider === "mock" ? "mock" : OPENAI, tokens, cost, ok, fast);
+  add("2026-06-30T23:59:59.999Z", 10, 10, 1);
+  add("2026-07-01T00:00:00.000Z", 200, 0.25, 1);
+  add(last, 100, 0.5, 0);
+  add(last, 500, 1.5, 1, 1);
+  add(last, 0, 0, 0);
+  add(last, 0, 0, 1, 0, "mock");
+  add(reset, 20, 20, 1);
+  const usage = monthlyUsage(july);
+  assert.equal(usage.reset, reset);
+  assert.equal(monthSpendUsd(july), 2.25);
+  assert.deepEqual(usage.totals, { calls: 5, failed: 2, cost: 2.25, failedCost: 0.5, unmetered: 1 });
+  assert.deepEqual(usage.rows.map(r => [r.fast, r.calls, r.failed, r.inp, r.failedCost]), [[1, 1, 0, 500, 0], [0, 3, 2, 300, 0.5], [0, 1, 0, 0, 0]]);
+  assert.doesNotMatch(JSON.stringify(usage), /private diagnostic/);
+  assert.equal(monthSpendUsd(new Date(reset)), 20);
+  assert.equal(monthlyUsage(new Date("2026-12-31T23:59Z")).reset, "2027-01-01T00:00:00.000Z");
+});
+
+test("fractional token charges at the exact budget block the next request", async () => {
+  saveConfig(c => { c.ai.monthlyBudgetUsd = 0.01; });
+  for (const [task, tokens] of [["verify", 9000], ["cv_tailor", 1000]] as const) {
+    run(`INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, cost_usd, ok)
+         VALUES (?, ?, 'openai', ?, ?, ?, 1)`, new Date().toISOString(), task, OPENAI, tokens, tokens / 1_000_000);
+  }
+  await assert.rejects(call("verify"), /budget/);
+  assert.equal(sent.length, 0);
+  assert.equal(monthSpendUsd(), 0.01);
+  assert.equal(monthlyUsage().totals.cost, 0.01);
+  saveConfig(c => { c.ai.monthlyBudgetUsd = 0.000001; });
+  await assert.rejects(call("verify"), /budget of \$0\.000001 reached/);
+  assert.equal(sent.length, 0);
+});
+
+test("invalid token counters cannot reduce spend or poison the ledger", async t => {
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    status: "incomplete", output: [], usage: { input_tokens: -50_000, output_tokens: "private diagnostic" },
+  }));
+  await assert.rejects(call("verify"), /incomplete/);
+  assert.equal(monthSpendUsd(), 0);
+  assert.deepEqual(monthlyUsage().totals, { calls: 1, failed: 1, cost: 0, failedCost: 0, unmetered: 1 });
+});
+
+test("removing a saved key discloses its server fallback and cannot remove the server key", async t => {
+  const name = "openai_api_key";
+  process.env.OPENAI_API_KEY = "synthetic-server-credential";
+  t.after(() => { delete process.env.OPENAI_API_KEY; });
+  assert.deepEqual(secretStatus(name), { saved: "…-key", server: true });
+  const form = new FormData();
+  form.set("clear_openai_api_key", "on");
+  form.set(name, "replacement");
+  assert.equal((await saveKeysAction(null, form))!.ok, false);
+  assert.equal(getSecret(name), "sk-test-not-a-real-key");
+  form.delete(name);
+  assert.match((await saveKeysAction(null, form))!.message!, /server key/);
+  assert.equal(getSecret(name), process.env.OPENAI_API_KEY);
+  assert.deepEqual(secretStatus(name), { saved: null, server: true });
+  assert.equal((await saveKeysAction(null, form))!.message, "Nothing changed.");
+  delete process.env.OPENAI_API_KEY;
+  assert.deepEqual(secretStatus(name), { saved: null, server: false });
+});
+
 test("a busy Claude fast mode explains the way out and records the failed call", async (t) => {
   route("cv_tailor", CLAUDE, true);
   t.mock.method(globalThis, "fetch", async () =>
@@ -429,4 +563,22 @@ test("the ledger migration keeps existing rows as standard speed and can run twi
   assert.equal(get<{ version: number }>("SELECT version FROM schema_version")!.version, version);
   reopen("UPDATE schema_version SET version = 9;");
   assert.equal(usage().length, 1);
+});
+
+test("usage history covers exactly the previous 12 UTC months and omits diagnostics", async () => {
+  const { usageHistory } = await import("../../src/lib/ai/client");
+  const insert = (when: string, cost: number, tokens: number, ok: number) =>
+    run(`INSERT INTO ai_usage (created_at, task, provider, model, input_tokens, cost_usd, ok, error)
+         VALUES (?, 'cv_tailor', 'openai', 'custom-private', ?, ?, ?, 'private diagnostic')`, when, tokens, cost, ok);
+  insert("2025-06-30T23:59:59.999Z", 8, 50, 1);
+  insert("2025-07-01T00:00:00.000Z", 1, 80, 0);
+  insert("2026-06-30T23:59:59.999Z", 2, 100, 1);
+  insert("2026-06-30T23:59:59.999Z", 0, 0, 0);
+  insert("2026-07-01T00:00:00.000Z", 9, 50, 1);
+  const months = usageHistory(new Date("2026-07-31T23:59:59.999Z"));
+  assert.deepEqual(months.map(m => ({ ...m })), [
+    { month: "2026-06", calls: 2, cost: 2, failed: 1, failedCost: 0, unmetered: 1 },
+    { month: "2025-07", calls: 1, cost: 1, failed: 1, failedCost: 1, unmetered: 0 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(months), /private/);
 });

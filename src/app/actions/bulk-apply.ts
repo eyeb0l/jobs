@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import type { ActionResult } from "@/components/forms";
 import { requireAuth } from "@/lib/auth";
-import { createBulkBatch, markPackApplied, retryBulkBatch, runBulkQueue } from "@/lib/bulk-apply";
+import type { BulkChoice } from "@/lib/bulk-pack";
+import { reviewBulkBatch } from "@/lib/bulk-review";
+import { bulkBlocker, createBulkBatch, markPackApplied, retryBulkBatch, runBulkQueue } from "@/lib/bulk-apply";
 
 /** Start once the response has gone out. Not awaited, so a long batch can't hold up a server shutdown: the next start marks it interrupted. */
 function startQueue() {
@@ -15,12 +17,20 @@ function startQueue() {
 
 const failure = (err: unknown) => ({ ok: false as const, message: err instanceof Error ? err.message : "Something went wrong. Try again." });
 
-export async function startBulkApplyAction(jobIds: string[], reuseExisting: boolean) {
+export async function reviewBulkApplyAction(jobIds: string[]) {
   await requireAuth();
-  if (!Array.isArray(jobIds) || !jobIds.every(id => typeof id === "string")) return { ok: false as const, message: "Invalid selection." };
   try {
-    const id = createBulkBatch(jobIds, reuseExisting === true);
-    startQueue();
+    return { ok: true as const, review: { ...reviewBulkBatch(jobIds), blocker: bulkBlocker() } };
+  } catch (err) {
+    return failure(err);
+  }
+}
+
+export async function startBulkApplyAction(token: string, choices: BulkChoice[]) {
+  await requireAuth();
+  try {
+    const id = createBulkBatch(token, choices);
+    if (choices.includes("new")) startQueue();
     return { ok: true as const, id };
   } catch (err) {
     return failure(err);
@@ -43,7 +53,9 @@ export async function retryBulkApplyAction(_: ActionResult, fd: FormData): Promi
 export async function markBulkAppliedAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   try {
-    markPackApplied(String(fd.get("batch")), String(fd.get("job")), String(fd.get("version")));
+    markPackApplied(String(fd.get("batch")), String(fd.get("job")), {
+      id: String(fd.get("document")), version: String(fd.get("version")),
+    });
   } catch (err) {
     return { ...failure(err), at: Date.now() };
   }

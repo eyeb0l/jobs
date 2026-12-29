@@ -1,7 +1,7 @@
 import { MapPin, Plus, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { fetchNowAction } from "@/app/actions/jobs";
-import { jobHref, withJobList } from "@/lib/job-search";
+import { advertExcerpt, jobHref, withJobList } from "@/lib/job-search";
 import { documentCheck, type Job, type RankedJob } from "@/lib/jobs";
 import { detectsRelocationSupport, needsMove, type JobLocation } from "@/lib/location";
 import { SOURCE_LABELS } from "@/lib/sources";
@@ -52,7 +52,10 @@ export function RelocationBadges({ place, description }: { place: JobLocation; d
 }
 
 /** `bulk` adds a checkbox for bulk apply, or matching space on a recruiter call with no advert. */
-export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobLocation; from: string; bulk?: { hasCv: boolean } }) {
+export function JobRow({ job, place, from, bulk, advertQuery, outdated }: {
+  job: RankedJob; place: JobLocation; from: string; bulk?: boolean; advertQuery?: string; outdated?: boolean;
+}) {
+  const excerpt = advertExcerpt(job.description, advertQuery);
   const { rankShift, cvMatch, deprioritised } = job;
   const salary = salaryLabel(job);
   const score = job.matchScore ?? job.screenScore ?? job.prescore;
@@ -60,7 +63,7 @@ export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobL
   return (
     <li className="group relative grid grid-cols-[auto_1fr_auto] items-start gap-x-3 gap-y-2 p-3 hover:bg-accent-soft/35 has-checked:bg-accent-soft/60 last:rounded-b-[0.8rem] sm:gap-x-4 sm:px-5 sm:py-4">
       <div className="flex items-center gap-3 sm:row-span-2 sm:gap-4">
-        {bulk && (job.hasVacancy ? <SelectJob id={job.id} title={job.title} hasCv={bulk.hasCv} /> : <span className="size-5" aria-hidden />)}
+        {bulk && (job.hasVacancy ? <SelectJob id={job.id} title={job.title} /> : <span className="size-5" aria-hidden />)}
         {cvMatch ? (
           <div title="CV overlap" className="flex size-12 shrink-0 flex-col items-center justify-center rounded-[0.7rem] bg-accent-soft font-semibold leading-tight tabular-nums text-accent">
             <span className="sr-only">CV overlap </span>
@@ -74,6 +77,10 @@ export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobL
           <span className="max-sm:line-clamp-3">{job.title}</span>
         </Link>
         {job.company && <div className="mt-0.5 text-[0.92rem] text-ink-2">{job.company}</div>}
+        {excerpt && <p className="mt-1 break-words text-sm text-muted">
+          <span className="sr-only">Advert excerpt </span>
+          {excerpt.before}<mark className="rounded-sm bg-accent-soft font-medium text-accent">{excerpt.term}</mark>{excerpt.after}
+        </p>}
         {cvMatch && <div className="mt-1 break-words text-sm">
           {deprioritised ? <span className="text-muted">{deprioritised}</span>
             : cvMatch.hits.length ? <span className="font-medium text-accent">{cvMatch.hits.slice(0, 3).map(h => h.semanticEvidence ? `Similar duty · ${h.advert.length > 90 ? h.advert.slice(0, 90) + "…" : h.advert}` : h.transferEvidence ? `Transferable · ${h.term}` : h.term).join(" · ")}
@@ -88,6 +95,8 @@ export function JobRow({ job, place, from, bulk }: { job: RankedJob; place: JobL
         {job.location && <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden />{job.location}</span>}
         {workMode && !job.location?.toLowerCase().includes(workMode.toLowerCase()) && <span>{workMode}</span>}
         {cvMatch && score !== null && <span>{job.matchScore === null ? "Estimated fit" : "Assessed fit"} {Math.round(score)}</span>}
+        {outdated && <Badge tone="warn" title="Open this job to reassess the current advert, CV and preferences">Check previous fit</Badge>}
+        {job.matchError && <Badge tone="warn">Last assessment failed</Badge>}
         {salary && <span className="font-medium text-ink-2">{salary}</span>}
         <RelocationBadges place={place} description={job.description} />
         {job.applicationStatus && <Badge tone={statusTone(job.applicationStatus)}>{APPLICATION_STATUSES[job.applicationStatus as ApplicationStatus]}</Badge>}

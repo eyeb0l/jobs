@@ -70,6 +70,11 @@ export function monthStartUtc(date = new Date()): string {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1)).toISOString();
 }
 
+/** Half-open month used for AI charges, including the evaluator's read-only budget check. */
+export function monthRangeUtc(date = new Date()) {
+  return [monthStartUtc(date), new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)).toISOString()] as const;
+}
+
 export function formatDate(iso: string | null | undefined, opts: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" }): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -86,9 +91,9 @@ export function ukDate(date: Date = new Date()): string {
   return londonDay.format(date);
 }
 
-/** Midnight on the displayed day can be 23:00 UTC the previous night during British Summer Time. */
-export function ukDayStart(date: Date = new Date()): string {
-  const day = ukDate(date);
+/** Move by calendar days first. A UK day can last 23 or 25 hours at a clock change. */
+export function ukDayStart(date: Date = new Date(), offset = 0): string {
+  const day = new Date(Date.parse(ukDate(date)) + offset * 86400_000).toISOString().slice(0, 10);
   const midnight = new Date(day);
   const earlier = new Date(midnight.getTime() - 3_600_000);
   return (ukDate(earlier) === day ? earlier : midnight).toISOString();
@@ -99,6 +104,11 @@ export function dateInput(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : ukDate(date);
+}
+
+export function deadlinePassed(iso: string | null | undefined, today = ukDate()): boolean {
+  const day = dateInput(iso);
+  return !!day && day < today;
 }
 
 export function validDateInput(day: string): boolean {

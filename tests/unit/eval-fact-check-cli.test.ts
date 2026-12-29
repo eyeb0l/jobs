@@ -6,7 +6,7 @@ import { after, beforeEach, test } from "node:test";
 import { promisify } from "node:util";
 import { isolatedData } from "../fixtures/unit";
 import { DEFAULT_MODEL, modelInfo, TASKS } from "../../src/lib/ai/models";
-import { monthStartUtc } from "../../src/lib/text";
+import { monthRangeUtc, monthStartUtc } from "../../src/lib/text";
 
 const dir = isolatedData("jobs-eval-checker-");
 const source = join(dir, "settings");
@@ -60,8 +60,9 @@ function report(out: string) {
 
 test("free preflight reads one route, honours older settings and counts only this UTC month's spend", () => {
   assert.equal(monthStartUtc(new Date("2026-02-01T00:30:00+01:00")), "2026-01-01T00:00:00.000Z");
-  for (const start of [monthStartUtc(), new Date(Date.parse(monthStartUtc()) - 1).toISOString()]) {
-    run("INSERT INTO ai_usage (created_at, task, provider, model, cost_usd, ok) VALUES (?, 'verify', 'openai', ?, 3, 1)", start, DEFAULT_MODEL);
+  const [start, reset] = monthRangeUtc();
+  for (const time of [start, new Date(Date.parse(start) - 1).toISOString(), reset]) {
+    run("INSERT INTO ai_usage (created_at, task, provider, model, cost_usd, ok) VALUES (?, 'verify', 'openai', ?, 3, 1)", time, DEFAULT_MODEL);
   }
   const preflight = () => {
     const { status, stderr, out, stdout } = evaluate("free", false);
@@ -148,7 +149,7 @@ test("only unambiguous, valid verdicts for issued IDs enter incomplete accuracy 
   assert.equal(requests[0].rows[1].actual, null);
 });
 
-test("a truncated Claude answer retains its provider usage even when SDK parsing fails", () => {
+test("a truncated Claude answer is charged once and agrees with the provider usage", () => {
   config({ model: "claude-haiku-5-5", effort: "medium" });
   setSecret("anthropic_api_key", "synthetic-anthropic-credential");
   const { out, status } = evaluate("truncated");
@@ -158,6 +159,7 @@ test("a truncated Claude answer retains its provider usage even when SDK parsing
   assert.equal(totals.judgements, 0);
   assert.deepEqual([totals.inputTokens, totals.outputTokens], [3500, 8000]);
   assert.equal(totals.costUsdAtStandardRates, 0.00435);
+  assert.equal(totals.costUsdAsRecorded, totals.costUsdAtStandardRates);
 });
 
 test("a valid reply with unknown usage is identified in the totals", () => {

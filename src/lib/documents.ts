@@ -57,24 +57,18 @@ export function getDocument(id: string): DocumentRecord | null {
   return r ? toDoc(r) : null;
 }
 
-/** Atomically reject a save from an editor that opened an older version. */
+/** Reject stale editors and advance the revision even if two saves share a millisecond. */
 export function updateDocument(id: string, content: DocContent, status?: "draft" | "final", expected?: string) {
   return get<{ updated_at: string }>(
-    `UPDATE documents SET content = ?, status = COALESCE(?, status), updated_at = ?
+    `UPDATE documents SET content = ?, status = COALESCE(?, status),
+       updated_at = MAX(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds'))
      WHERE id = ? AND (? IS NULL OR updated_at = ?) RETURNING updated_at`,
     sealJSON(content, `doc:${id}`), status ?? null, now(), id, expected ?? null, expected ?? null,
   )?.updated_at;
 }
 
 export function listDocuments(jobId: string): DocumentRecord[] {
-  return all<DocRow>("SELECT * FROM documents WHERE job_id = ? ORDER BY created_at DESC", jobId).map(toDoc);
-}
-
-/** Which of these jobs already have a tailored CV. */
-export function jobsWithCv(jobIds: string[]): Set<string> {
-  return new Set(all<{ job_id: string }>(
-    "SELECT DISTINCT job_id FROM documents WHERE kind = 'cv' AND job_id IN (SELECT value FROM json_each(?))", JSON.stringify(jobIds),
-  ).map((r) => r.job_id));
+  return all<DocRow>("SELECT * FROM documents WHERE job_id = ? ORDER BY created_at DESC, rowid DESC", jobId).map(toDoc);
 }
 
 export function deleteDocument(id: string) {

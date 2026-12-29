@@ -19,6 +19,10 @@ export interface FastMode {
   beta?: string;
 }
 
+/** Suppress floating-point drift at a budget boundary. Even the cheapest
+ * token we price costs 100 times this precision. */
+export const ledgerUsd = (amount: number) => Number(amount.toFixed(9));
+
 // Prices checked 2026-11-01: OpenAI model page for gpt-6.1-terra; Anthropic pricing for Claude.
 // Fast mode support and prices checked 2026-12-24: OpenAI pricing page; Anthropic fast mode guide.
 export const MODELS: ModelInfo[] = [

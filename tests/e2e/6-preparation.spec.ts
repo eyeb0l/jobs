@@ -76,6 +76,7 @@ test("conversation preparation: screening, interview and unsolicited agency call
   await olderTab.getByLabel("Status", { exact: true }).selectOption("screening");
   await olderTab.getByRole("button", { name: "Track this application" }).click();
   await expect(olderTab.getByLabel("Conversation with")).toHaveValue("employer");
+  await expect(olderTab.locator("#application-settings").getByRole("alert")).toContainText("This application changed elsewhere");
   await olderTab.close();
 
   await page.getByLabel("New note").fill("The hiring manager asked to discuss reporting deadlines.");
@@ -181,6 +182,7 @@ test("application defaults: a second save preserves the stage and clearing the d
   await page.getByRole("button", { name: "Save status for Payroll coordinator", exact: true }).click();
   await expect(page.getByRole("region", { name: /^Applied \d+$/ }).getByRole("link", { name: "Payroll coordinator" })).toBeVisible();
   await page.goto(jobUrl);
+  await expect(page.getByLabel("Applied on")).toHaveValue("");
   await page.getByText("Submitted documents", { exact: true }).click();
   await expect(cv.locator("option:checked")).toHaveText("No copy recorded");
 });

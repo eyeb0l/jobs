@@ -117,6 +117,7 @@ function Actions({ batch, item, from }: { batch: string; item: BulkItem; from: s
         <ActionForm action={markBulkAppliedAction} className="contents">
           <input type="hidden" name="batch" value={batch} />
           <input type="hidden" name="job" value={item.jobId} />
+          <input type="hidden" name="document" value={doc.id} />
           <input type="hidden" name="version" value={doc.version} />
           <SubmitButton variant="secondary" size="sm" pendingText="Saving…" aria-label={`Mark as applied: ${title}`}>
             <Check size={14} aria-hidden /> Mark as applied

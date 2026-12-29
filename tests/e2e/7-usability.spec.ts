@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { expect, login, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(command: "pages" | "editor" | "clean") {
+function fixture(command: "pages" | "editor" | "deadlines" | "comparison" | "calls" | "clean") {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/browsing.ts", command], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
-  return JSON.parse(output.toString()) as { id?: string };
+  return JSON.parse(output.toString()) as { id?: string; calls?: number };
 }
 
 async function fits(page: Page) {
@@ -330,6 +331,7 @@ test("a clipped advert stays on hold until corrected, then links to conflicting 
   await confirm.check();
   await save.click();
   await expect(confirm).toHaveCount(0);
+  await expect(page.getByText(/This assessment may be out of date/)).toBeVisible();
   await expect(page.getByText(/conflicting cover letter instructions.*Auto-apply will skip this job/)).toBeVisible();
   await page.getByRole("link", { name: "See instruction 2" }).click();
   await expect(page.locator("#instruction-1")).toBeInViewport();
@@ -337,7 +339,283 @@ test("a clipped advert stays on hold until corrected, then links to conflicting 
   await fits(page);
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await shot(page, "advert-conflict", info.project.name);
+  await page.getByRole("link", { name: "Re-assess", exact: true }).click();
+  await page.getByRole("button", { name: "Re-assess", exact: true }).click();
+  await expect(page.getByText(/This assessment may be out of date/)).toHaveCount(0);
+  await expect(page.getByText("Assessment updated.")).toBeVisible();
   await page.getByRole("button", { name: "Delete job and its documents" }).click();
   await page.getByRole("button", { name: "Delete permanently" }).click();
   await expect(page).toHaveURL(/\/jobs(?:\?|$)/);
+});
+
+test("closing soon and saved searches: filter, revisit, edit and remove without changing job sources", async ({ page, request }, info) => {
+  fixture("deadlines");
+  try {
+    expect((await request.get("/api/deadlines")).status()).toBe(401);
+    await login(page);
+    const deadlines = page.locator("section").filter({ has: page.getByRole("heading", { name: "Closing soon" }) });
+    await expect(deadlines.getByRole("link", { name: /Ledger clerk/ })).toContainText("Closes today");
+    await expect(deadlines.getByRole("link", { name: /Finance assistant/ })).toContainText("Closes tomorrow");
+    await expect(deadlines).not.toContainText(/Payroll officer|Contract analyst|Grants officer|Audit associate/);
+    const screens = async (name: string) => {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 960 });
+        await fits(page);
+        const section = name === "overview" ? deadlines
+          : page.locator("details[open]").filter({ has: page.locator("summary").filter({ hasText: name === "filters" ? "More filters" : "Saved searches" }) });
+        await section.evaluate(el => el.scrollIntoView({ behavior: "instant", block: "center" }));
+        await page.screenshot({ path: info.outputPath(`search-${name}-${width}.png`), caret: "initial" });
+      }
+    };
+    await deadlines.locator("summary").click();
+    const response = await page.request.get("/api/deadlines");
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    expect(response.headers()["content-type"]).toContain("text/calendar");
+    const started = page.waitForEvent("download");
+    await deadlines.getByRole("link", { name: "Download deadlines (.ics)" }).click();
+    const file = await started;
+    expect(file.suggestedFilename()).toBe("jobs-deadlines.ics");
+    const calendar = readFileSync(await file.path(), "utf8");
+    expect(calendar.match(/BEGIN:VEVENT/g)).toHaveLength(2);
+    expect(calendar).toContain("Closes · Ledger clerk · Studio");
+    expect(calendar).toContain("Closes · Finance assistant · Studio");
+    expect(calendar).not.toMatch(/Blueglass|Payroll officer|Contract analyst|Grants officer|Audit associate|https?:/);
+    await screens("overview");
+    await deadlines.getByRole("link", { name: "All deadlines" }).click();
+    const search = page.getByLabel("Search jobs", { exact: true });
+    await expect(search).toBeVisible();
+    const data = async () => (await page.request.get("/api/export")).json();
+    const before = await data();
+    const more = page.locator("summary").filter({ hasText: "More filters" });
+    const saved = page.locator("summary").filter({ hasText: "Saved searches" });
+    await more.click();
+    await expect(page.getByLabel("Closing date", { exact: true })).toHaveValue("week");
+    await expect(page.getByLabel("Application tracking")).toHaveValue("shortlist");
+    await expect(page.getByLabel("Sort", { exact: true })).toHaveValue("closing");
+    await search.fill("Blueglass");
+    await page.getByLabel("Search advert text too").check();
+    await page.getByLabel("Date added").selectOption("today");
+    await page.getByLabel("Fit assessment", { exact: true }).selectOption("unassessed");
+    await screens("filters");
+    await page.getByRole("button", { name: "Update results" }).click();
+    await expect(page.getByText("2 jobs", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Ledger clerk|Finance assistant/ })).toHaveText(["Ledger clerk", "Finance assistant"]);
+    await expect(page.locator("main mark")).toHaveText(["Blueglass", "Blueglass"]);
+    await saved.click();
+    await page.getByLabel("Search name").fill("Accounts closing this week");
+    await page.getByRole("button", { name: "Save search", exact: true }).click();
+    const preset = page.getByRole("link", { name: /^Accounts closing this week/ });
+    await expect(preset).toBeVisible();
+    await expect(preset).toHaveAttribute("aria-current", "page");
+    const stored = await data();
+    expect(stored.config).toEqual(before.config);
+    expect(stored.savedSearches).toHaveLength(before.savedSearches.length + 1);
+    await page.goto("/jobs");
+    await saved.click();
+    await page.getByRole("button", { name: "Check matches" }).click();
+    await expect(page.getByText("2 matches", { exact: true })).toBeVisible();
+    const added = page.getByRole("link", { name: "2 added today for Accounts closing this week" });
+    await expect(added).toBeVisible();
+    await screens("saved");
+    await added.click();
+    await expect(page.getByText("2 jobs", { exact: true })).toBeVisible();
+    await saved.click();
+    await expect(preset).toHaveAttribute("aria-current", "page");
+    await page.goto("/jobs");
+    await saved.click();
+    await preset.click();
+    await expect(search).toHaveValue("Blueglass");
+    await expect(page.getByText("2 jobs", { exact: true })).toBeVisible();
+    const filteredUrl = page.url();
+    await page.getByRole("link", { name: "Ledger clerk", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+    await expect(page).toHaveURL(filteredUrl);
+    await more.click();
+    await page.getByLabel("Closing date", { exact: true }).selectOption("past");
+    await page.getByRole("button", { name: "Update results" }).click();
+    await expect(page.getByRole("link", { name: "Contract analyst", exact: true })).toBeVisible();
+    await expect(page.getByText("1 job", { exact: true })).toBeVisible();
+    await saved.click();
+    const oldUrl = await preset.getAttribute("href");
+    const older = await page.context().newPage();
+    await older.goto(page.url());
+    await older.locator("summary").filter({ hasText: "Saved searches" }).click();
+    await older.getByRole("button", { name: "Edit saved search Accounts closing this week" }).click();
+    await older.getByRole("textbox", { name: "Saved search name", exact: true }).fill("Older edit");
+    const edit = page.getByRole("button", { name: "Edit saved search Accounts closing this week" });
+    await edit.click();
+    const name = page.getByRole("textbox", { name: "Saved search name", exact: true });
+    await name.fill("Discard me");
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await expect(preset).toBeVisible();
+    await edit.click();
+    await name.fill("Saved accounts");
+    const replace = page.getByRole("checkbox", { name: /Replace with the filters/ });
+    await expect(replace).not.toBeChecked();
+    await screens("edit");
+    await page.getByRole("button", { name: "Update search" }).click();
+    const renamed = page.getByRole("link", { name: /^Saved accounts/ });
+    await expect(renamed).toHaveAttribute("href", oldUrl!);
+    await page.getByRole("button", { name: "Edit saved search Saved accounts" }).click();
+    await replace.check();
+    await page.getByRole("button", { name: "Update search" }).click();
+    await expect(renamed).toHaveAttribute("aria-current", "page");
+    await expect(renamed).toHaveAttribute("href", /closing=past/);
+    await older.getByRole("button", { name: "Update search" }).click();
+    await expect(older.getByRole("main").getByRole("alert")).toContainText("This saved search changed");
+    await expect(older.getByRole("textbox", { name: "Saved search name", exact: true })).toHaveValue("Older edit");
+    await older.reload();
+    await older.locator("summary").filter({ hasText: "Saved searches" }).click();
+    await expect(older.getByRole("link", { name: /^Saved accounts/ })).toHaveAttribute("href", /closing=past/);
+    await expect(older.getByRole("link", { name: /^Older edit/ })).toHaveCount(0);
+    await older.close();
+    const updated = await data();
+    expect(updated.config).toEqual(before.config);
+    expect(updated.savedSearches).toHaveLength(before.savedSearches.length + 1);
+    const remove = page.getByRole("button", { name: "Remove saved search Saved accounts" });
+    page.once("dialog", d => d.dismiss());
+    await remove.click();
+    await expect(renamed).toBeVisible();
+    page.once("dialog", d => d.accept());
+    await remove.click();
+    await expect(remove).toHaveCount(0);
+    const after = await data();
+    expect(after.savedSearches).toEqual(before.savedSearches);
+    expect(after.jobs).toHaveLength(before.jobs.length);
+    await expect(page.getByRole("link", { name: "Contract analyst", exact: true })).toBeVisible();
+  } finally {
+    fixture("clean");
+  }
+});
+
+test("bulk assessments: review the filtered page for free and assess only confirmed jobs", async ({ page }, info) => {
+  fixture("deadlines");
+  try {
+    await login(page);
+    await page.goto("/jobs?view=saved&closing=week&tracking=shortlist&sort=closing&q=Blueglass&advert=1");
+    const scored = async () => {
+      const data = await (await page.request.get("/api/export")).json();
+      return data.jobs.filter((j: { source: string; matchScore: number | null }) =>
+        j.source === "browsing-fixture" && j.matchScore !== null).map((j: { title: string }) => j.title);
+    };
+    await page.locator("summary").filter({ hasText: "Assess in bulk" }).click();
+    const preview = page.getByRole("button", { name: "Review this page (2)" });
+    await expect(page.getByRole("button", { name: /Review across all lists/ })).toBeVisible();
+    await preview.click();
+    const review = page.getByRole("group", { name: "Jobs on this page" });
+    await expect(review.getByText(/Estimated cost US/)).toContainText("$0.0000");
+    await expect(review).not.toContainText(/Contract analyst|Audit associate|Payroll officer|Grants officer/);
+    await expect(review.getByRole("button", { name: "Assess 2 jobs" })).toBeDisabled();
+    await review.getByRole("button", { name: "Clear selection" }).click();
+    const consent = review.getByLabel(/I confirm the selected jobs/);
+    await expect(consent).toBeDisabled();
+    await review.getByRole("button", { name: "Select all" }).click();
+    await consent.check();
+    await review.getByLabel(/Assess Finance assistant/).uncheck();
+    await expect(consent).not.toBeChecked();
+    await expect(review.getByLabel(/Assess Ledger clerk/)).toBeChecked();
+    const assess = review.getByRole("button", { name: "Assess 1 job" });
+    await expect(assess).toBeDisabled();
+    await consent.check();
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await fits(page);
+      await review.evaluate(el => el.scrollIntoView({ block: "center" }));
+      await receivesTap(assess);
+      await page.screenshot({ path: info.outputPath(`assessment-review-${width}.png`), caret: "initial" });
+    }
+    expect(await scored()).toEqual([]);
+    await assess.click();
+    await expect(page.getByText("1 assessed.", { exact: true })).toBeVisible();
+    expect(await scored()).toEqual(["Ledger clerk"]);
+    await page.getByRole("button", { name: "Review this page (1)" }).click();
+    await expect(review.getByLabel(/Assess Finance assistant/)).toBeChecked();
+    await expect(consent).not.toBeChecked();
+    await review.getByRole("button", { name: "Cancel" }).click();
+    expect(await scored()).toEqual(["Ledger clerk"]);
+  } finally {
+    fixture("clean");
+  }
+});
+
+test("compare jobs: use the existing selection, switch columns on a phone and return without spending", async ({ page }, info) => {
+  fixture("comparison");
+  const calls = fixture("calls").calls;
+  try {
+    await login(page);
+    await page.goto("/jobs?view=saved&q=Blueglass&advert=1&sort=closing");
+    const from = page.url();
+    const select = (title: string) => page.getByRole("checkbox", { name: `Select ${title}`, exact: true });
+    const compare = page.getByRole("link", { name: "Compare jobs" });
+    const names = ["Finance assistant", "Ledger clerk", "Grants officer", "Payroll officer"];
+    await select(names[0]).check();
+    await expect(compare).toHaveCount(0);
+    for (const name of names.slice(1)) await select(name).check();
+    await select("Audit associate").check();
+    await expect(compare).toHaveCount(0);
+    await select("Audit associate").uncheck();
+    await expect(compare).toBeInViewport();
+    await compare.click();
+    const area = page.getByRole("region", { name: "Job comparison" });
+    const titles = area.getByRole("link");
+    await expect(titles).toHaveText(names);
+    await expect(area).toContainText("£28,000");
+    await expect(area).toContainText("Power BI");
+    await expect(area.getByText(/Mock assessment:/)).toHaveCount(1);
+    await expect(area.getByText("Assessment may be out of date")).toHaveCount(1);
+    await expect(area.getByText("No essential gaps flagged")).toHaveCount(1);
+    await expect(area).toContainText("Permanent");
+    await expect(area).toContainText("Cover letter or statement requested");
+    await expect(area).toContainText("Preparing");
+    await expect(area).toContainText("Applied");
+    await expect(area).toContainText("Closes tomorrow");
+    await expect(area).toContainText("No date recorded");
+    await fits(page);
+    await shot(page, "compare-desktop", info.project.name);
+    const url = page.url();
+    await titles.first().click();
+    await page.getByRole("main").getByRole("link", { name: "Compare jobs" }).click();
+    await expect(page).toHaveURL(url);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+    await expect(titles).toHaveText(names.slice(0, 2));
+    const left = area.getByLabel("Left job");
+    const right = area.getByLabel("Right job");
+    await left.selectOption("1");
+    await expect(titles).toHaveText([names[1], names[0]]);
+    await right.selectOption("2");
+    await expect(titles).toHaveText([names[1], names[2]]);
+    await expect(area.getByText("Cover letter or statement requested", { exact: true })).toBeVisible();
+    await fits(page);
+    await page.screenshot({ path: info.outputPath("compare-390.png"), caret: "initial" });
+    await page.setViewportSize({ width: 320, height: 720 });
+    await fits(page);
+    await area.getByText("Requirements to check").scrollIntoViewIfNeeded();
+    await expect(titles.first()).toBeInViewport();
+    await page.getByRole("link", { name: "Back to results" }).click();
+    await expect(page).toHaveURL(from);
+    for (const name of names) await expect(select(name)).toBeChecked();
+    await fits(page);
+    await expect(compare).toBeInViewport();
+    await page.screenshot({ path: info.outputPath("comparison-selection-320.png"), caret: "initial" });
+    await page.getByRole("button", { name: "Clear selection" }).click();
+    await expect(compare).toHaveCount(0);
+    // A bookmarked comparison must handle expired links without substituting different jobs.
+    const missing = new URL(url);
+    const ids = missing.searchParams.getAll("job");
+    missing.searchParams.delete("job");
+    for (const id of [ids[0], ids[1], "removed-job"]) missing.searchParams.append("job", id);
+    await page.goto(missing.href);
+    await expect(page.getByText("One or more selected vacancies are no longer available.")).toBeVisible();
+    await expect(titles).toHaveText(names.slice(0, 2));
+    missing.searchParams.delete("job", ids[1]);
+    await page.goto(missing.href);
+    await expect(page.getByText("Choose jobs to compare", { exact: true })).toBeVisible();
+    await expect(area).toHaveCount(0);
+    await page.getByRole("link", { name: "Back to results" }).click();
+    await expect(page).toHaveURL(from);
+    expect(fixture("calls").calls).toBe(calls);
+  } finally {
+    fixture("clean");
+  }
 });

@@ -1,23 +1,30 @@
-import { Plus, Search, X } from "lucide-react";
+import { ChevronDown, Plus, Search, SlidersHorizontal, X } from "lucide-react";
 import Form from "next/form";
 import Link from "next/link";
-import { assessBatchAction } from "@/app/actions/jobs";
+import { BatchAssessment } from "@/components/batch-assessment";
 import { AdaptiveSummary } from "@/components/adaptive-evidence";
 import { BulkBar, SelectPage } from "@/components/bulk-select";
-import { ActionForm, SubmitButton } from "@/components/forms";
+import { SubmitButton } from "@/components/forms";
+import { FetchStatus } from "@/components/fetch-status";
 import { JobActions, JobRow } from "@/components/job-bits";
 import { Pages } from "@/components/pages";
+import { SavedSearches } from "@/components/saved-searches";
 import { Tabs } from "@/components/tabs";
 import { TriageList } from "@/components/triage";
 import { EmptyState, Input, LinkButton, PageHeader, Select } from "@/components/ui";
 import { aiAvailable } from "@/lib/ai/client";
 import { requireAuth } from "@/lib/auth";
 import { bulkBlocker } from "@/lib/bulk-apply";
-import { jobsWithCv } from "@/lib/documents";
+import { MAX_BULK_JOBS } from "@/lib/bulk-pack";
 import { duplicateGroups } from "@/lib/duplicate-review";
-import { JOBS_PER_PAGE, VIEW_LABELS, jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams } from "@/lib/job-search";
+import {
+  ADDED, ASSESSMENTS, DEADLINES, JOBS_PER_PAGE, MAX_COMPARISON, SORT_LABELS, TRACKING, VIEW_LABELS,
+  jobSearch, jobsHref, searchFilter, withJobList, type JobSearch, type SearchParams,
+} from "@/lib/job-search";
 import { LOCATION_FILTERS, countJobs, jobCounts, jobPlacer, listJobs } from "@/lib/jobs";
 import { adaptiveEvidence } from "@/lib/matching/adaptive";
+import { outdatedAssessments } from "@/lib/matching/assess";
+import { assessmentLimit, canBatchAssess } from "@/lib/matching/assessment-batch";
 import { discoveryMatcher } from "@/lib/matching/transfer";
 import { getCv, getProfile } from "@/lib/profile";
 import { getConfig } from "@/lib/settings";
@@ -27,41 +34,85 @@ import { relocationMode } from "@/lib/types";
 
 export const metadata = { title: "Jobs" };
 
+function MoreFilters({ search }: { search: JobSearch }) {
+  const { added, closing, assessment, tracking, inAdvert } = search;
+  const active = [
+    closing && DEADLINES[closing], added && ADDED[added], tracking && TRACKING[tracking],
+    assessment && ASSESSMENTS[assessment], inAdvert && "Include advert text",
+  ].filter(Boolean);
+  return (
+    <details className="group min-w-0 open:basis-full">
+      <summary className="flex min-h-10 w-fit flex-wrap items-center gap-x-2 py-2 text-sm font-medium text-accent hover:underline">
+        <span className="inline-flex items-center gap-1.5">
+          <SlidersHorizontal size={15} aria-hidden /> More filters
+          <ChevronDown size={15} className="group-open:rotate-180" aria-hidden />
+        </span>
+        {active.length > 0 && <span className="font-normal text-ink-2 group-open:hidden">{active.join(" · ")}</span>}
+      </summary>
+      <div className="panel mb-2 grid grid-cols-1 items-center gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Select name="closing" defaultValue={closing ?? ""} aria-label="Closing date">
+          <option value="">Any closing date</option>
+          {Object.entries(DEADLINES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+        <Select name="added" defaultValue={added ?? ""} aria-label="Date added">
+          <option value="">Added any time</option>
+          {Object.entries(ADDED).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+        <Select name="tracking" defaultValue={tracking ?? ""} aria-label="Application tracking">
+          <option value="">Any tracking status</option>
+          {Object.entries(TRACKING).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+        <Select name="assessment" defaultValue={assessment ?? ""} aria-label="Fit assessment">
+          <option value="">Any assessment</option>
+          {Object.entries(ASSESSMENTS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+        <label className="flex min-h-9 items-center gap-2 text-sm sm:col-span-full">
+          <input type="checkbox" name="advert" value="1" defaultChecked={inAdvert} /> Search advert text too
+        </label>
+        <SubmitButton className="sm:hidden">Update results</SubmitButton>
+      </div>
+    </details>
+  );
+}
+
 function Filters({ search }: { search: JobSearch }) {
   const { view, q, location, minScore, source, sort } = search;
   const scores = [50, 70, 85];
   if (minScore && !scores.includes(minScore)) scores.push(minScore);
   return (
-    <Form key={jobsHref(search)} role="search" action="/jobs" className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1fr_1fr_auto] lg:grid-cols-[1fr_10.5rem_11rem_7.5rem_9rem_auto]">
-      <input type="hidden" name="view" value={view} />
-      <div className="relative col-span-full lg:col-span-1">
-        <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
-        <Input type="search" name="q" defaultValue={q} maxLength={200} placeholder="Title, company or location" aria-label="Search jobs" className="pl-10" />
-      </div>
-      <Select name="location" defaultValue={location ?? ""} aria-label="Location">
-        <option value="">All locations</option>
-        {Object.entries(LOCATION_FILTERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </Select>
-      <Select name="source" defaultValue={source} aria-label="Source">
-        <option value="">All sources</option>
-        {source && !Object.hasOwn(SOURCE_LABELS, source) && <option value={source}>{source}</option>}
-        {Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-      </Select>
-      {/* On a phone these three share a row, so the results stay in view above the navigation bar. */}
-      <div className="col-span-full grid grid-cols-[6rem_1fr_auto] gap-2 md:contents">
-        <Select name="min" defaultValue={minScore ?? ""} aria-label="Minimum fit">
-          <option value="">Any fit</option>
-          {scores.map(score => <option key={score} value={score}>{score}+ fit</option>)}
-        </Select>
-        <Select name="sort" defaultValue={sort} aria-label="Sort">
-          <option value="score">Best fit</option>
-          <option value="cv">CV match</option>
-          <option value="adaptive">Adaptive fit</option>
-          <option value="recent">Newest</option>
-        </Select>
-        <SubmitButton variant="secondary" className="max-sm:px-3 md:min-w-24">Apply</SubmitButton>
-      </div>
-    </Form>
+    <div className="mt-4 flex flex-wrap items-start gap-x-5 gap-y-1">
+      <Form key={jobsHref(search)} role="search" action="/jobs" className="contents">
+        <div className="grid w-full grid-cols-2 gap-2 md:grid-cols-[1fr_1fr_1fr_1fr_auto] lg:grid-cols-[1fr_10.5rem_11rem_7.5rem_10rem_auto]">
+          <input type="hidden" name="view" value={view} />
+          <div className="relative col-span-full lg:col-span-1">
+            <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-faint" aria-hidden />
+            <Input type="search" name="q" defaultValue={q} maxLength={200} placeholder={search.inAdvert ? "Title, company, location or advert" : "Title, company or location"} aria-label="Search jobs" className="pl-10" />
+          </div>
+          <Select name="location" defaultValue={location ?? ""} aria-label="Location">
+            <option value="">All locations</option>
+            {Object.entries(LOCATION_FILTERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </Select>
+          <Select name="source" defaultValue={source} aria-label="Source">
+            <option value="">All sources</option>
+            {source && !Object.hasOwn(SOURCE_LABELS, source) && <option value={source}>{source}</option>}
+            {Object.entries(SOURCE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </Select>
+          {/* On a phone these three share a row, so the results stay in view above the navigation bar. */}
+          <div className="col-span-full grid grid-cols-[6rem_1fr_auto] gap-2 max-[365px]:grid-cols-[1fr_1.5fr] md:contents">
+            <Select name="min" defaultValue={minScore ?? ""} aria-label="Minimum fit">
+              <option value="">Any fit</option>
+              {scores.map(score => <option key={score} value={score}>{score}+ fit</option>)}
+            </Select>
+            <Select name="sort" defaultValue={sort} aria-label="Sort">
+              {Object.entries(SORT_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </Select>
+            <SubmitButton variant="secondary" className="max-[365px]:col-span-full max-sm:px-3 md:min-w-24">Apply</SubmitButton>
+          </div>
+        </div>
+        <MoreFilters search={search} />
+      </Form>
+      <SavedSearches key={`saved-${jobsHref(search)}`} search={search} />
+    </div>
   );
 }
 
@@ -74,12 +125,13 @@ const empty = {
 
 export default async function JobsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   await requireAuth();
-  const requested = jobSearch(await searchParams, getConfig().search.cvDiscovery);
+  const config = getConfig();
+  const requested = jobSearch(await searchParams, config.search.cvDiscovery);
   const { view, sort } = requested;
   const filter = searchFilter(requested);
   const evidence = sort === "adaptive" || sort === "cv" ? adaptiveEvidence(sort) : undefined;
   const counts = jobCounts();
-  const filtered = !!(filter.q || filter.location || filter.source || filter.minScore);
+  const filtered = !!(filter.q || filter.location || filter.source || filter.minScore || filter.closing || filter.added || filter.tracking || filter.assessment || filter.inAdvert);
   const total = filtered ? countJobs(filter) : counts[view];
   const pages = Math.max(1, Math.ceil(total / JOBS_PER_PAGE));
   const page = Math.min(pages, requested.page);
@@ -87,9 +139,9 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
   const offset = (page - 1) * JOBS_PER_PAGE;
   const jobs = listJobs({ ...filter, offset, limit: JOBS_PER_PAGE }, evidence);
   const duplicates = duplicateGroups().length;
+  const outdated = outdatedAssessments(jobs);
   const placeOf = jobPlacer();
-  const withCv = jobsWithCv(jobs.map(job => job.id));
-  const selectable = jobs.filter(job => job.hasVacancy).map(job => ({ id: job.id, hasCv: withCv.has(job.id) }));
+  const selectable = jobs.filter(job => job.hasVacancy).map(job => job.id);
   const last = lastRun();
   const canScore = aiAvailable("job_match");
   const clear = jobsHref({ view, sort, cvDefault: search.cvDefault });
@@ -101,10 +153,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
       <PageHeader
         title="Jobs"
         description={last
-          ? `Last checked ${relativeDays(last.started_at)}${last.summary ? ` with ${last.summary.added} new` : ""}${last.status === "error" ? " · fetch failed" : ""}.`
+          ? `Last checked ${relativeDays(last.started_at)}${last.summary ? ` with ${last.summary.added} new` : ""}.`
           : undefined}
         actions={<JobActions from={jobsHref(search)} />}
       />
+      <FetchStatus last={last} />
 
       <div className="mt-6">
         <Tabs active={view} items={(Object.keys(VIEW_LABELS) as JobSearch["view"][]).map(key => ({
@@ -132,25 +185,21 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
             <span className="sm:hidden">Duplicates ({duplicates})</span><span className="hidden sm:inline">Review possible duplicates ({duplicates})</span>
           </Link>
         )}
-        {canScore && counts.unscored > 0 && (
-          <details className="text-muted open:basis-full">
-            <summary className="min-h-10 w-fit py-2.5 font-medium text-ink-2">Assess in bulk ({counts.unscored} ready)</summary>
-            <ActionForm action={assessBatchAction} className="panel mb-2 flex max-w-2xl flex-wrap items-center gap-3 p-4">
-              <p>Scores marked “est” are estimates. Assess up to {Math.max(5, getConfig().ai.maxAutoScorePerRun)} jobs across all views, excluding dismissed jobs. These filters do not apply. This uses your AI budget. Failed assessments can be retried on the job.</p>
-              <SubmitButton variant="secondary" size="sm" pendingText="Assessing…">Assess now</SubmitButton>
-            </ActionForm>
-          </details>
-        )}
+        {canScore && <BatchAssessment key={jobsHref(requested)} ids={jobs.filter(canBatchAssess).map(job => job.id)}
+          total={counts.unscored} limit={assessmentLimit(config.ai.maxAutoScorePerRun)} />}
       </div>
 
       <TriageList key={jobsHref(requested)} empty={!jobs.length}>
         {jobs.length ? (
           <div className="panel">
-            {selectable.length > 0 && <div className="border-b border-line px-3 py-1 sm:px-5"><SelectPage jobs={selectable} /></div>}
+            {selectable.length > 0 && <div className="flex flex-wrap items-center justify-between gap-x-2 border-b border-line px-3 py-1 sm:px-5">
+              <SelectPage jobs={selectable} />
+              <span className="text-xs text-muted max-sm:hidden">Select 2–{MAX_COMPARISON} jobs to compare or up to {MAX_BULK_JOBS} for a CV pack</span>
+            </div>}
             <ul className="divide-y divide-line">
               {jobs.map(job => (
-                <JobRow key={job.id} job={job} place={placeOf(job)} from={jobsHref(search)}
-                  bulk={selectable.length ? { hasCv: withCv.has(job.id) } : undefined} />
+                <JobRow key={job.id} job={job} outdated={outdated.has(job.id)} place={placeOf(job)} from={jobsHref(search)} bulk={selectable.length > 0}
+                  advertQuery={search.inAdvert ? search.q : undefined} />
               ))}
             </ul>
           </div>
@@ -170,7 +219,7 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
         )}
       </TriageList>
       <Pages label="Job pages" page={page} pages={pages} href={page => jobsHref({ ...search, page })} />
-      <BulkBar blocker={bulkBlocker()} pageIds={jobs.map(job => job.id)} />
+      <BulkBar from={jobsHref(search)} blocker={bulkBlocker()} pageIds={jobs.map(job => job.id)} />
     </div>
   );
 }
