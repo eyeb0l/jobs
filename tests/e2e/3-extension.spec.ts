@@ -68,7 +68,7 @@ async function selectAdvertText(page: Page) {
   });
 }
 
-test("board capture catches instructions outside the job description", async ({ page }) => {
+test("board capture catches instructions outside the job description", { tag: "@standalone" }, async ({ page }) => {
   for (const host of ["www.nijobs.com", "www.nijobfinder.co.uk"]) {
     const url = "https://" + host + "/job/9876543";
     await page.route(url, route => route.fulfill({ contentType: "text/html",
@@ -99,7 +99,7 @@ test("board capture catches instructions outside the job description", async ({ 
   }
 });
 
-test("selection identity comes only from highlighted elements", async ({ page }) => {
+test("selection identity comes only from highlighted elements", { tag: "@standalone" }, async ({ page }) => {
   await page.route("https://mixed.board.test/**", (r) => r.fulfill({ contentType: "text/html", body: MIXED_PAGE }));
   await page.goto("https://mixed.board.test/jobs/selected");
 

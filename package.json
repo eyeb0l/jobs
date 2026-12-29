@@ -10,6 +10,7 @@
     "start": "JOBS_DATA_DIR=${JOBS_DATA_DIR:-.data/dev} next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "node --conditions=react-server --import tsx --test tests/unit/*.test.ts",
+    "test:fixtures": "playwright test --config playwright.fixtures.config.ts",
     "test:e2e": "playwright test",
     "test:screens": "playwright test --config playwright.screens.config.ts",
     "eval:screening": "node --conditions=react-server --import tsx scripts/eval-screening.ts",
