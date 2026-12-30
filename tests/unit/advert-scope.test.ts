@@ -190,6 +190,26 @@ test("labelled, numbered and ticked lists bind status to the right item and do n
   check("Application checklist ✓ CV ✗ Covering letter", "review");
 });
 
+test("a refusal to read letters excludes them from an otherwise ordinary CV application", () => {
+  const intro = "Please submit your CV. ";
+  for (const refusal of ["No cover letters will be read.", "No covering letter will be read by the selection panel."]) {
+    const text = intro + refusal;
+    const plan = check(text, "cv");
+    assert.equal(plan.letterRefused, true);
+    assert.deepEqual(documentPassages(text, plan), [{ start: intro.length, end: text.length }]);
+    assert.deepEqual(advertDocuments(text, true), plan);
+  }
+  check(intro + "No cover letters will be read unless requested.", "review");
+  check(intro + "No cover letters will be read until the next stage.", "review");
+  check(intro + "Cover letters will not be read at this stage.", "review");
+  check(intro + "No cover letters will be read by candidates.", "review");
+  check(intro + "No CVs will be read.", "review");
+  check("No applications without a covering letter will be read.", "both");
+  check("No applications with a covering letter will be read.", "cv");
+  check("Applications without a covering letter will be read.", "review");
+  check("Please submit a cover letter. No cover letters will be read.", "review");
+});
+
 test("follow-ups resolve a neighbouring object only after an unambiguous request", () => {
   check("Please send your CV and a cover letter. We need both documents by Friday.", "both");
   check("Please send your CV. We need both documents by Friday.", "review");

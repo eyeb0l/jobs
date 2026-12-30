@@ -35,6 +35,10 @@ function decision(s: string): { kind: Decision; object: string } | undefined {
   // Ignoring the letter at that stage alone says nothing about submission.
   if (party.test(s)) s = s.replace(/ (not be considered|ineligible) for (?:consideration|interview|shortlisting)$/, " $1");
   if (rejected.test(s)) return { kind: "reject", object: s.replace(rejected, "") };
+  // A refusal to read something rules it out. A promise to read it
+  // does not, by itself, give permission to submit it.
+  const unread = /^no (LETTER|applications? .+) (?:will be|is|are) read$/.exec(s);
+  if (unread) return { kind: "reject", object: unread[1] };
   const yes = accepted.exec(s);
   if (!yes) return;
   const subject = s.slice(0, yes.index);
@@ -76,7 +80,8 @@ function outcome(s: string) {
   // still has to match in full, including its actor and polarity.
   const text = s.replace(/^only (if .+) will we (accept|consider|shortlist|process) (your application|you|CV)$/, "we will $2 $3 only $1")
     .replace(passiveCondition, (all, when, no, not) => no && not ? all : when + (no || not ? " you omit LETTER" : " you SEND LETTER"))
-    .replace(/ (?:at this stage|until (?:the )?(?:second|next) stage)$/, "")
+    // Deferring the reading of a letter says nothing about sending it.
+    .replace(/ (?:at this stage|until (?:the )?(?:second|next) stage)$/, stage => /\bread\b/.test(s) ? stage : "")
     .replace(/^(applications without LETTER .+) so (?:please )?SEND one(?: with CV)?$/, "$1");
   const cause = /^(?:(missing|omitting|leaving out|failure to SEND) |(?:including|submitting|attaching|enclosing|providing|sending|uploading) )?LETTER will (?:disqualify you(?: from this recruitment exercise)?|invalidate your application|(?:lead to|result in) (?:automatic )?(?:rejection|disqualification))$/.exec(text);
   if (cause) return results.reject[cause[1] ? "without" : "with"];
