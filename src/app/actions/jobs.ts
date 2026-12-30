@@ -215,15 +215,22 @@ export async function updateJobAction(_: ActionResult, fd: FormData): Promise<Ac
   const other = f.url && f.url !== job.url && findByUrl(f.url);
   if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
   if (dateInput(f.closingDate) === dateInput(job.closingDate)) delete f.closingDate;
-  if (job.descriptionTruncated && fd.has("completeAdvert")) {
-    if (!f.description?.trim() || f.description.length >= DESCRIPTION_LIMIT || advertWords(f.description) === advertWords(job.description)) {
+  const revision = String(fd.get("revision") ?? "");
+  const stale = "The advert changed. Refresh and check the latest version before saving.";
+  if (revision !== job.advertRevision) return r(false, stale);
+  const checked = job.descriptionUnverified && fd.has("verifyAdvert");
+  if (checked || (job.descriptionTruncated && fd.has("completeAdvert"))) {
+    if (!f.description?.trim() || f.description.length >= DESCRIPTION_LIMIT || (!checked && advertWords(f.description) === advertWords(job.description))) {
       return r(false, "Replace the incomplete text with the full advert under 60,000 characters before marking it complete.");
     }
     f.descriptionTruncated = false;
   }
-  updateJobDetails(id, f);
+  const saved = updateJobDetails(id, f, revision);
+  if (saved === "stale") return r(false, stale);
   revalidatePath("/", "layout");
-  return r(true, "Job details saved. Re-run the assessment if the description changed.");
+  const message = checked ? "Advert checked. Re-assess this job to update its fit." :
+    "Job details saved. Re-run the assessment if the description changed.";
+  return { ok: true, message, at: Date.now(), revision: saved };
 }
 
 export async function deleteJobAction(fd: FormData) {
@@ -233,9 +240,7 @@ export async function deleteJobAction(fd: FormData) {
   redirect(jobBackLink(String(fd.get("from") ?? "")).href);
 }
 
-type ApplicationResult = (NonNullable<ActionResult> & { revision?: string }) | null;
-
-export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
+export async function setStatusAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const id = String(fd.get("id"));
   const status = String(fd.get("status")) as ApplicationStatus;
@@ -286,7 +291,7 @@ export async function addNoteAction(_: ActionResult, fd: FormData): Promise<Acti
   return r(true, "Note added.");
 }
 
-export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ApplicationResult> {
+export async function updateAppDetailsAction(_: ActionResult, fd: FormData): Promise<ActionResult> {
   await requireAuth();
   const s = (k: string) => String(fd.get(k) ?? "").trim() || null;
   const applied = s("appliedAt");

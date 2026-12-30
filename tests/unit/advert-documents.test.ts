@@ -320,6 +320,7 @@ test("an exclusive follow-up closes the preceding list for the specified applica
     for (const hint of [null, false, true]) {
       const cv = advertDocuments(("Send your CV. " + extra).replaceAll(" ", "\r\n"), hint);
       assert.deepEqual(cv, { requested: false, letterRefused: true, packets: "cv" }, extra);
+      assert.deepEqual(advertDocuments("Send your CV only. " + extra, hint), cv, extra);
       assert.equal(chooseDocuments(cv, "required"), "review");
       for (const text of [extra + " Send your CV.", "Send your CV and a cover letter. " + extra,
         "Send your CV. " + extra + " This applies to internal candidates only.",

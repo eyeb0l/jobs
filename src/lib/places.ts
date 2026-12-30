@@ -153,6 +153,10 @@ function termsOf(key: string): string[] {
 }
 
 const AREA_BY_NAME = new Map(Object.entries(AREAS).flatMap(([key, a]) => a.names.map((name) => [name, key] as const)));
+const PLACE_NAMES = new Set([...termsOf("uk"), ...termsOf("ireland")]);
+/** A whole field in an advert heading. A place mentioned in a longer
+ * instruction is insufficient evidence that the field is just a location. */
+export const isPlaceName = (field: string) => PLACE_NAMES.has(field.toLowerCase());
 const OVERSEAS_RE = new RegExp(`(?<![a-z])(?:${[...Object.keys(AREAS).filter((k) => AREAS[k]!.overseas).flatMap(termsOf).map(escapeRe), ELSEWHERE].join("|")})(?![a-z])`, "i");
 const areaRe = new Map<string, RegExp>();
 function reFor(key: string) {

@@ -6,7 +6,7 @@ import { useFormStatus } from "react-dom";
 import { Button, Input, Notice, cx } from "./ui";
 import { useUnsavedChanges } from "./use-unsaved-changes";
 
-export type ActionResult = { ok: boolean; message?: string; at?: number } | null;
+export type ActionResult = { ok: boolean; message?: string; at?: number; revision?: string } | null;
 
 export function SubmitButton({
   children,
@@ -56,6 +56,7 @@ export function ActionForm({
   children,
   className,
   refreshFieldsOnSuccess,
+  revision,
   keepFields,
   messagePosition = "bottom",
   saveLabel,
@@ -67,6 +68,8 @@ export function ActionForm({
   children: ReactNode;
   className?: string;
   refreshFieldsOnSuccess?: boolean;
+  /** Submit the revision that belongs to the draft. The action returns the revision it saved. */
+  revision?: string;
   /** Leave the fields as submitted after a save. A reset would put controlled fields back to their old values. */
   keepFields?: boolean;
   messagePosition?: "top" | "bottom";
@@ -79,10 +82,12 @@ export function ActionForm({
   const [saves, setSaves] = useState(0);
   const [edited, setEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<{ key: string; revision: string; fields: ReactNode } | null>(null);
   const preserve = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   useUnsavedChanges(dirty && (!!saveLabel || protectEdits));
   function change() {
+    if (revision && !draft) setDraft({ key: revision, revision, fields: children });
     setEdited(true);
     setDirty(true);
     preserve.current = true;
@@ -93,8 +98,14 @@ export function ActionForm({
     const result = await action(previous, data);
     if (!result?.ok) preserve.current = true;
     if (result?.ok && !preserve.current) {
+      setDraft(null);
       setDirty(false);
       setSaves(current => current + 1);
+    } else if (result?.ok && result.revision) {
+      // Keep the same mounted inputs for edits made during the save.
+      // Only this action's own response can advance the draft revision.
+      const saved = result.revision;
+      setDraft(current => current && { ...current, revision: saved });
     }
     return result;
   }
@@ -134,8 +145,11 @@ export function ActionForm({
         if (keepFields || refreshFieldsOnSuccess || preserve.current) event.preventDefault();
       }}>
       {messagePosition === "top" && msg}
+      {revision && <input type="hidden" name="revision" value={draft?.revision ?? revision} />}
       <SaveCount value={saves}>
-        <Fragment key={refreshFieldsOnSuccess ? saves : undefined}>{children}</Fragment>
+        <Fragment key={draft?.key ?? revision ?? (refreshFieldsOnSuccess ? saves : undefined)}>
+          {draft && draft.revision !== revision ? draft.fields : children}
+        </Fragment>
       </SaveCount>
       {saveLabel ? (
         <div className={cx("col-span-full flex flex-wrap items-center gap-3", dirty && state?.ok === false && !edited && "max-sm:flex-col max-sm:items-start", (dirty || state || pending) && "sticky-save")}>

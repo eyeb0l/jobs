@@ -1,3 +1,4 @@
+import { ADVERT_CHECKS } from "../../extension/advert.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { decodeEntities, htmlToText } from "../../src/lib/text";
@@ -140,7 +141,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     return data.jobs.find((j: { id: string }) => j.id === ids[i]);
   };
   const save = async (i: number) => {
-    const response = await page.request.post("/api/extension/capture", { headers, data: { url: link(i), jsonLd: [posting(i)], text: descriptionText(i) } });
+    const response = await page.request.post("/api/extension/capture", { headers, data: { url: link(i), jsonLd: [posting(i)], text: descriptionText(i), advertChecks: ADVERT_CHECKS, incomplete: false } });
     const saved = await response.json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });
     ids[i] = saved.id;
@@ -219,7 +220,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await saveSettings.click();
     await expect(page.getByText("Checking only", { exact: true })).toBeVisible();
     await expect(page.getByText("1 waiting above 80", { exact: false })).toBeVisible();
-    for (const advertChecks of [undefined, 1]) {
+    for (const advertChecks of [undefined, 1, 2]) {
       const legacy = await (await request({ op: "next", sites: ["NIJobs"], advertChecks })).json();
       expect(legacy.message).toMatch(/Update the Jobs extension/);
       expect(legacy.task).toBeUndefined();
@@ -270,7 +271,7 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
       globalThis.fetch = async (url, init) => {
         globalThis.fetch = original;
         if (!String(url).endsWith("/api/extension/status")) throw new Error("Expected status before claiming a job.");
-        return Response.json({ ok: true, autoApply: "check", autoApplySites: ["NIJobs"], advertChecks: 1 });
+        return Response.json({ ok: true, autoApply: "check", autoApplySites: ["NIJobs"], advertChecks: 2 });
       };
     });
     await check.click();
@@ -336,7 +337,9 @@ test("NIJobs auto-apply: checks direct forms, submits verified files once and st
     await shot(popup, "auto-apply-save", info.project.name);
     const capture = popup.waitForResponse(r => r.url().endsWith("/api/extension/capture") && r.request().method() === "POST");
     await popup.getByRole("button", { name: "Save to Jobs" }).click();
-    ids[1] = (await (await capture).json()).id;
+    const response = await capture;
+    expect(response.request().postDataJSON()).toMatchObject({ advertChecks: ADVERT_CHECKS, incomplete: false });
+    ids[1] = (await response.json()).id;
     await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
     await expect.poll(async () => (await job(1)).matchScore).toBeGreaterThan(80);
     expect((await job(1)).url).toBe(link(1));

@@ -1,4 +1,4 @@
-import { advertNotices } from "./advert.js";
+import { ADVERT_CHECKS, advertNotices } from "./advert.js";
 import { access, activeBoards, boards, call, loadConnection, runKeys } from "./api.js";
 import { niJobFinderStep } from "./nijobfinder.js";
 import { niJobsStep } from "./nijobs.js";
@@ -20,12 +20,12 @@ async function processOne(requestedSite) {
   const active = await activeBoards();
   if (!active.length || !connection) return "Stopped.";
   const request = body => call(connection, "/api/extension/auto-apply", {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(25000), body: JSON.stringify({ ...body, advertChecks: 2 }),
+    method: "POST", redirect: "error", signal: AbortSignal.timeout(25000), body: JSON.stringify({ ...body, advertChecks: ADVERT_CHECKS }),
   });
   const { autoApply, autoApplySites = ["NIJobs"], advertChecks } = await call(connection, "/api/extension/status", { redirect: "error", signal: AbortSignal.timeout(25000) });
   if (autoApply !== "check" && autoApply !== "send") return "Paused. Choose this browser in Jobs → Settings → Auto-apply.";
   // An older app may ignore the version on our request. Check both directions.
-  if (advertChecks !== 2) return "Paused. Update the Jobs app before checking adverts.";
+  if (advertChecks !== ADVERT_CHECKS) return "Paused. Update the Jobs app before checking adverts.";
   const running = async board => {
     if (!board) return false;
     const current = await chrome.storage.local.get([board.run, "connection"]);

@@ -1,4 +1,4 @@
-import { advertNotices } from "./advert.js";
+import { ADVERT_CHECKS, advertNotices } from "./advert.js";
 import { ApiError, call, loadConnection } from "./api.js";
 import { fillForm, scanForm } from "./autofill.js";
 
@@ -185,7 +185,7 @@ $("view-form").addEventListener("submit", async (e) => {
     const { jsonLd, pageTitle, selection, text, url, incomplete } = capture;
     const job = await call(connection, "/api/extension/capture", {
       method: "POST",
-      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields, incomplete }),
+      body: JSON.stringify({ url, pageTitle, jsonLd, selection, text, fields, incomplete, advertChecks: ADVERT_CHECKS }),
     });
     $("saved-text").textContent = job.duplicate ? "This job was already in Jobs." : "Saved to Jobs.";
     $("saved-title").textContent = job.title;

@@ -33,7 +33,6 @@ import { applicationDetailsRevision, getApplication, statusRevision } from "@/li
 import { unresolvedFlags } from "@/lib/cv/doc-types";
 import { listDocuments } from "@/lib/documents";
 import { jobBackLink, withJobList } from "@/lib/job-search";
-import { documentPassages } from "@/lib/matching/documents";
 import { getJob, jobPlacer } from "@/lib/jobs";
 import { relocationSummary } from "@/lib/location";
 import type { CvHit } from "@/lib/matching/cv";
@@ -91,7 +90,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
   const canWrite = aiAvailable("cv_tailor");
   const canWriteLetter = aiAvailable("cover_letter");
   const warning = job.documentWarning;
-  const passages = warning ? documentPassages(job.description, job.documentPolicy) : [];
+  const passages = warning ? job.documentPassages : [];
   const { cv } = getCv();
   const hasCv = !cvIsEmpty(cv);
   const { hits } = discoveryMatcher(cv).match(job.description);
@@ -348,7 +347,12 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             <h2 id="advert-h" className="mb-1 text-[1.15rem] font-semibold">
               The advert
             </h2>
-            {job.descriptionTruncated && (
+            {job.descriptionUnverified ? (
+              <p className="mb-3 text-[0.85rem] text-warn">
+                The extension couldn’t check the whole page. Compare the text below with the original advert and application form.
+                Under “Edit details”, add any missing instructions and confirm the text is complete before reassessing.
+              </p>
+            ) : job.descriptionTruncated && (
               <p className="mb-3 text-[0.85rem] text-warn">
                 Some wording may be missing. Paste the full advert under “Edit details” and mark it complete before reassessing.
                 If the text already matches the original, check the instructions and apply manually.
@@ -367,7 +371,7 @@ export default async function JobPage({ params, searchParams }: { params: Promis
             </div>
             <details className="mt-6">
               <summary className="cursor-pointer text-[0.9rem] text-muted hover:text-ink">Edit details</summary>
-              <ActionForm action={updateJobAction} protectEdits className="mt-5 flex flex-col gap-5">
+              <ActionForm key={job.id} action={updateJobAction} protectEdits revision={job.advertRevision} className="mt-5 flex flex-col gap-5">
                 <input type="hidden" name="id" value={job.id} />
                 <JobFields job={job} />
                 <div className="flex flex-wrap items-center justify-between gap-3">
