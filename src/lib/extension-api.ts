@@ -1,6 +1,8 @@
 import "server-only";
 import { tokenFromRequest, type ApiToken } from "./api-tokens";
 
+export { ADVERT_CHECKS } from "../../extension/advert.js";
+
 /**
  * Helpers for the browser extension's endpoints. CORS is allowed only for extension origins, so the
  * extension needs no host permissions. Every call still needs a bearer token, and no cookie is used,

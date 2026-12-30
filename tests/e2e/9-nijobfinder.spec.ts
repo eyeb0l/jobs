@@ -1,3 +1,4 @@
+import { ADVERT_CHECKS } from "../../extension/advert.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { expect, login, shot, test, watch } from "./helpers";
@@ -30,7 +31,7 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
   const tracked = (i: number) => url(i) + "?TrackID=2310&pcid=example#application-form";
   const status = async (url: string) => (await page.request.get("/api/extension/status", { headers, params: { url } })).json();
   const capture = async (i: number, href = tracked(i)) => {
-    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)], text: description } })).json();
+    const saved = await (await page.request.post("/api/extension/capture", { headers, data: { url: href, jsonLd: [posting(i)], text: description, advertChecks: ADVERT_CHECKS, incomplete: false } })).json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });
     await expect.poll(async () => (await job(saved.id)).matchScore).toBeGreaterThan(80);
     return saved;
@@ -189,7 +190,9 @@ test("NIJobFinder auto-apply: guest form, native multipart submission, receipt a
     await shot(popup, "finder-save", info.project.name);
     const response = popup.waitForResponse(r => r.url().endsWith("/api/extension/capture") && r.request().method() === "POST");
     await popup.getByRole("button", { name: "Save to Jobs" }).click();
-    const second = await (await response).json();
+    const savedCapture = await response;
+    expect(savedCapture.request().postDataJSON()).toMatchObject({ advertChecks: ADVERT_CHECKS, incomplete: false });
+    const second = await savedCapture.json();
     await expect(popup.getByText("Saved to Jobs.")).toBeVisible();
     await popup.close();
     await site.close();
@@ -306,6 +309,15 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     };
     const spec = (await visit()).spec;
     expect(spec).toEqual({ field: "required", letter: "text", cv: "pdf", replaceCv: false });
+    const sharing = "label:has([name=cvDatabaseOptIn])";
+    expect((await visit(base + `<style>label[for=email]::after { content: "*" }
+      ${sharing}::after { content: "required"; display: none }</style>`)).spec).toEqual(spec);
+    const named = base.replace('name="cv"', 'name="cv" aria-describedby="cv-help-text"')
+      .replace('name="jobAlerts"', 'name="jobAlerts" aria-labelledby="alerts"') +
+      '<span hidden id="alerts">Email me similar jobs when they become available</span>';
+    expect((await visit(named)).spec).toEqual(spec);
+    expect((await visit(named + '<style>#alerts::after { content: "*" }</style>')).reason).toBe("question");
+    expect((await visit(named + '<span hidden id="cv-help-text">Other file</span>')).reason).toBe("question");
     const facts = "<dt>Job reference</dt><dd>123456</dd><dt>Salary</dt><dd>Not disclosed</dd>";
     const listing = base.replace("</dl>", facts + "</dl>") + "<footer>If you have any questions, please contact us.</footer>";
     expect((await visit(listing)).spec).toEqual(spec);
@@ -372,6 +384,10 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
       ["Add a cover message <span>required</span>", "Optional cover message", "question"],
       ["</textarea>", "My saved draft</textarea>", "saved"],
       ['name="jobAlerts"', 'name="jobAlerts" required', "question"],
+      ['value="true">Save my CV', 'value="true" aria-describedby="must"><span hidden id="must">Mandatory</span>Save my CV', "question"],
+      ["me for new roles", 'me for new roles<img alt="*">', "question"],
+      ['id="firstName"', 'id="firstName" aria-label="Referee name"', "question"],
+      ['id="lastName"', 'id="lastName" autocomplete="organization"', "question"],
       ["Email me similar jobs", "I confirm my eligibility", "question"],
       [".doc,.docx,.pdf,.rtf", ".txt", "attachment"],
       ["1MB", "100 KB", "attachment"],
@@ -385,6 +401,22 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     const contact = { name: "Alex Example", email: "alex@example.com" };
     const cv = { name: "Tailored.pdf", type: "application/pdf", data: "JVBERi0=" };
     const files = { cv, letter: "Dear Hiring Manager,\n\nPlease find my CV enclosed." };
+    // A queued change can alter the spoken instruction without changing innerText.
+    for (const rule of [
+      `${sharing}::after { content: " (required)" }`,
+      `${sharing} i::after { content: " *" / " required" }`,
+      'label[for=coverLetter] span::before { content: "Do not use AI." }',
+    ]) {
+      await visit(base.replace("me for new roles", 'me for new roles<i style="display:contents"></i>'));
+      expect((await run("edit", { spec, contact })).spec).toEqual(spec);
+      await target.locator("#email").evaluate((el, css) => el.addEventListener("input", () => queueMicrotask(() => {
+        document.head.appendChild(document.createElement("style")).textContent = css;
+      })), rule);
+      expect(await run("fill", files), rule).toEqual({ reason: "question" });
+      await expect(target.locator("#email")).toHaveValue(contact.email);
+      await expect(target.locator("#coverLetter")).toHaveValue("");
+      await expect(target.locator("#cv")).toHaveValue("");
+    }
     await visit(base.replace('type="email"', 'type="email" value="other@example.com"'));
     expect((await run("edit", { spec, contact })).reason).toBe("contact");
     await visit();
@@ -406,6 +438,9 @@ test("NIJobFinder auto-apply: rejects changed adverts, extra choices, altered up
     // the server's final authorisation. No submission may get through.
     const submit = "[data-hook=submit-application-button]";
     await target.locator(submit).evaluate(button => button.addEventListener("click", () => button.setAttribute("data-clicked", "yes")));
+    const required = await target.addStyleTag({ content: `${sharing}::before { content: "*" }` });
+    expect((await run("submit")).reason).toBe("question");
+    await required.evaluate(el => el.parentNode!.removeChild(el));
     for (const [selector, position] of [[submit, "beforebegin"], ["#application-form form", "afterend"]] as const) {
       await target.locator(selector).evaluate((el, { position, html }) => el.insertAdjacentHTML(position, html), { position, html: extraConsent });
       expect((await run("submit")).reason).toBe("question");
@@ -474,7 +509,7 @@ test("cross-board duplicate review links to the tracked vacancy with auto-apply 
   const headers = { Authorization: "Bearer " + code.split("#")[1] };
   const capture = async (url: string, title: string) => {
     const response = await page.request.post("/api/extension/capture", { headers, data: {
-      url, jsonLd: [posting(0)], text: description, fields: { title, company: "Dockside Analytics" },
+      url, jsonLd: [posting(0)], text: description, advertChecks: ADVERT_CHECKS, incomplete: false, fields: { title, company: "Dockside Analytics" },
     } });
     const saved = await response.json();
     expect(saved).toMatchObject({ ok: true, duplicate: false });

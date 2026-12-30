@@ -26,6 +26,17 @@ export type ApplySite = (typeof APPLY_SITES)[number];
 const finderOrigins = ["https://www.nijobfinder.co.uk", "https://nijobfinder.co.uk"];
 const finderPath = /^\/job\/([1-9]\d{5,11})(?:\/[a-z0-9-]+)?\/?$/i;
 
+/** Match capture.js by host. Even a query that disqualifies unattended
+ * navigation can leave a board form outside the structured advert. */
+export function advertBoard(raw: string | null): ApplySite | null {
+  const url = raw && URL.parse(raw);
+  if (!url || !/^https?:$/.test(url.protocol)) return null;
+  const host = url.hostname.replace(/^www\./, "");
+  if (host === "nijobs.com") return "NIJobs";
+  if (host === "nijobfinder.co.uk") return "NIJobFinder";
+  return null;
+}
+
 // Existing NIJobs keys are bare numbers. Keep them intact, including records
 // retained after deletion, and namespace NIJobFinder's independent numbers.
 export function listingSite(listing: string): ApplySite {

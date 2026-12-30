@@ -27,7 +27,9 @@ Equal-opportunities and monitoring questions, date and place of birth, convictio
 
 ## Auto-apply
 
-Auto-apply needs extension 1.5.3 or later with the matching Jobs app. If you update only one of the two, checks pause until the other is updated. The extension checks the visible advert against the saved text on both sites. A missing description, disagreement with the structured listing or a change to the cover letter field stops the attempt. Submission has been tested on simulated forms only.
+Auto-apply needs extension 1.5.4 and a matching Jobs app. After updating the app, download the extension again, replace the unpacked files and reload it in Chrome. If the versions disagree, checks pause. Jobs flags new full-page captures from older extensions on NIJobs and NIJobFinder as incomplete. Open the saved job and compare it with the original page and form. Under **Edit details**, add any missing instructions and confirm the full advert, then re-assess it. If only the page check was missing, you can confirm unchanged text. Saving a duplicate leaves the original record unchanged.
+
+On both sites the extension checks the visible advert against the saved text. A missing description, disagreement with the structured listing, unfamiliar instructions outside the description or a change to the letter field can stop an attempt. The page can see a file as soon as it reaches the picker. If that reveals a new restriction, stopping the next step cannot take the file back. Submission has been tested on simulated forms only.
 
 If Jobs reports incomplete text, open **Edit details**, replace it with the full advert and confirm it is complete. Reassess after saving. Adverts longer than 40,000 characters need manual review. Check any highlighted instructions before writing, especially restrictions on outside help. A separate statement, a ban on letters on a form that requires one, or other conflicting requirements can also stop an application.
 

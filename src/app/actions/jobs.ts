@@ -215,14 +215,19 @@ export async function updateJobAction(_: ActionResult, fd: FormData): Promise<Ac
   const other = f.url && f.url !== job.url && findByUrl(f.url);
   if (other && other.id !== id) return r(false, "Another job already uses that advert link.");
   if (dateInput(f.closingDate) === dateInput(job.closingDate)) delete f.closingDate;
-  if (job.descriptionTruncated && fd.has("completeAdvert")) {
-    if (!f.description?.trim() || f.description.length >= DESCRIPTION_LIMIT || advertWords(f.description) === advertWords(job.description)) {
+  const revision = String(fd.get("advertRevision") ?? "");
+  const stale = "The advert changed. Refresh and check the latest version before saving.";
+  if (revision !== job.advertRevision) return r(false, stale);
+  const checked = job.descriptionUnverified && fd.has("verifyAdvert");
+  if (checked || (job.descriptionTruncated && fd.has("completeAdvert"))) {
+    if (!f.description?.trim() || f.description.length >= DESCRIPTION_LIMIT || (!checked && advertWords(f.description) === advertWords(job.description))) {
       return r(false, "Replace the incomplete text with the full advert under 60,000 characters before marking it complete.");
     }
     f.descriptionTruncated = false;
   }
-  updateJobDetails(id, f);
+  if (updateJobDetails(id, f, revision) === "stale") return r(false, stale);
   revalidatePath("/", "layout");
+  if (checked) return r(true, "Advert checked. Re-assess this job to update its fit.");
   return r(true, "Job details saved. Re-run the assessment if the description changed.");
 }
 

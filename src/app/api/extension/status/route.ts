@@ -1,5 +1,5 @@
 import { aiAvailable } from "@/lib/ai/client";
-import { json, preflight, requireToken } from "@/lib/extension-api";
+import { ADVERT_CHECKS, json, preflight, requireToken } from "@/lib/extension-api";
 import { canonicalJobUrl, directListing } from "@/lib/job-url";
 import { findByUrl } from "@/lib/jobs";
 import { getConfig } from "@/lib/settings";
@@ -25,6 +25,6 @@ export async function GET(req: Request) {
   // Saving from a second browser can make a vacancy eligible on the selected one.
   const site = directListing(url)?.site;
   const autoApplyOnSave = rule.mode === "send" && !!site && rule.sites.includes(site);
-  return json(req, { ok: true, app: "jobs", advertChecks: 2, connection: token.name, autofill: token.autofill, autoApply,
+  return json(req, { ok: true, app: "jobs", advertChecks: ADVERT_CHECKS, connection: token.name, autofill: token.autofill, autoApply,
     autoApplySites: autoApply === "off" ? [] : rule.sites, autoApplyOnSave, site, aiExtraction: aiAvailable("job_extract"), existing });
 }

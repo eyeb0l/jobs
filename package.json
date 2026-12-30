@@ -13,6 +13,7 @@
     "test:fixtures": "playwright test --config playwright.fixtures.config.ts",
     "test:e2e": "playwright test",
     "test:screens": "playwright test --config playwright.screens.config.ts",
+    "eval:adverts": "node --import tsx scripts/eval-adverts.ts",
     "eval:screening": "node --conditions=react-server --import tsx scripts/eval-screening.ts",
     "release": "bash ops/deploy.sh"
   },

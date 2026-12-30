@@ -19,7 +19,9 @@ const { getApplication, setStatus } = await import("../../src/lib/applications")
 const { submittedDocuments } = await import("../../src/lib/submissions");
 const { getConfig, saveConfig, setSecret, AutoApplySchema } = await import("../../src/lib/settings");
 const { saveProfile, saveCv, getProfile } = await import("../../src/lib/profile");
-const { deleteJob, findByUrl, findDuplicate, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
+const { JOB_TEXT_LIMIT } = await import("../../src/lib/ai/prompts");
+const { sha256 } = await import("../../src/lib/crypto");
+const { DESCRIPTION_LIMIT, documentPolicyFor, deleteJob, findByUrl, findDuplicate, getJob, insertJob, saveMatch, setTriage, updateJobDetails } = await import("../../src/lib/jobs");
 const { canonicalJobUrl, directListing, niJobsListing } = await import("../../src/lib/job-url");
 const { jobFromJsonLd } = await import("../../src/lib/import");
 const { assessJob } = await import("../../src/lib/matching/assess");
@@ -168,6 +170,34 @@ test("both boards share a fit-ordered queue, constrained by the browser's site p
   assert.equal(formChecked(browser, first.id, "required"), "checked");
   assert.ok(!nextTask(browser, ["NIJobFinder"])?.task);
   assert.equal(claim().site, "NIJobs");
+});
+
+test("sponsorship affects eligibility separately from the documents an employer requests", async () => {
+  configure("check");
+  const reason = async (rightToWork: "sponsorship" | "visa" | "unspecified", offer: string) => {
+    db().exec("DELETE FROM jobs");
+    saveProfile({ ...getProfile(), rightToWork });
+    const job = await save(url, advert + " " + offer);
+    const candidate = candidateFor(job, inputs())!;
+    assert.equal(candidate.documents.packets, "either", offer);
+    return candidate.reason;
+  };
+  const denial = "We cannot offer visa sponsorship or support visa applications for this position.";
+  for (const notice of [
+    denial, "We won't sponsor visa applications.", "Visa sponsorship is not available.",
+    "We can't sponsor visas.", "This role is not eligible for visa sponsorship.",
+    "We are unable to sponsor this position.", "We are not licensed to sponsor work visas.",
+    "Candidates must be eligible to work in the UK without sponsorship.", "Full time • No visa sponsorship.",
+  ]) {
+    assert.match((await reason("sponsorship", notice)) ?? "", /Check visa sponsorship/, notice);
+    assert.ok(!nextTask(browser)?.task);
+    assert.equal(await reason("visa", notice), null);
+  }
+  assert.equal(await reason("unspecified", denial), null);
+  assert.equal(await reason("sponsorship", "We can offer visa sponsorship and support visa applications."), null);
+  assert.equal(await reason("sponsorship", "We can sponsor visas. No sponsorship fees."), null);
+  assert.equal(await reason("sponsorship", "We do not require you to work in the UK without sponsorship."), null);
+  assert.equal(await reason("sponsorship", "We can offer visa sponsorship. " + denial), await reason("sponsorship", denial));
 });
 
 test("a job that refuses relocation help someone requires is left for them", async () => {
@@ -1242,4 +1272,90 @@ test("a new letter requirement on a resumed form prevents even opening the prese
   assert.match(currentAttempt(listing)!.reason!, /requirements changed/);
   assert.ok(!nextTask(browser)?.task);
   assert.equal(getApplication(jobId), null);
+});
+
+test("repeat reads recheck the hint and capture boundary and return independent decisions", () => {
+  const description = "Grade four. Hybrid contract.";
+  const base = { description, cover_letter_requested: null, description_truncated: 0 };
+  const hint = { ...base, cover_letter_requested: 1 };
+  const first = documentPolicyFor(base);
+  assert.equal(first.packets, "either");
+  Object.assign(first, { packets: "cv", letterRefused: true });
+  const repeat = documentPolicyFor(base);
+  assert.deepEqual(repeat, advertDocuments(description));
+  Object.assign(repeat, { packets: "both", requested: true });
+
+  for (const requested of [null, 0, 1, null, 1, 0]) {
+    const row = { ...base, cover_letter_requested: requested };
+    assert.deepEqual(documentPolicyFor(row), advertDocuments(description, requested === 1));
+    assert.deepEqual(documentPolicyFor({ ...row, description_truncated: 1 }),
+      { packets: "review", requested: requested === 1, letterRefused: false, reason: "incomplete" });
+  }
+  for (const [n, reason] of [[JOB_TEXT_LIMIT, null], [JOB_TEXT_LIMIT + 1, "length"],
+    [DESCRIPTION_LIMIT - 1, "length"], [DESCRIPTION_LIMIT, "incomplete"]] as const) {
+    const row = { ...base, description: description.padEnd(n, " ") };
+    const plan = documentPolicyFor(row);
+    assert.equal(plan.packets === "review" ? plan.reason : null, reason);
+    assert.equal(documentPolicyFor({ ...row, description_truncated: 1 }).packets, "review");
+    assert.deepEqual(documentPolicyFor(row), plan);
+  }
+
+  // Move both versions past the cache capacity, then repeat in reverse.
+  for (let i = 0; i < 260; i++) documentPolicyFor({ ...base, description: "Reference " + i });
+  assert.deepEqual(documentPolicyFor(hint), advertDocuments(description, true));
+  assert.deepEqual(documentPolicyFor(base), advertDocuments(description));
+});
+
+test("an edit after a claim stops delayed checks, even with the same job id and a warm page", async () => {
+  const jobId = await save();
+  configure();
+  const task = claim();
+  assert.equal(continueApplication(browser, task.id, false).allowed, true);
+  assert.equal(getJob(jobId)?.documentPolicy.packets, "either");
+  const changed = advert + " Do not use AI to prepare your application.";
+  updateJobDetails(jobId, { description: changed });
+  const edited = getJob(jobId)!;
+  assert.deepEqual(edited.documentPolicy, advertDocuments(changed));
+  const ranges = [{ start: advert.length + 1, end: changed.length }];
+  assert.deepEqual(edited.documentPassages, ranges);
+  edited.documentPassages[0].start = 0;
+  edited.documentPassages.pop();
+  assert.deepEqual(getJob(jobId)?.documentPassages, ranges);
+  assert.equal(continueApplication(browser, task.id, false).allowed, false);
+  updateJobDetails(jobId, { description: advert });
+  assert.equal((await assessJob(jobId)).ok, true);
+  assert.equal(getJob(jobId)?.documentPolicy.packets, "either");
+  assert.deepEqual(getJob(jobId)?.documentPassages, []);
+  assert.equal(formChecked(browser, task.id, "optional"), null);
+  assert.equal(currentAttempt(listing)?.state, "review");
+  assert.deepEqual(listDocuments(jobId), []);
+  assert.equal(getApplication(jobId), null);
+});
+
+test("claims and prepared documents issued under the previous advert checks cannot resume", async () => {
+  for (const ready of [false, true]) {
+    const jobId = await save();
+    configure();
+    const { id } = claim();
+    if (ready) {
+      assert.equal(formChecked(browser, id, "optional"), "writing");
+      await prepareDocuments(browser, id);
+    }
+    assert.equal(continueApplication(browser, id, ready).allowed, true);
+    // Persist the exact basis written by the previous version. The text,
+    // match, rule, profile and intended attachments are still identical.
+    const context = inputs();
+    const { job, documents } = candidateFor(jobId, context)!;
+    const old = sha256(JSON.stringify([job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
+      job.coverLetterRequested, documents.packets, context.profile, context.cv]));
+    run("UPDATE auto_apply_attempts SET basis = ? WHERE id = ?", ready ? sha256(JSON.stringify([old, false])) : old, id);
+    assert.equal(continueApplication(browser, id, ready).allowed, false);
+    assert.equal(currentAttempt(listing)?.state, "review");
+    assert.equal(formChecked(browser, id, "optional"), null);
+    assert.equal(beginEditing(browser, id, "optional"), null);
+    assert.equal(grantSubmit(browser, id), false);
+    assert.equal(getApplication(jobId), null);
+    deleteJob(jobId);
+    run("DELETE FROM auto_apply_attempts WHERE id = ?", id);
+  }
 });

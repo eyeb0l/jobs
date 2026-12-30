@@ -1,4 +1,5 @@
 import "server-only";
+import { ADVERT_CHECKS } from "../../../extension/advert.js";
 import { aiAvailable, monthSpendUsd } from "../ai/client";
 import { sha256 } from "../crypto";
 import { all, get } from "../db";
@@ -6,6 +7,8 @@ import { isMockAI } from "../env";
 import { directListing } from "../job-url";
 import { findTrackedListing, getJob, SCREEN_BLOCKER_CUTOFF } from "../jobs";
 import { assessLocation, relocationSupportIn } from "../location";
+import { clauses } from "../matching/advert-layout";
+import { visaNotice } from "../matching/advert-processing";
 import { matchBasis } from "../matching/assess";
 import { prescore } from "../matching/heuristic";
 import { getCv, getProfile } from "../profile";
@@ -33,6 +36,19 @@ export function setupIssue({ rule, ai, cv, profile }: Inputs): string | null {
   return null;
 }
 
+// This can only stop an application. Keep it separate from visaNotice's
+// whole-clause test, which may clear a document warning. A refusal can
+// still conflict with the profile when a board merges it with other facts.
+function sponsorshipConflict(s: string) {
+  if (!s.includes("sponsor") && !s.includes("visa")) return false;
+  if (visaNotice(s) === "refused") return true;
+  const text = s.replace(/\b(?:(?:uk|work|worker|skilled worker) )?visa sponsorship\b/g, "sponsorship");
+  if (/\b(?:we|(?:the|this|our) (?:company|employer|organisation)) (?:are |is |will be )?(?:DONOT|won't|will not|unable to|not (?:able|licen[cs]ed|in a position) to) (?:sponsor (?:work |skilled worker )?(?:visas?|applicants?|candidates?|this (?:role|post|position))|(?:provide|offer) sponsorship)\b/.test(text)) return true;
+  if (/\b(?:this|the) (?:role|position|job|post|vacancy) (?:is not|isn't|will not be) (?:eligible|suitable|available) for sponsorship\b/.test(text)) return true;
+  if (/\b(?:no sponsorship(?: available)?|sponsorship (?:is not|isn't|will not be) (?:available|offered|provided))(?: for this (?:role|job|post|position))?$/.test(text)) return true;
+  return /\b(?:you|applicants|candidates) (?:must|need to|will need to) (?:be (?:eligible|able|entitled) to|have (?:the )?right to) work in the uk without (?:requiring |needing )?sponsorship\b/.test(text);
+}
+
 function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
   if (job.applyUrl && directListing(job.applyUrl)?.listing !== listing) return "Separate or external application link.";
   if (job.triage !== "saved" || job.applicationStatus || job.source === "recruiter" || job.screenReviewOnly) return "Not an untracked saved vacancy.";
@@ -42,6 +58,11 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
       (job.matchModel === "mock") !== isMockAI() || !(job.match.score >= 0 && job.match.score <= 100) ||
       job.matchScore !== Math.round(job.match.score)) return "Needs a full fit assessment.";
   if (job.match.hardBlockers.length || (job.screenBlocker ?? 0) >= SCREEN_BLOCKER_CUTOFF) return "Possible hard blocker.";
+  // The employer's sponsorship policy is independent of the files to
+  // upload. Only the profile can say that the applicant needs sponsorship.
+  if (profile.rightToWork === "sponsorship" && clauses(job.description).some(p => sponsorshipConflict(p.sentence))) {
+    return "Check visa sponsorship. The advert may rule it out.";
+  }
   const place = assessLocation(job, profile, search);
   if (!job.locationOk || job.match.locationFit === "poor" || !place.ok || prescore(job, profile, cv).excluded) return "Outside your preferences.";
   if (profile.relocationSupport === "required" && place.relocation !== "none" && relocationSupportIn(job.description) === "refused") return "Refuses the relocation help you need.";
@@ -66,7 +87,7 @@ export function candidateFor(id: string, context: Inputs, history?: ReturnType<t
   const blocked = duplicateId ? "Possible duplicate. Review the earlier vacancy before applying manually." :
     excluded ?? job.documentWarning;
   const reason = blocked ?? (job.matchScore! <= context.rule.above ? `Fit must be above ${context.rule.above}.` : null);
-  const basis = sha256(JSON.stringify([job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
+  const basis = sha256(JSON.stringify([ADVERT_CHECKS, job.id, job.updatedAt, job.matchBasis, job.matchedAt, job.matchScore,
     job.coverLetterRequested, documents.packets, context.profile, context.cv]));
   return { ...target, job, documents, basis, blocked, reason, duplicateId };
 }

@@ -68,17 +68,32 @@ Check saved selections in the visible **The advert** region. The collapsed CV ev
 
 ### NIJobs and NIJobFinder auto-apply (no spend)
 
-Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/advert-documents.test.ts`. When adding a rule, pair it with a similar advert that needs a different decision. Try both orders of conflicting instructions and check that folding bullets into spaces leaves the result unchanged. Check the writing hint separately from the files allowed on the form.
+Check advert instructions against the absent, optional and required letter fields with `node --import tsx --test tests/unit/{advert-documents,advert-scope,advert-context,advert-access,application-tasks}.test.ts`. When adding a rule, pair it with a similar advert that needs a different decision. Try both orders of conflicting instructions and check that folding bullets into spaces leaves the result unchanged. Check the writing hint separately from the files allowed on the form.
+
+Run `pnpm eval:adverts` to compare a restriction with its closest ordinary counterpart. Add `--joins` to simulate boards that lose an intervening sentence break. The variants reuse the same synthetic examples. They are development checks and cannot estimate accuracy on new adverts. The command runs each version’s `chooseDocuments` against the three letter fields in the [document table](ARCHITECTURE.md#direct-applications). It fails on a missed restriction, a missed drafting block, a wrong document policy or an unsafe form choice. It counts unnecessary pauses separately for adverts and forms. Use `--misses` to inspect the examples and see which form choices differed.
+
+To compare with the shipped parser, export the relevant sources from a trusted local commit into a fresh directory. For example, the following runs both parsers on identical inputs.
+
+```sh
+mkdir -p artifacts
+reference=$(mktemp -d artifacts/advert-reference-XXXXXX)
+git archive edee1d7 src/lib/matching src/lib/text.ts src/lib/places.ts extension/advert.js | tar -x -C "$reference"
+pnpm eval:adverts --baseline "$reference/src/lib/matching/documents.ts" --joins
+```
+
+For an independent test, freeze both implementations and the reference decisions before scoring. Keep ambiguous examples separate. Check for newly allowed actions on every form type, even when overall accuracy rises. Record any disagreement with a label without changing it.
+
+The December 2026 comparison with `edee1d7` illustrates why these checks are separate. Unnecessary pauses fell from 1,476 to 48 on the 2,810 eligible development variants. On four independently written synthetic sets, missed application holds fell from 19 to 10 out of 288, but unnecessary holds only fell from 273 to 268 out of 459. The two public samples gave 43 then 41 correct document decisions out of 105. Only three public descriptions had a non-default policy. These last six samples were local evaluations, outside the command above. They do not establish accuracy on live forms.
 
 Use the managed loopback server and a free port. The first-run test sets up the isolated profile. The extension ZIP comes from the local app.
 
 ```sh
-node --conditions=react-server --import tsx --test tests/unit/{advert-documents,auto-apply,bulk-apply,capture,preparation}.test.ts
+node --conditions=react-server --import tsx --test tests/unit/{advert-documents,advert-scope,advert-context,advert-access,advert-notices,application-tasks,auto-apply,bulk-apply,capture,preparation}.test.ts
 JOBS_DATA_DIR=.data/build JOBS_KEY_FILE= JOBS_AI_PROVIDER=mock JOBS_SCHEDULER=off pnpm build
-E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --workers=1 --project=desktop-chromium --grep 'first-run setup|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review|a clipped advert|bulk apply:'
+E2E_BUILT=1 E2E_PORT=3689 E2E_ARTIFACT_DIR=artifacts/nijobs pnpm test:e2e --workers=1 --project=desktop-chromium --grep 'first-run setup|8-advert-|NIJobs auto-apply|NIJobFinder auto-apply|cross-board duplicate review|a clipped advert|an older extension capture|a stale job editor|bulk apply:'
 ```
 
-Check the job and pack warnings in `artifacts/nijobs/screens` and the browser health files. The tests cover replacing a clipped advert, following highlighted instructions, holding restricted drafts, stale application forms, a change during ZIP rendering and both sites’ final document checks. Run the full mock suite for changes spanning capture, drafting and submission.
+Check the job and pack warnings in `artifacts/nijobs/screens` and the browser health files. The tests cover replacing a clipped advert, confirming an older capture, keeping an unsaved draft across a page refresh, preventing stale edits from overwriting a new instruction, following highlighted instructions, holding restricted drafts, stale application forms, a change during ZIP rendering and both sites’ final document checks. Run the full mock suite for changes spanning capture, drafting and submission.
 
 For just the duplicate review after the build, leave auto-apply off and run
 
@@ -93,6 +108,8 @@ The isolated unit tests and Playwright-managed mock server set `JOBS_AUTO_APPLY_
 `8-auto-apply.spec.ts` checks the actual extension alarm, settings and stop controls, a preselected CV with a three-dot removal menu, PDF and DOCX fields, a required letter, optional omission, receipt handling and the application tracker. Negative cases include changed adverts, an immediate Apply button, profile deletion, unrelated menus, wrong identities, extra questions, modified files, external destinations and a missing receipt. Playwright normally emulates focus in every tab. The fixture disables that emulation after each NIJobs navigation so Chromium can test taking over the background tab, leaving it open and explicitly retrying. These fixtures model the interaction and do not establish that the current signed-in site matches the selectors.
 
 Board capture, native application and Smart Apply tests include instructions outside the saved description. When testing a page step directly, run `advertNotices` from `extension/advert.js` in the same isolated document first. Include that module in isolated URL import tests too. Check each new notice in both capture and import, with nested inline markup, a line break and an ordinary form label as a control. The browser tests also change field names and accessible help after filling and check that an older app or extension cannot claim a job.
+
+`8-advert-notices.spec.ts` covers help outside the description, shadow roots and conflicting letter fields. `8-advert-changes.spec.ts` changes the page between edits, chooser clicks and file handoffs. Test both an ordinary form and a late restriction. Check which input and change events the page actually received before the stop. Include a focus change during a queued edit. For a full-page board capture, send both the current `ADVERT_CHECKS` value and the boolean `incomplete` from the capture. Omit either in a separate test and check that the new job needs review.
 
 The first check keeps the new tab in the loading state for one extra poll. The worker must see it finish loading before navigating to the advert. The test restores the native tab methods at that first navigation.
 

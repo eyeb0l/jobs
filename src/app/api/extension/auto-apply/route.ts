@@ -4,7 +4,7 @@ import { z } from "zod";
 import { collectDocuments, prepareDocuments } from "@/lib/auto-apply/documents";
 import { applicationAnswers, beginEditing, canAttach, confirmSubmission, continueApplication, formChecked, grantSubmit, nextTask, stopAttempt, stopReasons } from "@/lib/auto-apply/queue";
 import { get } from "@/lib/db";
-import { json, preflight, requireToken } from "@/lib/extension-api";
+import { ADVERT_CHECKS, json, preflight, requireToken } from "@/lib/extension-api";
 import { APPLY_SITES } from "@/lib/job-url";
 import { getConfig } from "@/lib/settings";
 
@@ -48,7 +48,7 @@ export async function POST(req: Request) {
   }
   const reply = (data: Record<string, unknown>) => json(req, { ok: true, ...data });
   // Older workers miss instructions on follow-on forms and in field guidance.
-  if (input.advertChecks !== 2 && input.op !== "stop" && input.op !== "confirmed") {
+  if (input.advertChecks !== ADVERT_CHECKS && input.op !== "stop" && input.op !== "confirmed") {
     const message = "Update the Jobs extension in Settings → Browser extension and reload it in Chrome to resume checks.";
     return input.op === "next" ? reply({ message }) : json(req, { ok: false, error: message }, 409);
   }

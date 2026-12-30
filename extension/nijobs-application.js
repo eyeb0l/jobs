@@ -31,7 +31,7 @@ export function niJobsApplication(task, step, data) {
   const label = el => norm(el.innerText || el.getAttribute("aria-label"));
   const isButton = el => el?.matches('button[type="button"]') && !el.form && !el.closest("a,form") &&
     !el.matches("[form],[formaction],[data-url],[data-href],[onclick]");
-  const disabled = el => el.matches(":disabled,[aria-disabled=true]");
+  const disabled = el => el.matches(":disabled,[aria-disabled=true i]");
   const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
   if (window !== window.top || location.origin !== origin) return fail("external");
@@ -74,32 +74,91 @@ export function niJobsApplication(task, step, data) {
   }
   if (path[2] !== "smart-apply" || !sameListing(document.referrer) || url.searchParams.size > 1 ||
       [...url.searchParams].some(([k, v]) => k !== "locale" || !/^en(?:[-_](?:gb|ie))?$/i.test(v))) return fail("mismatch");
-  if (globalThis.__jobsExtraInstructions()) return fail("advert");
   const links = all("main a[href]").filter(a => /^\/job\//i.test(a.pathname) || label(a) === norm(task.title));
   if (links.some(a => !sameListing(a.href))) return fail("mismatch");
   const submitters = find('button,[role=button],input[type=submit],a[href]').filter(el =>
     el.matches('[data-testid="submit-button"],input[type=submit]') || /^(?:apply(?: now)?|(?:send|submit) (?:your |my )?application)$/.test(label(el)));
   if (/\b(?:already applied|application (?:already |has been )?(?:sent|submitted)|this job has expired|vacancy is closed)\b/i.test(document.body.innerText)) return fail("closed");
   const [main] = find("main");
-  if (step === "form" && (!main || !links.length || !submitters.length)) return waiting;
+  if (step === "form" && (!main || !links.length || !submitters.length)) return globalThis.__jobsExtraInstructions() ? fail("advert") : waiting;
   if (!main || find("main").length !== 1 || !links.some(a => {
     const card = a.closest("article");
     return visible(a) && label(a) === norm(task.title) && card && !card.querySelector("input,select,button") &&
       card.innerText.split(/\n/).some(line => norm(line) === norm(task.company));
   })) return fail("mismatch");
+  const { actionMatches, generatedText } = globalThis.__jobsExtraInstructions;
+  // innerText misses alternative names, inline images and generated words.
+  // Check each caption in its own context, including non-button descendants.
+  function captionsMatch(root, expected) {
+    const nodes = root.querySelectorAll("*");
+    return nodes.length <= 512 && [root, ...nodes].every(el => !el.shadowRoot && actionMatches(el, expected(el)));
+  }
   const submit = submitters[0];
   if (submitters.length !== 1 || !isButton(submit) || !main.contains(submit) || submit.dataset.testid !== "submit-button" ||
-      label(submit) !== "send application" || (submit.hasAttribute("aria-label") && norm(submit.ariaLabel) !== "send application")) return fail("destination");
-  const dialogs = find('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]');
+      label(submit) !== "send application" || !actionMatches(submit, /^send application$/)) return fail("destination");
+
+  // The two file destinations can share a single hidden picker outside main.
+  // Attribute actions by their position between the visible section headings.
+  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+  const labels = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (text(node.data) && visible(node.parentElement)) labels.push(node);
+  }
+  const cvLabels = labels.filter(n => /^cv(?:\s*\*)?$/i.test(text(n.data)));
+  const otherLabels = labels.filter(n => /^supporting files(?:\s*\(?optional\)?)?$/i.test(text(n.data)));
+  const [cvLabel] = cvLabels;
+  const [otherLabel] = otherLabels;
+  const area = otherLabel?.parentElement.closest("article");
+  if (cvLabels.length !== 1 || otherLabels.length !== 1 || !area ||
+      !area.contains(cvLabel) || !before(cvLabel, otherLabel) || !before(area, submit)) return fail("form");
+  const inCv = el => area.contains(el) && before(cvLabel, el) && before(el, otherLabel);
+  const inOther = el => area.contains(el) && before(otherLabel, el);
+  const otherText = labels.filter(n => n === otherLabel || inOther(n)).map(n => text(n.data)).join(" ");
+  if (!/^supporting files\s*\(?optional\)?(\s|$)/i.test(otherText) || /\*|\b(?:required|mandatory)\b/i.test(otherText)) return fail("question");
+  const pickerLabel = /^(?:add|attach|upload|choose|select|browse)(?: (?:a |your |new )?(?:cv|file|document))?$/;
+  const cvCaption = { test: s => /^cv(?:\s*\*)?$/.test(s) || pickerLabel.test(s) };
+  const supportingCaption = { test: s => /^(?:supporting files?(?:\s*\(?optional\)?)?|cover(?:ing)? letter)$/.test(s) ||
+    (pickerLabel.test(s) && !/\bcv\b/.test(s)) };
+  const fileKeys = el => [el.id, el.getAttribute("name")].join(" ")
+    .replace(/(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/g, " ").toLowerCase().split(/[\s.\[\]_:\d-]+/);
+  const cvKey = /^(?:cv|resume|curriculum|vitae)$/;
+  const supportingKey = /^(?:extra|support(?:ing)?|cover(?:ing)?(?:letters?)?|letters?)$/;
+  const conflicts = (el, supporting) => fileKeys(el).some(s =>
+    /^(?:account|profile|portfolio)$/.test(s) || (supporting ? cvKey : supportingKey).test(s));
+  // The shared input can live outside both slots. Check the headings and
+  // groups themselves for a conflicting destination or a new requirement.
+  const slotNodes = area.querySelectorAll("*");
+  if (slotNodes.length > 512) return fail("question");
+  for (const el of [area, ...slotNodes]) {
+    const supporting = inOther(el) || el.contains(otherLabel);
+    if (el.shadowRoot || (supporting ? /[\p{L}*]/u : /\p{L}/u).test(generatedText(el)) ||
+        (supporting && el.matches('[aria-required]:not([aria-required=false i])'))) return fail("question");
+    if (el.closest("article") !== area || (el.contains(cvLabel) && el.contains(otherLabel)) ||
+        (!supporting && !inCv(el) && !el.contains(cvLabel))) continue;
+    if (conflicts(el, supporting)) return fail("attachment");
+    if (!el.closest("button,input,label,[role=menu],[role=button]") &&
+        !actionMatches(el, supporting ? supportingCaption : cvCaption)) return fail("attachment");
+  }
+  const cvButtons = find("button", area).filter(el => inCv(el) && isButton(el) && pickerLabel.test(label(el)));
+  const picker = cvButtons.length === 1 ? cvButtons[0] : null;
+  // Only this exact picker has a known caption. Its other hints, and
+  // every control outside the verified slot, still have to pass.
+  if (picker && !actionMatches(picker, pickerLabel)) {
+    return fail(picker.matches("[aria-description],[aria-describedby],[aria-details]") ? "advert" : "question");
+  }
+  const extraInstructions = globalThis.__jobsExtraInstructions([], picker);
+
+  const dialogs = find('dialog,[role=dialog],[role=alertdialog],[aria-modal=true i]');
   if ((step !== "confirmDelete" && dialogs.length) || find('form,textarea,[role=checkbox],[role=switch],[role=combobox],[role=listbox],[contenteditable=true]').length ||
       /\b(?:I (?:agree|confirm|declare|certify|consent)|by (?:clicking|pressing|submitting) .{0,100}\b(?:agree|accept|confirm|consent|declare))\b/i.test(text(main.innerText))) return fail("question");
-  if (find('[aria-busy=true],progress,[role=progressbar]', main).length) return waiting;
+  if (find('[aria-busy=true i],progress,[role=progressbar]', main).length) return extraInstructions ? fail("advert") : waiting;
 
   // Only a closed set of complete, unambiguous Yes/No prompts is supported.
   // Require readable selection state. A colour or the section's Ready badge
   // alone cannot prove which answer the site will submit.
+  const wording = prompt => prompt.replace(/^\d+\s*[.)]\s*/, "").replace(/\s*\?\s*\*?$/, "").trim();
   function questionKey(prompt) {
-    const q = prompt.replace(/^\d+\s*[.)]\s*/, "").replace(/\s*\?\s*\*?$/, "").trim();
+    const q = wording(prompt);
     if (/^(?:are you (?:legally )?(?:eligible|entitled|authorised|authorized|permitted) to work|do you (?:currently )?have (?:the )?right to work) in (?:the )?(?:uk|united kingdom|northern ireland)(?: without (?:visa )?sponsorship)?$/.test(q)) return "ukWork";
     if (/^(?:do|will|would) you (?:need|require) visa sponsorship(?: to work in (?:the )?(?:uk|united kingdom|northern ireland))?$/.test(q)) return "sponsorship";
     if (/^do you (?:have|hold) a full driving licen[cs]e$/.test(q)) return "fullLicence";
@@ -110,11 +169,9 @@ export function niJobsApplication(task, step, data) {
     if (el.matches("input[type=radio]")) {
       const labels = [...el.labels].filter(visible);
       if (labels.length !== 1 || !el.name || !panel.contains(labels[0])) return null;
-      if (el.hasAttribute("aria-label") && norm(el.ariaLabel) !== label(labels[0])) return null;
       return { el, name: label(labels[0]), checked: el.checked };
     }
-    if (!visible(el) || (!isButton(el) && !el.matches('[role=radio]')) ||
-        (el.hasAttribute("aria-label") && norm(el.ariaLabel) !== label(el))) return null;
+    if (!visible(el) || (!isButton(el) && !el.matches('[role=radio]'))) return null;
     const states = ["aria-checked", "aria-pressed", "aria-selected", "data-state", "data-selected"]
       .filter(key => el.hasAttribute(key)).map(key => el.getAttribute(key));
     const yes = states.length && states.every(v => ["true", "checked", "on"].includes(v));
@@ -143,7 +200,20 @@ export function niJobsApplication(task, step, data) {
       questions.push({ key, prompt: text(prompt[1]), yes: yes.el, no: no.el, selected: yes.checked ? true : no.checked ? false : null });
       rest = rest.slice(prompt[0].length);
     }
-    return rest ? null : questions;
+    // Bind alternate captions to this pair, not to any supported question.
+    // Two prompts on the same panel can require opposite answers.
+    const owns = (option, el) => option.contains(el) || [...option.labels || []].some(label => label.contains(el));
+    function expected(el) {
+      for (const q of questions) {
+        if (owns(q.yes, el)) return /^yes$/;
+        if (owns(q.no, el)) return /^no$/;
+      }
+      if (el.contains(headings[0]) || headings[0].contains(el) ||
+          questions.filter(q => el.contains(q.yes) || el.contains(q.no)).length > 1) return /^additional questions$/;
+      const q = questions.find(q => before(el, q.yes) || before(el, q.no));
+      return { test: value => q && wording(value) === wording(q.prompt) };
+    }
+    return !rest && captionsMatch(panel, expected) ? questions : null;
   }
   const questions = readQuestions();
   if (!questions) return fail("question");
@@ -165,7 +235,8 @@ export function niJobsApplication(task, step, data) {
   const phone = field("phone number", "tel");
   if (controls.length !== 5) return fail("question");
   const fields = [first, last, email, country, phone];
-  if (!fields.every(el => el && text(el.value) && el.validity.valid) || !email.disabled ||
+  const fits = el => el === country || (el.value.length >= el.minLength && (el.maxLength < 0 || el.value.length <= el.maxLength));
+  if (!fields.every(el => el && text(el.value) && el.validity.valid && fits(el)) || !email.disabled ||
       ![first, last, country, phone].every(el => el.required && !el.disabled)) return fail("contact");
   const code = /\+(\d{1,3})\b/.exec(country.selectedOptions[0]?.text || "")?.[1] ||
     /^\+?(\d{1,3})$/.exec(country.value)?.[1];
@@ -182,25 +253,6 @@ export function niJobsApplication(task, step, data) {
       !!number && number === international(contact.phone) && (code === "44" || /^(?:\+|00)/.test(text(contact.phone)));
   }
 
-  // The two file destinations can share a single hidden picker outside main.
-  // Attribute actions by their position between the visible section headings.
-  const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
-  const labels = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (text(node.data) && visible(node.parentElement)) labels.push(node);
-  }
-  const cvLabels = labels.filter(n => /^cv(?:\s*\*)?$/i.test(text(n.data)));
-  const otherLabels = labels.filter(n => /^supporting files(?:\s*\(?optional\)?)?$/i.test(text(n.data)));
-  if (cvLabels.length !== 1 || otherLabels.length !== 1) return fail("form");
-  const [cvLabel] = cvLabels;
-  const [otherLabel] = otherLabels;
-  const area = otherLabel.parentElement.closest("article");
-  if (!area || !area.contains(cvLabel) || !before(cvLabel, otherLabel) || !before(area, submit)) return fail("form");
-  const inCv = el => area.contains(el) && before(cvLabel, el) && before(el, otherLabel);
-  const inOther = el => area.contains(el) && before(otherLabel, el);
-  const otherText = labels.filter(n => n === otherLabel || inOther(n)).map(n => text(n.data)).join(" ");
-  if (!/^supporting files\s*\(?optional\)?(\s|$)/i.test(otherText) || /\b(?:required|mandatory)\b/i.test(otherText)) return fail("question");
-
   const stage = globalThis.__jobsNIApplication;
   const action = 'button,[role=button],[role=menuitem]';
   const buttons = find(action, main).filter(el => !choices.includes(el) &&
@@ -208,31 +260,51 @@ export function niJobsApplication(task, step, data) {
     !(step === "confirmDelete" && dialogs.some(dialog => dialog.contains(el))));
   const filePattern = /[^.\s]\.(?:pdf|docx?|rtf|odt|txt)\b/i;
   const fileLabels = labels.filter(n => filePattern.test(n.data));
+  const menuHint = /^(?:(?:(?:more|cv|file|attachment|open) )?(?:options|actions|menu)|more|cv|supporting files?|file|attachment|[⋮⋯…]|\.\.\.)$/;
+  function menuContext(node, root) {
+    for (let el = node; el && el !== root; el = el.parentElement) {
+      if (!actionMatches(el, menuHint)) return false;
+    }
+    return true;
+  }
   function attachment(node) {
     const card = node.parentElement.closest("article");
     if (!card || card === area || !area.contains(card) || !before(cvLabel, card)) return null;
     const menus = buttons.filter(b => card.contains(b) && b.getAttribute("aria-haspopup") === "menu");
-    if (menus.length !== 1 || !isButton(menus[0]) || /\b(?:profile|account|permanently)\b/i.test(card.innerText)) return null;
+    const menu = menus[0];
+    if (menus.length !== 1 || !isButton(menu)) return null;
+    const name = label(menu);
+    if ((name ? !menuHint.test(name) : !menu.hasAttribute("aria-labelledby")) ||
+        !menuContext(menu, area) || /\b(?:profile|account|permanently)\b/i.test(card.innerText)) return null;
     const uploaded = labels.some(n => card.contains(n) && /^uploaded(?:\s|$)/i.test(text(n.data))) &&
       !/\b(?:failed|error|pending|uploading|not uploaded)\b/i.test(card.innerText);
-    return { name: text(node.data), card, menu: menus[0], uploaded };
+    return { name: text(node.data), card, menu, uploaded };
   }
   const cvFiles = fileLabels.filter(inCv);
   const otherFiles = fileLabels.filter(inOther);
   const cv = cvFiles.length === 1 && attachment(cvFiles[0]);
   const other = otherFiles.length === 1 && attachment(otherFiles[0]);
   if (fileLabels.length !== Number(!!cv) + Number(!!other) || (other && !stage?.letter)) return fail("saved");
-  const cvButtons = buttons.filter(el => inCv(el) && isButton(el) &&
-    /^(?:add|attach|upload|choose|select|browse)(?: (?:a |your |new )?(?:cv|file|document))?$/.test(label(el)));
+  // A failed upload on the original file is a saved-CV problem. An
+  // upload that we just started may still be in progress.
+  const original = step === "form" || (!stage?.cv && !stage?.removed);
+  if (original && cv && !cv.uploaded) return fail("saved");
+  if (extraInstructions) return fail("advert");
   const addButtons = buttons.filter(el => inOther(el) && isButton(el) && label(el) === "add");
-  const picker = cvButtons[0];
   const add = addButtons[0];
-  if (cvButtons.length > 1 || addButtons.length > 1 || (cv && picker) ||
+  if (add && !actionMatches(add, /^add(?: (?:a |your )?(?:supporting file|file|document|cover(?:ing)? letter))?$/)) return fail("question");
+  if (cvButtons.length > 1 || addButtons.length > 1 || (picker && (!buttons.includes(picker) || cv)) ||
       buttons.some(b => ![submit, cv?.menu, other?.menu, picker, add].includes(b))) return fail("question");
   const inputs = all("input[type=file]");
-  if (!inputs.length || inputs.length > 2 || inputs.some(el => el.form || el.multiple || el.disabled || el.required ||
-      el.matches("[aria-description],[aria-describedby]") ||
-      (main.contains(el) && !inCv(el) && !inOther(el)))) return fail("attachment");
+  function safeInput(el) {
+    return el.type === "file" && !el.form && !el.hasAttribute("form") && !el.multiple && !disabled(el) && !el.required &&
+      (!el.id || document.querySelectorAll("#" + CSS.escape(el.id)).length === 1) &&
+      el.validity.valid && !el.matches('[aria-invalid]:not([aria-invalid=false i],[aria-invalid=""])') &&
+      !el.matches("[aria-description],[aria-describedby],[aria-details],[aria-labelledby]") &&
+      (!el.hasAttribute("aria-required") || norm(el.getAttribute("aria-required")) === "false") &&
+      (main.contains(el) ? inCv(el) || inOther(el) : !visible(el));
+  }
+  if (!inputs.length || inputs.length > 2 || inputs.some(el => !safeInput(el))) return fail("attachment");
   const cvInputs = inputs.filter(inCv);
   const external = inputs.filter(el => !main.contains(el));
   // After deletion, some layouts mount a new input directly in the CV slot.
@@ -240,7 +312,32 @@ export function niJobsApplication(task, step, data) {
   if (cvInputs.length > 1 || external.length > 1 || (inputs.length === 2 && cvInputs.length !== 1)) return fail("attachment");
   const input = cvInputs[0] || external[0];
   const extra = inputs.find(inOther) || external[0];
-  const selectedFiles = inputs.flatMap(el => [...el.files]);
+  // A shared picker must be neutral. A CV-only picker can never receive
+  // a letter, even if the supporting-files button also opens it.
+  function acceptsSlot(el, supporting) {
+    if (!el) return false;
+    const slot = supporting ? supportingKey : cvKey;
+    const generic = /^(?:(?:files?|documents?|attachments?)(?:input|picker|upload)?|input|picker|upload|application|applicant|candidate)$/;
+    if (fileKeys(el).some(s => s && !generic.test(s) && !slot.test(s))) return false;
+    const expected = supporting ? supportingCaption : cvCaption;
+    if (!actionMatches(el, expected) || [...el.labels].some(label => !captionsMatch(label, () => expected))) return false;
+    for (let node = el.parentElement; node && node !== area && !node.contains(main); node = node.parentElement) {
+      if (conflicts(node, supporting) || !actionMatches(node, expected)) return false;
+      if (!main.contains(el) && node === el.parentElement && !node.querySelector("button,[role=menu]") &&
+          text(node.innerText) && !expected.test(label(node))) return false;
+      if (node.matches("fieldset") && all(":scope > legend", node).some(legend =>
+        !expected.test(label(legend)) || !captionsMatch(legend, () => expected))) return false;
+    }
+    return true;
+  }
+  const supportsLetter = acceptsSlot(extra, true);
+  if (!acceptsSlot(input, false) || (extra && extra !== input && !supportsLetter)) return fail("attachment");
+  const slots = new Map(inputs.map(el => [el, [el.parentElement, inCv(el), inOther(el), el.id, el.name, el.ariaLabel, el.title, ...el.labels]]));
+  // Only the pending input may contain the file we just assigned. A
+  // single-file picker can still contain a longer scripted FileList.
+  const pendingFile = (step === "fill" || step === "letter") && data.pendingFile;
+  const exact = (el, file) => el.files.length === 1 && el.files[0] === file;
+  const selected = inputs.filter(el => el.files.length && !(pendingFile && el === data.chosen));
   function formatOf(el) {
     if (!el) return null;
     const accepts = el.accept.toLowerCase().split(",").map(s => s.trim());
@@ -248,34 +345,43 @@ export function niJobsApplication(task, step, data) {
     return accepts.some(s => [".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(s)) ? "docx" : null;
   }
   const format = formatOf(input);
-  const fileHint = el => norm([el?.name, el?.getAttribute("aria-label"), ...[...el?.labels || []].map(l => l.innerText)].join(" "));
-  if (!format || /support|cover.?letter|profile|account/.test(fileHint(input))) return fail("attachment");
+  if (!format) return fail("attachment");
   if (!cv && !picker && !inCv(input)) return ["upload", "validate"].includes(step) ? waiting : fail("attachment");
-  const letter = (add || other) && !/\bcv\b|resume|profile|account/.test(fileHint(extra)) ? formatOf(extra) : null;
+  const letter = (add || other) && supportsLetter ? formatOf(extra) : null;
   const spec = { cv: format, field: letter ? "optional" : "absent", letter, replaceCv: !!cv };
   // The recorded page intentionally shows this one error while the CV
   // slot is empty. No other validation error is safe to overlook.
-  if (find('[aria-invalid=true],[role=alert]', main).some(el =>
+  if (find('[aria-invalid=true i],[role=alert]', main).some(el =>
     !(!cv && inCv(el) && /^please upload your cv file[.!]?$/.test(label(el))) &&
-    (el.matches("[aria-invalid=true]") || text(el.innerText)))) return fail("form");
+    (el.matches("[aria-invalid=true i]") || text(el.innerText)))) return fail("form");
 
   if (step === "form") {
-    if (selectedFiles.length || other || (cv && !cv.uploaded)) return fail("saved");
+    if (selected.length || other) return fail("saved");
     if (cv && !task.allowCvDeletion) return fail("deletion");
     if (cv && disabled(submit) && !questions.some(q => q.selected === null)) return fail("form");
-    globalThis.__jobsNIApplication = { id: task.id, url: url.href, submit, fields, original: cv, spec, picker, add, signature, clicked: new Set() };
+    globalThis.__jobsNIApplication = { id: task.id, url: url.href, submit, fields, original: cv, spec, picker, add, slots, signature, clicked: new Set() };
     return { spec, applicationId, questions: questions.map(q => q.key) };
   }
   if (stage?.id !== task.id || stage.url !== url.href || stage.submit !== submit ||
       fields.some((el, i) => el !== stage.fields[i])) return fail("mismatch");
   if (signature !== stage.signature) return fail("question");
+  if (format !== stage.spec.cv || (stage.needsLetter && letter !== stage.spec.letter)) return fail("attachment");
+  // Recheck the inspected destinations across actions and queued handlers.
+  // Only deletion can expose a new input directly in the empty CV slot.
+  const mounting = step === "upload" && stage.removed && !cv && inCv(input);
+  if (!mounting && slots.size !== stage.slots.size) return fail("attachment");
+  for (const [el, identity] of slots) {
+    const prior = stage.slots.get(el);
+    if (mounting && el === input && !prior) continue;
+    if (!prior || prior.length !== identity.length || identity.some((part, i) => part !== prior[i])) return fail("attachment");
+  }
   const unchanged = (one, two) => one && two && one.card === two.card && one.menu === two.menu && one.name === two.name;
   // Export can take a while. Recheck the slots before answering questions
   // and again while the menu and confirmation are open, before losing a CV.
-  if (!stage.cv && !stage.removed) {
-    if (format !== stage.spec.cv || letter !== stage.spec.letter || stage.add !== add || stage.picker !== picker ||
+  if (original) {
+    if (letter !== stage.spec.letter || stage.add !== add || stage.picker !== picker ||
         (task.letterRequested && (!add || disabled(add)))) return fail("attachment");
-    if (selectedFiles.length || (cv ? !cv.uploaded || !unchanged(stage.original, cv) : stage.original)) return fail("saved");
+    if (selected.length || (cv ? !unchanged(stage.original, cv) : stage.original)) return fail("saved");
   }
   const answers = step === "answers" ? data.answers : stage.answers;
   if (questions.some(q => typeof answers?.[q.key] !== "boolean" ||
@@ -302,8 +408,8 @@ export function niJobsApplication(task, step, data) {
         data.spec.cv !== format || (data.spec.letter ?? null) !== letter) return fail("mismatch");
     stage.contact = data.contact;
     if (!cv) return { spec };
-    if (disabled(cv.menu) || cv.menu.getAttribute("aria-expanded") === "true") return fail("saved");
-    stage.prior = new Set(find(action + ',dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[role=menu]'));
+    if (disabled(cv.menu) || norm(cv.menu.getAttribute("aria-expanded")) === "true") return fail("saved");
+    stage.prior = new Set(find(action + ',dialog,[role=dialog],[role=alertdialog],[aria-modal=true i],[role=menu]'));
     cv.menu.click();
     return { menu: true };
   }
@@ -312,6 +418,7 @@ export function niJobsApplication(task, step, data) {
   // A generic Delete elsewhere (particularly a profile action) is never used.
   if (step === "remove" || step === "confirmDelete") {
     if (!task.allowCvDeletion || !stage.prior || stage.removed || stage.cv || !cv || other || disabled(cv.menu)) return fail("saved");
+    const deleteLabel = /^delete(?: (?:file|cv))?$/;
     if (step === "remove") {
       if (stage.deleteRequested) return fail("saved");
       const id = cv.menu.getAttribute("aria-controls");
@@ -319,6 +426,7 @@ export function niJobsApplication(task, step, data) {
       const menu = id ? document.getElementById(id) : menus.length === 1 ? menus[0] : null;
       if (!menu || !visible(menu)) return waiting;
       if (stage.prior.has(menu) || menu.contains(submit) || !menu.matches('[role=menu]') ||
+          (id && document.querySelectorAll("#" + CSS.escape(id)).length !== 1) ||
           (!id && !cv.card.contains(menu) && (!cv.menu.id || menu.getAttribute("aria-labelledby") !== cv.menu.id)) ||
           (menu.hasAttribute("aria-labelledby") && menu.getAttribute("aria-labelledby") !== cv.menu.id) ||
           norm(menu.innerText) !== "preview download delete") return fail("saved");
@@ -326,29 +434,35 @@ export function niJobsApplication(task, step, data) {
       const button = items[0];
       if (items.length !== 1 || (!isButton(button) && !button.matches('[role=menuitem]')) ||
           disabled(button) || button.closest("a,form") || button.matches("[href],[form],[formaction],[data-url],[data-href]") ||
-          (button.hasAttribute("aria-label") && !/^delete(?: (?:file|cv))?$/.test(norm(button.ariaLabel)))) return fail("saved");
-      stage.deleteRequested = true;
+          !menuContext(button.parentElement, menu.parentElement) || !actionMatches(button, deleteLabel)) return fail("saved");
+      stage.deleteRequested = { menu, button };
       button.click();
       return { confirm: true };
     }
     if (!stage.deleteRequested) return fail("saved");
+    const { menu, button } = stage.deleteRequested;
+    if ((menu.isConnected && !actionMatches(menu, menuHint)) ||
+        (button.isConnected && !actionMatches(button, deleteLabel))) return fail("saved");
     if (!dialogs.length) return waiting;
     const [dialog] = dialogs;
     const buttons = find("button", dialog);
     const yes = buttons.filter(el => label(el) === "yes, delete");
+    const no = buttons.filter(el => label(el) === "no, keep");
     if (dialogs.length !== 1 || dialog.contains(submit) || dialog.contains(cv.card) || stage.prior.has(dialog) ||
         norm(dialog.innerText) !== "are you sure you want to delete the file? yes, delete no, keep" ||
         yes.length !== 1 || !isButton(yes[0]) || disabled(yes[0]) ||
-        buttons.filter(el => label(el) === "no, keep").length !== 1 ||
-        (yes[0].hasAttribute("aria-label") && norm(yes[0].ariaLabel) !== "yes, delete")) return fail("saved");
+        buttons.length !== 2 || no.length !== 1 ||
+        !captionsMatch(dialog, el => yes[0].contains(el) ? /^yes, delete$/ : no[0].contains(el) ? /^no, keep$/ :
+          /^are you sure you want to delete the file\?$/)) return fail("saved");
     stage.removed = true;
     yes[0].click();
     return { removed: true };
   }
   if (step === "upload") {
-    if (!stage.removed || selectedFiles.length || stage.add !== add) return fail("saved");
+    if (!stage.removed || selected.length || stage.add !== add) return fail("saved");
     if (cv) return unchanged(stage.original, cv) ? waiting : fail("saved");
     stage.picker = picker;
+    stage.slots = slots;
     return { spec };
   }
 
@@ -372,24 +486,38 @@ export function niJobsApplication(task, step, data) {
     return count === 1 && target === targetInput && targetInput.isConnected && !targetInput.disabled && !document.hasFocus() &&
       url.href === location.href && submit.isConnected && fields.every(el => el.isConnected) && matches(stage.contact);
   }
-  function attach(packet, letter) {
+  async function attach(packet, letter) {
     const target = letter ? extra : input;
-    if (!target || !packet?.name?.endsWith("." + (letter ? spec.letter : format)) || !packet.data ||
-        !choose(letter ? add : picker, target, letter)) return fail("attachment");
+    if (!target || !packet?.name?.endsWith("." + (letter ? spec.letter : format)) || !packet.data) return fail("attachment");
+    if (!data.chosen) {
+      if (!choose(letter ? add : picker, target, letter)) return fail("attachment");
+      if (!await globalThis.__jobsExtraInstructions.waitForHandlers()) return fail("interrupted");
+      // Run the same checks on the live picker, slot and surrounding page
+      // after both click handlers. The DOM reference stays in this world.
+      return niJobsApplication(task, step, { ...data, chosen: target });
+    }
+    if (data.chosen !== target) return fail("attachment");
+    if (pendingFile) {
+      if (!exact(target, pendingFile)) return fail("attachment");
+      stage[letter ? "letter" : "cv"] = { input: target, file: pendingFile };
+      target.dispatchEvent(new Event("change", { bubbles: true }));
+      return { filled: true };
+    }
     const bytes = Uint8Array.from(atob(packet.data), c => c.charCodeAt(0));
     const file = new File([bytes], packet.name, { type: packet.type });
     const files = new DataTransfer();
     files.items.add(file);
     target.files = files.files;
-    if (target.files.length !== 1 || target.files[0] !== file) return fail("attachment");
-    stage[letter ? "letter" : "cv"] = file;
+    if (!exact(target, file)) return fail("attachment");
     target.dispatchEvent(new Event("input", { bubbles: true }));
-    if (target.files[0] !== file || !target.isConnected) return fail("attachment");
-    target.dispatchEvent(new Event("change", { bubbles: true }));
-    return { filled: true };
+    if (!await globalThis.__jobsExtraInstructions.waitForHandlers()) return fail("interrupted");
+    // A queued input handler may have replaced the slot, appended another
+    // file or revealed instructions before change starts the upload.
+    return niJobsApplication(task, step, { ...data, pendingFile: file });
   }
   if (step === "fill") {
-    if (cv || other || selectedFiles.length || stage.cv || stage.picker !== picker || stage.add !== add ||
+    if (data.needsLetter && (!letter || letter !== stage.spec.letter)) return fail("attachment");
+    if (cv || other || selected.length || stage.cv || stage.picker !== picker || stage.add !== add ||
         (stage.original && !stage.removed) || (data.needsLetter && !add)) return fail("saved");
     stage.needsLetter = data.needsLetter;
     return attach(data.cv, false);
@@ -397,8 +525,14 @@ export function niJobsApplication(task, step, data) {
 
   // A hidden input may be cleared after the site uploads its File. Require
   // a fresh, completed upload in the right card, not just a selected file.
-  if (!stage.cv || selectedFiles.some(file => file !== stage.cv && file !== stage.letter)) return fail("attachment");
-  if (cv && (cv.name !== stage.cv.name || cv.card === stage.original?.card)) return fail("attachment");
+  if (!stage.cv) return fail("attachment");
+  for (const el of selected) {
+    // A shared picker holds the most recently attached file.
+    const supporting = el === stage.letter?.input;
+    const expected = supporting ? stage.letter : stage.cv;
+    if (el !== expected.input || el !== (supporting ? extra : input) || !exact(el, expected.file)) return fail("attachment");
+  }
+  if (cv && (cv.name !== stage.cv.file.name || cv.card === stage.original?.card)) return fail("attachment");
   if (!cv?.uploaded || disabled(submit) || !/\bready\b/i.test(area.innerText) || /action required/i.test(area.innerText)) return waiting;
   if (stage.verifiedCv && !unchanged(stage.verifiedCv, cv)) return fail("attachment");
   if (stage.needsLetter && !stage.letter) {
@@ -411,7 +545,7 @@ export function niJobsApplication(task, step, data) {
     return attach(data.letter, true);
   }
   if (stage.letter) {
-    if (other && other.name !== stage.letter.name) return fail("attachment");
+    if (other && other.name !== stage.letter.file.name) return fail("attachment");
     if (!other?.uploaded) return waiting;
   } else if (other) return fail("saved");
 

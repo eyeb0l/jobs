@@ -1,9 +1,10 @@
 import "server-only";
 import { z } from "zod";
+import { ADVERT_CHECKS } from "../../extension/advert.js";
 import { aiAvailable } from "./ai/client";
 import { checkAdvertText, extractJobFromText, importFromAts, jobFromJsonLd } from "./import";
-import { canonicalJobUrl } from "./job-url";
-import { findByUrl, findDuplicate, insertJob } from "./jobs";
+import { advertBoard, canonicalJobUrl } from "./job-url";
+import { DESCRIPTION_LIMIT, findByUrl, findDuplicate, insertJob } from "./jobs";
 import { prescore } from "./matching/heuristic";
 import { getCv, getProfile } from "./profile";
 import { inferRemote } from "./sources/http";
@@ -30,6 +31,7 @@ export const CaptureSchema = z.object({
   text: z.string().max(200_000).optional().default(""),
   selection: z.boolean().optional().default(false),
   incomplete: z.boolean().optional(),
+  advertChecks: z.number().int().optional(),
   /** Shown to you in the extension before saving (and possibly edited). Empty means "work it out". */
   fields: z.object({ title: field, company: field, location: field }).optional().default({ title: "", company: "", location: "" }),
 });
@@ -78,7 +80,15 @@ export async function jobFromCapture(c: Capture): Promise<NormalisedJob> {
     };
   }
   if (!c.selection) job = checkAdvertText(job, [text]);
+  // An older popup can save an exact text match while missing instructions
+  // in the form or its accessible help. Keep the job, but hold automatic
+  // drafting and sending until the complete advert has been confirmed.
+  const unchecked = !c.selection && advertBoard(url) && (c.advertChecks !== ADVERT_CHECKS || c.incomplete === undefined);
   if (c.incomplete) job.descriptionTruncated = true;
+  if (unchecked && !job.descriptionTruncated) {
+    job.descriptionTruncated = true;
+    if (c.text.length < DESCRIPTION_LIMIT) job.descriptionUnverified = true;
+  }
   return {
     ...job,
     source: "manual",

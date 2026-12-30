@@ -29,7 +29,7 @@ API keys are entered in the app (Settings) and stored encrypted. `OPENAI_API_KEY
 
 ## Deploy or update
 
-### Updating auto-apply with extension 1.5.3
+### Updating auto-apply with extension 1.5.4
 
 If auto-apply is in use, stop new work before updating either component. Let any authorised click finish and reconcile uncertain submissions against the board or receipt before retrying. **Stop checks** in extension options also removes site access. Stopping cannot recall an upload or a click already authorised.
 
@@ -37,7 +37,7 @@ After the app update, download the extension from **Settings → Browser extensi
 
 During the check, compare the visible description with the saved text on each board. A heading or table can make two copies differ, but so can a missing application instruction. If the saved text is complete and the warning persists, check the original and apply manually. Do not change the wording just to clear the warning.
 
-The new app and worker pause when paired with an older counterpart. If both are rolled back, the earlier rules apply again, including to previously saved adverts. Keep checks stopped during rollback. No database migration enforces the new restrictions on an old app.
+The app and extension must both support advert check version 3. An older worker can still stop or confirm an attempt. An unfinished attempt needs a fresh check under the new rules. If an older extension saves an entire NIJobs or NIJobFinder advert, Jobs flags the new record for a completeness check. Updating the extension alone does not verify that saved text. Compare it with the full page and form, make any corrections under **Edit details**, confirm completeness and re-assess. If both are rolled back, the earlier rules apply again, including to previously saved adverts. Keep checks stopped during rollback. No database migration enforces the new restrictions on an old app.
 
 ### Release the app
 

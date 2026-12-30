@@ -24,6 +24,20 @@ const add = (title: string, n: number) => insertJob({
 async function seedJobs() {
   if (seed === "calls") return get<{ calls: number }>("SELECT COUNT(*) AS calls FROM ai_usage");
   run("DELETE FROM jobs WHERE source = ?", source);
+  if (seed === "unchecked") {
+    const { jobFromCapture, CaptureSchema } = await import("../../../src/lib/capture");
+    const { assessJob } = await import("../../../src/lib/matching/assess");
+    const description = "Work with the Belfast exhibitions team to coordinate bookings, meet visiting artists and manage the gallery diary. " +
+      "Help the team to prepare exhibits and keep accurate records of items on loan and upcoming events.";
+    const job = await jobFromCapture(CaptureSchema.parse({
+      url: "https://www.nijobs.com/job/900099819", text: description,
+      jsonLd: [JSON.stringify({ "@type": "JobPosting", title: "Gallery assistant", description })],
+    }));
+    const id = insertJob({ ...job, source }, { triage: "saved", prescore: 75, filterReason: null, coverLetterRequested: null, locationOk: true });
+    const result = await assessJob(id);
+    if (!result.ok) throw new Error(result.error);
+    return { id };
+  }
   if (seed === "pages") {
     tx(() => {
       for (let i = 1; i <= 201; i++) add(`Northstar ${i}`, i);

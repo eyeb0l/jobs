@@ -154,6 +154,8 @@ export interface NormalisedJob {
   contractType?: string | null;
   description: string;
   descriptionTruncated?: boolean;
+  /** The text matched, but an older extension couldn't check the rest of the form. */
+  descriptionUnverified?: boolean;
   postedAt?: string | null;
   closingDate?: string | null;
 }

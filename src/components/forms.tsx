@@ -56,6 +56,7 @@ export function ActionForm({
   children,
   className,
   refreshFieldsOnSuccess,
+  revision,
   keepFields,
   messagePosition = "bottom",
   saveLabel,
@@ -67,6 +68,8 @@ export function ActionForm({
   children: ReactNode;
   className?: string;
   refreshFieldsOnSuccess?: boolean;
+  /** Keep a dirty draft and its hidden revision together across server refreshes. */
+  revision?: string;
   /** Leave the fields as submitted after a save. A reset would put controlled fields back to their old values. */
   keepFields?: boolean;
   messagePosition?: "top" | "bottom";
@@ -79,10 +82,12 @@ export function ActionForm({
   const [saves, setSaves] = useState(0);
   const [edited, setEdited] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<{ revision: string; fields: ReactNode } | null>(null);
   const preserve = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   useUnsavedChanges(dirty && (!!saveLabel || protectEdits));
   function change() {
+    if (revision && !draft) setDraft({ revision, fields: children });
     setEdited(true);
     setDirty(true);
     preserve.current = true;
@@ -93,6 +98,7 @@ export function ActionForm({
     const result = await action(previous, data);
     if (!result?.ok) preserve.current = true;
     if (result?.ok && !preserve.current) {
+      setDraft(null);
       setDirty(false);
       setSaves(current => current + 1);
     }
@@ -135,7 +141,9 @@ export function ActionForm({
       }}>
       {messagePosition === "top" && msg}
       <SaveCount value={saves}>
-        <Fragment key={refreshFieldsOnSuccess ? saves : undefined}>{children}</Fragment>
+        <Fragment key={draft?.revision ?? revision ?? (refreshFieldsOnSuccess ? saves : undefined)}>
+          {draft ? draft.fields : children}
+        </Fragment>
       </SaveCount>
       {saveLabel ? (
         <div className={cx("col-span-full flex flex-wrap items-center gap-3", dirty && state?.ok === false && !edited && "max-sm:flex-col max-sm:items-start", (dirty || state || pending) && "sticky-save")}>

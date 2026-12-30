@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ADVERT_CHECKS } from "../../extension/advert.js";
 import { execFileSync } from "node:child_process";
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -11,14 +12,15 @@ process.env.JOBS_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-unit-"))
 process.env.JOBS_AI_PROVIDER = "";
 for (const k of ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]) delete process.env[k];
 
-const { canonicalJobUrl } = await import("../../src/lib/job-url");
+const { advertBoard, canonicalJobUrl, directListing } = await import("../../src/lib/job-url");
 const { dedupeKeyOf } = await import("../../src/lib/jobs");
 const { CaptureSchema, jobFromCapture, saveImportedJob } = await import("../../src/lib/capture");
 const { importFromUrl } = await import("../../src/lib/import");
 const { createApiToken, listApiTokens, revokeApiToken, tokenFromRequest } = await import("../../src/lib/api-tokens");
 const { zip } = await import("../../src/lib/zip");
 const { db, run } = await import("../../src/lib/db");
-const { findByUrl, insertJob } = await import("../../src/lib/jobs");
+const { writingHold } = await import("../../src/lib/bulk-review");
+const { findByUrl, insertJob, getJob, updateJobDetails, DESCRIPTION_LIMIT } = await import("../../src/lib/jobs");
 
 const ADVERT = "We are hiring a Data Analyst in Belfast. You will build Power BI dashboards, write SQL and work with stakeholders across the business. Salary £35,000.";
 
@@ -134,11 +136,96 @@ test("a visible instruction missing from the structured board advert marks the c
   const description = ADVERT + " " + ADVERT;
   const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Data Analyst", description })];
   for (const url of ["https://www.nijobs.com/job/108765432", "https://www.nijobfinder.co.uk/job/2061049/data-analyst/"]) {
-    const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text }));
+    const capture = (text: string) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text, advertChecks: ADVERT_CHECKS, incomplete: false }));
     assert.equal(!!(await capture(description.replaceAll(" ", "\n"))).descriptionTruncated, false);
     assert.ok((await capture(description + " Include a personal statement.")).descriptionTruncated);
     assert.ok((await capture("")).descriptionTruncated);
-    assert.ok((await jobFromCapture(CaptureSchema.parse({ url, jsonLd, text: description, incomplete: true }))).descriptionTruncated);
+    assert.ok((await jobFromCapture(CaptureSchema.parse({ url, jsonLd, text: description, advertChecks: ADVERT_CHECKS, incomplete: true }))).descriptionTruncated);
+  }
+});
+
+test("a board link excluded from automatic navigation still requires a full advert check", async t => {
+  const text = ADVERT + " " + ADVERT;
+  const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Analyst", description: text })];
+  let url = "", extra = "";
+  t.mock.method(dns, "lookup", async () => [{ address: "192.0.2.1", family: 4 }]);
+  t.mock.method(globalThis, "fetch", async (input: unknown) => {
+    assert.equal(String(input), url);
+    return new Response(`<script type="application/ld+json">${jsonLd[0]}</script>
+      <section id="job-description"><div class="mds-prose">${text}</div></section>${extra}`);
+  });
+  for (url of [finderUrl(0) + "?returnUrl=%2Fjobs%2F", finderUrl(0) + "?utm_source=https%3A%2F%2Fexample.org",
+    "https://nijobs.com/job/108765432?jobId=999999999"]) {
+    assert.equal(directListing(canonicalJobUrl(url)), null);
+    const capture = (fields: object) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text, ...fields }));
+    const legacy = await capture({ incomplete: false });
+    assert.ok(legacy.descriptionTruncated && legacy.descriptionUnverified, url);
+    const checked = { incomplete: false, advertChecks: ADVERT_CHECKS };
+    assert.ok(!(await capture(checked)).descriptionTruncated, url);
+    assert.ok((await capture({ ...checked, text: text + " More instructions." })).descriptionTruncated, url);
+    extra = "";
+    assert.ok(!(await importFromUrl(url)).descriptionTruncated, url);
+    extra = '<form><input aria-description="Do not use AI."></form>';
+    assert.ok((await importFromUrl(url)).descriptionTruncated, url);
+  }
+  assert.equal(advertBoard("https://www.nijobs.com.example.org/job/108765432"), null);
+  assert.equal(advertBoard("https://example.org/jobs?next=nijobfinder.co.uk"), null);
+});
+
+test("a legacy board capture is saveable but cannot authorise writing or a form", async () => {
+  for (const url of ["https://www.nijobs.com/job/998877661", "https://www.nijobfinder.co.uk/job/9061049/"]) {
+    const text = ADVERT + " " + ADVERT;
+    const jsonLd = [JSON.stringify({ "@type": "JobPosting", title: "Analyst " + new URL(url).hostname, description: text })];
+    const capture = (details: object) => jobFromCapture(CaptureSchema.parse({ url, jsonLd, text, ...details }));
+    for (const advertChecks of [undefined, 1, 2, ADVERT_CHECKS + 1]) {
+      assert.ok((await capture({ advertChecks, incomplete: false })).descriptionTruncated);
+    }
+    assert.ok((await capture({ advertChecks: ADVERT_CHECKS })).descriptionTruncated);
+    assert.ok(!(await capture({ advertChecks: ADVERT_CHECKS, incomplete: false })).descriptionTruncated);
+    assert.ok(!(await capture({ selection: true, fields: { title: "Selected advert" } })).descriptionTruncated);
+    const saved = saveImportedJob(await capture({ incomplete: false }));
+    const policy = getJob(saved.id)!.documentPolicy;
+    assert.equal(policy.packets === "review" && policy.reason, "incomplete");
+    assert.ok(writingHold(policy));
+    // Resaving a duplicate never changes the original, including its hold.
+    const repeated = saveImportedJob(await capture({ advertChecks: ADVERT_CHECKS, incomplete: false }));
+    assert.deepEqual(repeated, { id: saved.id, duplicate: true });
+    assert.deepEqual(getJob(saved.id)!.documentPolicy, policy);
+
+    // Confirming a matching capture invalidates the old assessment and
+    // its letter hint, even if the text is unchanged.
+    const { id } = saved;
+    const { advertRevision: revision, descriptionUnverified } = getJob(id)!;
+    assert.equal(descriptionUnverified, true);
+    const same = { description: text, descriptionTruncated: false };
+    updateJobDetails(id, same);
+    assert.equal(getJob(id)!.descriptionTruncated, true);
+    run("UPDATE jobs SET match_basis = 'checked', cover_letter_requested = 1 WHERE id = ?", id);
+    assert.equal(updateJobDetails(id, same, "wrong revision"), "stale");
+    assert.equal(getJob(id)!.matchBasis, "checked");
+    updateJobDetails(id, same, revision);
+    const verified = getJob(id)!;
+    assert.equal(verified.descriptionTruncated, false);
+    assert.equal(verified.descriptionUnverified, false);
+    assert.notEqual(verified.advertRevision, revision);
+    assert.equal(verified.matchBasis, null);
+    assert.equal(verified.documentPolicy.requested, false);
+    assert.equal(updateJobDetails(id, { ...same, description: "Overwrite" }, revision), "stale");
+    assert.equal(getJob(id)!.description, text);
+    const corrected = text + " Do not use AI.";
+    updateJobDetails(id, { description: corrected }, verified.advertRevision);
+    for (const old of [revision, verified.advertRevision]) {
+      assert.equal(updateJobDetails(id, { salaryText: "Edited salary", description: text }, old), "stale");
+      const latest = getJob(id)!;
+      assert.notEqual(latest.salaryText, "Edited salary");
+      assert.equal(latest.description, corrected);
+      assert.equal(latest.documentPolicy.packets === "review" && latest.documentPolicy.reason, "authorship");
+    }
+    for (const details of [{ incomplete: true }, { text: "" }, { text: text + " No AI." }, { text: text.padEnd(DESCRIPTION_LIMIT) }]) {
+      const incomplete = await capture(details);
+      assert.ok(incomplete.descriptionTruncated);
+      assert.ok(!incomplete.descriptionUnverified);
+    }
   }
 });
 

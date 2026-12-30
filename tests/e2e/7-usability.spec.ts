@@ -5,7 +5,7 @@ import { expect, login, signIn, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(command: "pages" | "editor" | "deadlines" | "comparison" | "calls" | "clean") {
+function fixture(command: "pages" | "editor" | "deadlines" | "comparison" | "calls" | "clean" | "unchecked") {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/browsing.ts", command], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
@@ -304,6 +304,82 @@ test("usability: offer manual selection when the clipboard is unavailable", asyn
   await connection.getByRole("button", { name: "Disconnect" }).click();
   await expect(connection).toHaveCount(0);
   await expect(code).toHaveCount(0);
+});
+
+test("an older extension capture can be verified without altering a matching advert", async ({ page }, info) => {
+  await login(page);
+  const { id } = fixture("unchecked");
+  try {
+    await page.goto(`/jobs/${id}`);
+    await expect(page.locator("#documents")).toContainText("Incomplete advert.");
+    await expect(page.getByText(/extension couldn’t check the whole page/)).toBeVisible();
+    await page.getByText("Edit details", { exact: true }).click();
+    const confirm = page.getByLabel(/checked the original page/);
+    const text = await page.getByLabel("Advert text").inputValue();
+    await expect(confirm).not.toBeChecked();
+    const save = page.getByRole("button", { name: "Save details" });
+    await save.click();
+    await expect(page.getByText(/Job details saved/)).toBeVisible();
+    await expect(page.locator("#documents")).toContainText("Incomplete advert.");
+    await shot(page, "advert-check", info.project.name);
+    await page.setViewportSize({ width: 320, height: 740 });
+    await fits(page);
+    await confirm.check();
+    await shot(page, "advert-check-phone", info.project.name);
+    await save.click();
+    await expect(page.getByText(/Advert checked/)).toBeVisible();
+    await expect(confirm).toHaveCount(0);
+    await expect(page.getByLabel("Advert text")).toHaveValue(text);
+    await expect(page.locator("#documents")).not.toContainText("Incomplete advert.");
+    await expect(page.getByText(/This assessment may be out of date/)).toBeVisible();
+    // The same editor now owns the revision produced by its successful save.
+    await page.getByLabel("Salary", { exact: true }).fill("£36,000");
+    await save.click();
+    await expect(page.getByText(/Job details saved/)).toBeVisible();
+    await page.reload();
+    await expect(page.getByLabel("Salary", { exact: true })).toHaveValue("£36,000");
+    await expect(page.locator("#documents")).not.toContainText("Incomplete advert.");
+  } finally {
+    fixture("clean");
+  }
+});
+
+test("a stale job editor cannot replace a corrected instruction with an unchecked salary edit", async ({ page }) => {
+  await login(page);
+  const { id } = fixture("unchecked");
+  const other = await page.context().newPage();
+  try {
+    for (const tab of [page, other]) {
+      await tab.goto(`/jobs/${id}`);
+      await tab.getByText("Edit details", { exact: true }).click();
+      await expect(tab.getByLabel(/checked the original page/)).not.toBeChecked();
+    }
+    const advert = page.getByLabel("Advert text");
+    await advert.fill((await advert.inputValue()) + " Do not use AI.");
+    await page.getByLabel(/checked the original page/).check();
+    await page.getByRole("button", { name: "Save details" }).click();
+    await expect(page.getByText(/Advert checked/)).toBeVisible();
+    await other.getByLabel("Salary", { exact: true }).fill("£40,000");
+    await other.getByRole("button", { name: "Save details" }).click();
+    await expect(other.getByText(/The advert changed/)).toBeVisible();
+    await expect(other.getByLabel("Salary", { exact: true })).toHaveValue("£40,000");
+
+    // Revalidating the job from a sibling form must not pair the new
+    // revision with the old draft, even when its advert field is untouched.
+    await other.getByTitle("Remove from saved", { exact: true }).click();
+    await expect(other.getByTitle("Save job", { exact: true })).toBeVisible();
+    await expect(other.locator("#instruction-0")).toHaveText("Do not use AI.");
+    await other.getByLabel("Salary", { exact: true }).fill("£41,000");
+    await other.getByRole("button", { name: "Save details" }).click();
+    await expect(other.getByText(/The advert changed/)).toBeVisible();
+    await expect(other.getByLabel("Salary", { exact: true })).toHaveValue("£41,000");
+    await page.reload();
+    await expect(page.locator("#instruction-0")).toHaveText("Do not use AI.");
+    await expect(page.getByLabel("Salary", { exact: true })).not.toHaveValue(/£4[01],000/);
+  } finally {
+    await other.close();
+    fixture("clean");
+  }
 });
 
 test("a clipped advert stays on hold until corrected, then links to conflicting instructions", async ({ page }, info) => {

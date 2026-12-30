@@ -7,7 +7,7 @@ import type { JobSearch } from "./job-search";
 import { canonicalJobUrl, directListing, jobListing, linkKey, urlDedupeKey } from "./job-url";
 import { assessLocation, classifyJobLocation, needsMove } from "./location";
 import { adaptiveColumns, adaptiveShift, type AdaptiveAttributes, type AdaptiveEvidence } from "./matching/adaptive";
-import { advertDocuments, documentWarning, type AdvertDocuments } from "./matching/documents";
+import { advertBatch, analyseAdvert, documentWarning, type AdvertDocuments } from "./matching/documents";
 import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
@@ -140,6 +140,20 @@ function regionsOf({ remote_regions }: Pick<JobRow, "remote_regions">): string[]
 
 export const DESCRIPTION_LIMIT = 60_000;
 
+// Both 1 (missing text) and 2 (missing check) hold every automatic action.
+// Only a missing check can be resolved without changing the saved words.
+const UNCHECKED = 2;
+export type EditableJob = Job & { advertRevision: string; descriptionUnverified: boolean };
+
+// Every editor submits its copy of the text, even for salary-only edits.
+// A correction in another tab must survive a later save from this form.
+const editFields = ["id", "title", "company", "location", "remote", "salary_text", "contract_type",
+  "url", "apply_url", "external_id", "description", "description_truncated", "closing_date"] as const;
+type EditRow = Pick<JobRow, typeof editFields[number]>;
+function editRevision(r: EditRow) {
+  return sha256(JSON.stringify(editFields.map(key => r[key])));
+}
+
 const normaliseLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
 
 // The browser may already have cut pasted text at maxlength. A trailing
@@ -149,18 +163,40 @@ export function advertInput(raw: string) {
   return text.length >= DESCRIPTION_LIMIT ? text : text.trim();
 }
 
+// The list, job page and application checks often read the same advert.
+// Keep only digests, decisions and source offsets. Key the exact text (including lone UTF-16
+// surrogates) and the assessment hint, never the job id or its timestamp.
+// Captured length and truncation still apply on every read below.
+type Reading = ReturnType<typeof analyseAdvert>;
+type AdvertRow = Pick<JobRow, "description" | "description_truncated" | "cover_letter_requested">;
+const recentPolicies = new Map<string, Reading>();
+function readPolicy(text: string, requested: boolean, analyse: typeof analyseAdvert): Reading {
+  const key = sha256(JSON.stringify([text, requested]));
+  const hit = recentPolicies.get(key);
+  if (hit) return hit;
+  const result = analyse(text, requested);
+  if (recentPolicies.size >= 256) recentPolicies.delete(recentPolicies.keys().next().value!);
+  recentPolicies.set(key, result);
+  return result;
+}
+
 // Older rows can reach the storage limit without a truncation flag. An unseen
 // instruction could change what the employer accepts, even after assessment.
-export function documentPolicyFor(r: Pick<JobRow, "description" | "description_truncated" | "cover_letter_requested">): AdvertDocuments {
-  const policy = advertDocuments(r.description, r.cover_letter_requested === 1);
-  if (policy.packets === "review" && policy.reason === "authorship") return policy;
+function readJobAdvert(r: AdvertRow, analyse = analyseAdvert): Reading {
+  const result = readPolicy(r.description, r.cover_letter_requested === 1, analyse);
+  const { policy } = result;
+  if (policy.packets === "review" && policy.reason === "authorship") return result;
   if (r.description_truncated || r.description.length >= DESCRIPTION_LIMIT) {
-    return { ...policy, packets: "review", reason: "incomplete" };
+    return { policy: { ...policy, packets: "review", reason: "incomplete" }, passages: [] };
   }
   if (r.description.length > JOB_TEXT_LIMIT && policy.packets !== "review") {
-    return { ...policy, packets: "review", reason: "length" };
+    return { policy: { ...policy, packets: "review", reason: "length" }, passages: [] };
   }
-  return policy;
+  return result;
+}
+
+export function documentPolicyFor(r: AdvertRow): AdvertDocuments {
+  return { ...readJobAdvert(r).policy };
 }
 
 // Finder's message field is compulsory. NIJobs tells us which control
@@ -177,8 +213,25 @@ export function documentCheck(policy: AdvertDocuments, warning: string | null) {
   return warning ? "instructions" as const : null;
 }
 
+function jobReader() {
+  const analyse = advertBatch();
+  return (r: JobRow) => jobWithPolicy(r, { ...readJobAdvert(r, analyse).policy });
+}
+
 function toJob(r: JobRow): Job {
-  const documentPolicy = documentPolicyFor(r);
+  return jobWithPolicy(r, documentPolicyFor(r));
+}
+
+function jobWithPolicy(r: JobRow, documentPolicy: AdvertDocuments): Job {
+  return {
+    ...jobDetails(r),
+    documentPolicy,
+    documentWarning: applicationWarning(documentPolicy, r.apply_url || r.url),
+    coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
+  };
+}
+
+function jobDetails(r: JobRow) {
   return {
     id: r.id,
     source: r.source,
@@ -217,9 +270,6 @@ function toJob(r: JobRow): Job {
     screenedAt: r.screened_at ?? null,
     screenError: r.screen_error ?? null,
     screenReviewOnly: !!r.screen_review_only,
-    documentPolicy,
-    documentWarning: applicationWarning(documentPolicy, r.apply_url || r.url),
-    coverLetterRequested: documentPolicy.requested || (r.cover_letter_requested === null ? null : false),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     applicationStatus: r.application_status ?? null,
@@ -281,7 +331,7 @@ export function findForApplicationPage(url: string): Job | null {
 
 /** Saved jobs (including ones you're applying for), most recently touched first. */
 export function recentSavedJobs(limit = 25): Job[] {
-  return all<JobRow>(`${SELECT} WHERE j.triage = 'saved' ORDER BY j.updated_at DESC LIMIT ?`, limit).map(toJob);
+  return all<JobRow>(`${SELECT} WHERE j.triage = 'saved' ORDER BY j.updated_at DESC LIMIT ?`, limit).map(jobReader());
 }
 
 // A recruiter introduction participates in vacancy matching once an advert is attached.
@@ -353,7 +403,7 @@ export function insertJob(
     j.salaryText ?? null,
     j.contractType ?? null,
     j.description.slice(0, DESCRIPTION_LIMIT),
-    j.descriptionTruncated || j.description.length >= DESCRIPTION_LIMIT ? 1 : 0,
+    j.description.length >= DESCRIPTION_LIMIT ? 1 : j.descriptionUnverified ? UNCHECKED : Number(!!j.descriptionTruncated),
     j.postedAt ?? null,
     j.closingDate ?? null,
     dedupeKeyOf(j),
@@ -373,7 +423,7 @@ export function insertJob(
   return id;
 }
 
-export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
+export function updateJobDetails(id: string, j: Partial<NormalisedJob>, expectedRevision?: string) {
   const map: Record<string, unknown> = {
     title: j.title,
     company: j.company,
@@ -388,11 +438,17 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>) {
     description: j.description?.slice(0, DESCRIPTION_LIMIT),
     closing_date: j.closingDate,
   };
-  tx(() => {
-    const current = get<Pick<JobRow, "title" | "company" | "location" | "url" | "apply_url" | "external_id" | "description">>(
-      "SELECT title, company, location, url, apply_url, external_id, description FROM jobs WHERE id = ?", id,
-    );
+  return tx(() => {
+    const current = get<EditRow>(`SELECT ${editFields.join(", ")} FROM jobs WHERE id = ?`, id);
     if (!current) throw new Error("Job not found.");
+    if (expectedRevision !== undefined) {
+      if (expectedRevision !== editRevision(current)) return "stale";
+      if (current.description_truncated === UNCHECKED && current.description.length < DESCRIPTION_LIMIT &&
+          j.descriptionTruncated === false && j.description?.trim() && j.description.length < DESCRIPTION_LIMIT) {
+        map.description_truncated = 0;
+        map.cover_letter_requested = map.match_basis = null;
+      }
+    }
     // The form sends LF even for legacy CRLF adverts. Keep the exact text
     // used in the assessment hash when the words and line breaks match.
     if (j.description !== undefined && normaliseLineEndings(j.description) === normaliseLineEndings(current.description)) {
@@ -438,11 +494,17 @@ const tables = "FROM jobs j LEFT JOIN applications a ON a.job_id = j.id";
 const columns = `j.*, a.status AS application_status, ${HAS_VACANCY} AS has_vacancy`;
 const SELECT = `SELECT ${columns} ${tables}`;
 
-export function getJob(id: string): (Job & { match: MatchResult | null; screen: ScreenResult | null }) | null {
+export function getJob(id: string): (EditableJob & { match: MatchResult | null; screen: ScreenResult | null; documentPassages: Reading["passages"] }) | null {
   const row = get<JobRow>(`${SELECT} WHERE j.id = ?`, id);
   if (!row) return null;
+  // Only details need the source ranges. Hand out copies of both so a
+  // caller cannot alter the interpretation used by the next check.
+  const { policy, passages } = readJobAdvert(row);
   return {
-    ...toJob(row),
+    ...jobWithPolicy(row, { ...policy }),
+    documentPassages: passages.map(p => ({ ...p })),
+    advertRevision: editRevision(row),
+    descriptionUnverified: row.description_truncated === UNCHECKED && row.description.length < DESCRIPTION_LIMIT,
     match: openJSON<MatchResult>(row.match_json, `job.match:${id}`),
     screen: openJSON<ScreenResult>(row.screen_json ?? null, `job.screen:${id}`),
   };
@@ -450,7 +512,7 @@ export function getJob(id: string): (Job & { match: MatchResult | null; screen: 
 
 /** Jobs in the order of the given IDs. */
 export function jobsById(ids: string[]): Job[] {
-  return all<JobRow>(`${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`, JSON.stringify(ids)).map(toJob);
+  return all<JobRow>(`${SELECT} JOIN json_each(?) picked ON j.id = picked.value ORDER BY picked.key`, JSON.stringify(ids)).map(jobReader());
 }
 
 export const LOCATION_FILTERS = { local: "Local & remote", relocation: "Relocation", remote: "Remote only" } as const;
@@ -591,7 +653,7 @@ function listByCv(from: string, params: (string | number)[], limit: number, offs
   const today = ukDate();
   if (!matcher.ready) {
     return all<JobRow>(`SELECT ${columns} ${from} ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id LIMIT ? OFFSET ?`,
-      ...params, limit, offset).map(toJob);
+      ...params, limit, offset).map(jobReader());
   }
   const rows = db().prepare(`SELECT j.id, ${adaptiveColumns}, j.description, j.closing_date, j.remote, j.remote_regions,
     j.found_near, j.salary_min, j.salary_max, j.salary_period, j.salary_currency, j.salary_text, a.id AS tracked, COALESCE(j.posted_at, j.created_at) AS recent ${from}`).iterate(...params);
@@ -633,7 +695,7 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): Ranked
   const offset = Math.max(0, f.offset ?? 0);
   if (f.sort === "cv") return listByCv(from, params, limit, offset, evidence);
   if (!evidence || f.sort === "recent" || f.sort === "closing" || !Array.from(evidence.groups.values()).some((g) => g.shift)) {
-    return all<JobRow>(`SELECT ${columns} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(toJob);
+    return all<JobRow>(`SELECT ${columns} ${from} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, limit, offset).map(jobReader());
   }
 
   // Rank the complete filtered pool before limiting. Read the large advert and
@@ -737,7 +799,7 @@ export const SCREEN_BLOCKER_CUTOFF = 0.8;
 export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null, automatic = false): Job[] {
   const base = `${SELECT} WHERE ${PENDING_ASSESSMENT}${automatic ? " AND j.screen_review_only = 0" : ""}`;
   if (minScreen === null) {
-    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, ukDayStart(), minPrescore, limit).map(toJob);
+    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, ukDayStart(), minPrescore, limit).map(jobReader());
   }
   return all<JobRow>(
     `${base} AND CASE WHEN j.screen_score IS NOT NULL
@@ -749,7 +811,7 @@ export function unscoredCandidates(minPrescore: number, limit: number, minScreen
     SCREEN_BLOCKER_CUTOFF,
     minPrescore,
     limit,
-  ).map(toJob);
+  ).map(jobReader());
 }
 
 /** Re-rank outstanding broad searches against today's CV and preferences.
@@ -767,7 +829,9 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
     ${onlyId ? "AND j.id = ?" : ""}`).iterate(...(onlyId ? [onlyId] : []));
   const ranked = [];
   for (const row of rows) {
-    const job = toJob(row as unknown as JobRow);
+    // Only ids and scores leave this scan. Resolve document rules when
+    // a job is read, without filling the policy cache with the backlog.
+    const job = jobDetails(row as unknown as JobRow);
     if (deadlinePassed(job.closingDate, today) || Date.parse(job.postedAt ?? job.createdAt) < cutoff ||
         (!search.includeRemote && job.remote === "remote") || !assessLocation(job, profile, search).ok ||
         belowSalary(job, profile.salaryMin) || keywordExclusion(job, profile)) continue;
@@ -784,7 +848,7 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
 export function unscreenedCandidates(limit: number): Job[] {
   return all<JobRow>(
     `${SELECT} WHERE ${PENDING_SCREEN} ORDER BY j.created_at DESC LIMIT ?`, ukDayStart(), limit,
-  ).map(toJob);
+  ).map(jobReader());
 }
 
 export function saveScreen(job: Job, screen: ScreenResult, model: string) {

@@ -3,8 +3,8 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { z } from "zod";
 import { load } from "cheerio/slim";
-import { advertNotices } from "../../extension/advert.js";
-import { directListing } from "./job-url";
+import { advertNotices, type AdvertLabel, type DocumentField } from "../../extension/advert.js";
+import { advertBoard, directListing } from "./job-url";
 import { advertDocuments } from "./matching/documents";
 import { aiAvailable, generateStructured } from "./ai/client";
 import { UK_CONTEXT } from "./ai/prompts";
@@ -250,12 +250,12 @@ export async function importFromAts(url: URL): Promise<NormalisedJob | null> {
   return match ? { ...match, source: "manual", externalId: null, url: url.toString() } : null;
 }
 
-// Direct forms need an exact match. Other sites can include unrelated page
+// Supported boards need an exact match. Other sites can include unrelated page
 // furniture, but a visible writing restriction still has to stop bulk drafting.
 export function checkAdvertText(job: NormalisedJob, bodies: string[]): NormalisedJob {
   const expected = advertWords(job.description);
   if (expected && bodies.length && bodies.every(text => advertWords(text) === expected)) return job;
-  if (!directListing(job.url) && !bodies.some(text => {
+  if (!advertBoard(job.url) && !bodies.some(text => {
     const policy = advertDocuments(text);
     return policy.packets === "review" && policy.reason === "authorship";
   })) return job;
@@ -263,24 +263,194 @@ export function checkAdvertText(job: NormalisedJob, bodies: string[]): Normalise
 }
 
 function checkAdvertPage(job: NormalisedJob, html: string) {
-  const target = directListing(job.url);
+  const target = advertBoard(job.url);
   if (!target) return checkAdvertText(job, [pageText(html)]);
   const $ = load(html);
-  const css = target.site === "NIJobFinder" ? "#job-description .mds-prose"
+  const css = target === "NIJobFinder" ? "#job-description .mds-prose"
     : "[itemprop=description],[data-at=job-ad-description],[data-testid=job-description],#job-description,#jobDescriptionText";
   const bodies = $(css).toArray().map(el => htmlToText($(el).html()));
-  // Mark labels as separate blocks, including those with a missing target.
-  // Inline markup can split a word or separate words via CSS. Check both
-  // readings without altering the verified description.
-  $(css + ",head,script,style,template,noscript,button,textarea,select,[hidden]").remove();
-  const controls = $("label[for],label:has(input)");
-  const labels = controls.toArray().map(el => $(el).html());
-  controls.remove();
-  // The extension reads each fact label and value as a separate block.
-  $("dt,dd").before("\n").after("\n");
+  const page = new URL(job.url!);
+  const board = page.hostname.replace(/^www\./, "");
+  const base = URL.parse($("base[href]").first().attr("href") ?? "", job.url!) ?? job.url!;
+  // We can see literal instructions in embedded CSS without fetching
+  // stylesheets. Static HTML cannot tell which element the rule affects,
+  // so do not exempt an upload link if a rule might change its caption.
+  const styles = $("style").text();
+  let generatedCaption = false;
+  for (const [, value] of styles.matchAll(/(?<![\w-])content\s*:\s*([^;}]*)/gi)) {
+    if (/^(?:none|normal|""|'')\s*$/i.test(value)) continue;
+    generatedCaption = true;
+    if (/["']/.test(value) && advertNotices([value])) return { ...job, descriptionTruncated: true };
+  }
+  // Accessible help can refer to hidden text or land inside a verified
+  // region. Resolve IDs before removing either. The first duplicate wins,
+  // matching document.getElementById in the live check.
+  $("head,script,style,template,noscript").remove();
+  $("textarea,select").empty();
+  $("input:not([type=button],[type=submit])").removeAttr("value");
+  // Explicit inline display overrides the HTML hidden state. Other
+  // stylesheets can only be evaluated in the live browser.
+  $("[style]").each((_, el) => {
+    const values = el.attribs.style.split(";").map(style =>
+      /^\s*display\s*:\s*([\w-]+)\s*(!\s*important)?\s*$/i.exec(style)).filter(Boolean);
+    const value = (values.findLast(v => v?.[2]) ?? values.at(-1))?.[1].toLowerCase();
+    if (value === "none") $(el).attr("hidden", "");
+    else if (value && /^(?:block|inline(?:-block|-flex|-grid)?|contents|flex|grid|list-item|table(?:-row|-cell)?)$/.test(value)) {
+      $(el).removeAttr("hidden");
+    }
+  });
+  const ids = $("[id]").toArray();
+  type Element = (typeof ids)[number];
+  const targets = new Map(ids.reverse().map(el => [el.attribs.id, el]));
+  function controlFor(el: Element) {
+    return el.name !== "label" ? el : el.attribs.for !== undefined ? targets.get(el.attribs.for)
+      : $(el).find("button,input:not([type=hidden]),meter,output,progress,select,textarea").get(0);
+  }
+  function documentField(el: Element): DocumentField | null {
+    const control = controlFor(el);
+    if (control && $(control).is("input[type=file]")) return "file";
+    return control?.name === "textarea" ? "textarea" : null;
+  }
+  function caption(el: Element | undefined, named = false): [string, string] {
+    if (!el || (!named && $(el).is(css))) return ["", ""];
+    const copy = $("<div>").append($(el).clone());
+    if (!named) {
+      copy.find(css + ",[hidden]").remove();
+      copy.children().find("label").filter((_, child) => !!documentField(child)).remove();
+      copy.children().removeAttr("aria-label");
+    }
+    copy.find("input,textarea,select").remove();
+    copy.find("img[alt],[aria-label]").each((_, child) => {
+      $(child).before($("<span>").text(child.attribs.alt || child.attribs["aria-label"] || ""));
+    });
+    const html = copy.html();
+    return [htmlToText(html), htmlToText(html, " ")];
+  }
+  function adjacentText(el: Element, after = false, buttons = false) {
+    const side = after ? "next" : "prev";
+    const separateLinks = el.name === "a" || el.name === "label";
+    const inline = (separateLinks ? "" : "a,") + "span,em,strong,b,i,small,mark,u";
+    const boundary = (separateLinks ? "a," : "") + "button,input,textarea,select";
+    const control = el.name === "label" ? targets.get(el.attribs.for) : null;
+    let s = "";
+    let node: NonNullable<Element["next"]> = el;
+    for (let i = 0; i < 16 && s.length < 120; i++) {
+      if (!node[side] && node.parent?.type === "tag" && $(node.parent).is(inline)) {
+        node = node.parent;
+        continue;
+      }
+      const neighbour: Element["next"] = node[side];
+      if (!neighbour) break;
+      node = neighbour;
+      if (node === control || node.type === "comment" || (node.type === "tag" && $(node).is("br,wbr,[hidden]"))) continue;
+      let part: string;
+      if (node.type === "text") part = node.data;
+      else if (node.type === "tag" && ($(node).is(inline) || (buttons && $(node).is("button,[role=menuitem]"))) &&
+          !$(node).find(boundary).length) {
+        part = caption(node)[1];
+      } else break;
+      s = after ? s + " " + part.slice(0, 120) : part.slice(-120) + " " + s;
+    }
+    return s.trim();
+  }
+  // Mirror the browser's contact-heading check. Preserve the original for
+  // any other control that references the same ID until help is checked.
+  const contactGroups = new Map<Element, Element>();
+  if (!generatedCaption) for (const el of $("form fieldset > legend:first-child,form section > :is(h2,h3,h4,h5,h6):first-child").toArray()) {
+    if (!("attribs" in el) || el.parent?.type !== "tag" || el.childNodes.length !== 1 ||
+        !/^(?:your\s+)?personal\s+(?:details|information)$/i.test($(el).text().trim()) ||
+        Object.keys(el.attribs).some(name => !/^(?:id|class)$/.test(name))) continue;
+    const group = el.parent;
+    const label = group.attribs["aria-labelledby"];
+    if (Object.keys(group.attribs).some(name => !/^(?:id|class|aria-labelledby)$/.test(name)) ||
+        (label !== undefined && (!label || targets.get(label) !== el)) ||
+        group.childNodes.some(node => node !== el && (node.type === "text" ?
+          node.data.trim() : node.type !== "tag" || !$(node).is("label,input")))) continue;
+    const labels = $(group).find("label").toArray();
+    if (labels.length !== $(group).find("input").length ||
+        $(group).find("label :not(input),[title],[alt],[placeholder],[aria-description],[aria-describedby],[aria-details],[aria-labelledby]").length) continue;
+    const contact = /^(?:(?:(?:first|last|full) )?name|surname|e-?mail(?: address)?|(?:mobile|phone|telephone)(?: number)?)$/i;
+    if (labels.length && labels.every(label => {
+      const input = controlFor(label);
+      if (!input || !$(input).is("input:is([type=email],[type=tel],[type=text],:not([type])):enabled") ||
+          !$.contains(group, input) || $(input).closest("[hidden]").length) return false;
+      const names = [$(label).text().trim(), label.attribs["aria-label"], input.attribs["aria-label"]].filter(Boolean);
+      return names.length && names.every(name => contact.test(name));
+    })) contactGroups.set(group, el);
+  }
+  const accountLinks: Element[] = [];
+  if (advertNotices([], [], {
+    *visible(selector, captioned, inline, accountUpload) {
+      // The enclosing header precedes its link in document order.
+      const accountLandmarks = new Set<Element>();
+      if (!generatedCaption) for (const el of $(accountUpload.selector).toArray()) {
+        if (!("attribs" in el) || !el.attribs.href?.trim() || el.childNodes.length !== 1 ||
+            el.parent?.type !== "tag" || $(el).closest("[hidden]").length) continue;
+        const nav = el.parent;
+        const link = URL.parse(el.attribs.href, base);
+        if (!link || !accountUpload.matches(link, page.origin, Object.keys(el.attribs), $(el).text(), $(nav).text()) ||
+            adjacentText(nav) || adjacentText(nav, true)) continue;
+        const header = $(nav).closest("header[aria-label]").get(0);
+        if (header && header.type !== "tag") continue;
+        if (!header || (header === nav.parent && $(header).children().length === 1 &&
+            [header, nav].every(node => Object.keys(node.attribs).every(name => /^(?:id|class|role|aria-label)$/.test(name))) &&
+            !adjacentText(header) && !adjacentText(header, true))) {
+          accountLinks.push(el);
+          accountLandmarks.add(nav);
+          if (header) accountLandmarks.add(header);
+        }
+      }
+      for (const el of $(selector).toArray()) {
+        if (!("attribs" in el) || contactGroups.has(el) || $(el).closest("[hidden],input[type=hidden]").length) continue;
+        const link = el.name === "a" && el.attribs.href ? URL.parse(el.attribs.href, base) : null;
+        const alternate = !!link && (link.protocol === "mailto:" ||
+          (/^https?:$/.test(link.protocol) && link.hostname !== board && !link.hostname.endsWith("." + board)));
+        const subject = alternate || $(el).is(captioned) ? el : $(el).children("legend").get(0);
+        const joined = $(el).is(inline);
+        const label = joined ? $(el).closest("label").get(0) : null;
+        yield {
+          localName: el.name,
+          accountLandmark: accountLandmarks.has(el),
+          documentField: documentField(label && "attribs" in label ? label : el),
+          alternate,
+          before: alternate ? adjacentText(el) : "",
+          context: $(el).is(css) ? [htmlToText($(el).html()).slice(-160), ""] :
+            joined ? [adjacentText(el), adjacentText(el, true)] : null,
+          caption: subject ? caption(subject) : null,
+          getAttribute: (name: string) => el.attribs[name],
+        };
+      }
+    },
+    reference(id) {
+      return caption(targets.get(id), true);
+    },
+  })) return { ...job, descriptionTruncated: true };
+
+  // Keep the original caption for named help above and retain its object
+  // for any other instruction outside the verified advert.
+  for (const link of accountLinks) $(link).text("CV");
+  for (const el of contactGroups.values()) $(el).text("Your contact details");
+
+  // A visible label can activate a hidden file input. Resolve its
+  // target before pruning the hidden content from the readable text.
+  const controls = $("button,[role=menuitem],label[for],label:has(input,textarea,select)").toArray()
+    .filter(el => !$(el).closest(css + ",[hidden]").length)
+    .map(el => ({ el, field: documentField(el) }));
+  $(css + ",[hidden]").remove();
+  $("img[alt]").each((_, el) => { $(el).replaceWith($("<span>").text(el.attribs.alt)); });
+  const labels: AdvertLabel[] = controls.map(({ el, field }) => {
+    const buttons = $(el).is("button,[role=menuitem]");
+    return { text: $(el).html() || "", field, before: adjacentText(el, false, buttons), after: adjacentText(el, true, buttons) };
+  });
+  for (const { el } of controls) $(el).remove();
+  $("textarea,select").remove();
+  // Keep block boundaries without breaking words split by inline emphasis.
+  $("dt,dd,[style]").filter((_, el) => /^(?:dt|dd)$/.test(el.name) ||
+    /(?:^|;)\s*display\s*:\s*(?:block|flex|grid|list-item)\b/i.test(el.attribs.style)).before("\n").after("\n");
   const outside = $.html();
   for (const separator of ["", " "] as const) {
-    if (advertNotices(htmlToText(outside, separator).split("\n"), labels.map(text => htmlToText(text, separator)))) {
+    if (advertNotices(htmlToText(outside, separator).split("\n"),
+        labels.map(label => ({ ...label, text: htmlToText(label.text, separator) })))) {
       return { ...job, descriptionTruncated: true };
     }
   }
@@ -288,14 +458,26 @@ function checkAdvertPage(job: NormalisedJob, html: string) {
 }
 
 export async function importFromUrl(url: string): Promise<NormalisedJob> {
-  const parsed = new URL(url.trim());
+  const savedUrl = url.trim();
+  const parsed = new URL(savedUrl);
   const ats = await importFromAts(parsed).catch(() => null);
   if (ats) return ats;
   const { html, finalUrl } = await fetchPage(url);
+  // Redirects determine the board's markup and the base for relative
+  // links. Preserve the submitted URL without trusting a changed listing.
+  function inspect(job: NormalisedJob): NormalisedJob {
+    const original = directListing(savedUrl);
+    const board = advertBoard(savedUrl);
+    if ((original && original.listing !== directListing(finalUrl)?.listing) ||
+        (board && board !== advertBoard(finalUrl))) {
+      return { ...job, url: savedUrl, descriptionTruncated: true };
+    }
+    return { ...checkAdvertPage({ ...job, url: finalUrl }, html), url: savedUrl };
+  }
   const ld = parseJobPosting(html, finalUrl);
-  if (ld && ld.description.length > 200) return checkAdvertPage({ ...ld, url: url.trim() }, html);
+  if (ld && ld.description.length > 200) return inspect(ld);
   const text = pageText(html);
   if (text.length < 200) throw new Error("Couldn't read the advert from that page (it may need JavaScript or a login). Paste the advert text instead.");
-  const job = await extractJobFromText(text, url.trim());
-  return checkAdvertPage(ld ? { ...job, ...Object.fromEntries(Object.entries(ld).filter(([, v]) => v)), description: job.description } : job, html);
+  const job = await extractJobFromText(text, savedUrl);
+  return inspect(ld ? { ...job, ...Object.fromEntries(Object.entries(ld).filter(([, v]) => v)), description: job.description } : job);
 }

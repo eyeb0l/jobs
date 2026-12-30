@@ -2,7 +2,7 @@
 // Two buttons select destinations for one file input outside the page's main.
 // The app clears the input and replaces the file card after an async upload.
 export function signedInApplication(advert: string, company: string, questions = 0) {
-  return `<!doctype html><html lang="en"><body>
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body>
   <main>
     <article hidden><a href="${advert}">BI Analyst</a></article>
     <article><div>${company}</div><a href="${advert}">BI Analyst</a></article>

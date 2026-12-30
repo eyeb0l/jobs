@@ -1,10 +1,11 @@
-import type { Job } from "@/lib/jobs";
+import type { EditableJob } from "@/lib/jobs";
 import { dateInput } from "@/lib/text";
 import { Field, Input, Select, Textarea } from "./ui";
 
-export function JobFields({ job }: { job?: Partial<Job> }) {
+export function JobFields({ job }: { job?: EditableJob }) {
   return (
     <div className="grid gap-5 sm:grid-cols-2">
+      {job && <input type="hidden" name="advertRevision" value={job.advertRevision} />}
       <Field label="Job title" htmlFor="title" className="sm:col-span-2">
         <Input id="title" name="title" maxLength={300} required defaultValue={job?.title} />
       </Field>
@@ -37,7 +38,12 @@ export function JobFields({ job }: { job?: Partial<Job> }) {
       <Field label="Advert text" htmlFor="description" className="sm:col-span-2" hint="The fuller the description, the better the assessment and tailoring.">
         <Textarea id="description" name="description" maxLength={60000} rows={12} defaultValue={job?.description ?? ""} />
       </Field>
-      {job?.descriptionTruncated && (
+      {job?.descriptionUnverified ? (
+        <label className="flex items-start gap-2 text-sm sm:col-span-2">
+          <input className="mt-0.5 size-4 shrink-0" type="checkbox" name="verifyAdvert" />
+          I’ve checked the original page. The text above includes the full advert and all the application instructions.
+        </label>
+      ) : job?.descriptionTruncated && (
         <label className="flex items-start gap-2 text-sm sm:col-span-2">
           <input className="mt-0.5 size-4" type="checkbox" name="completeAdvert" />
           I’ve replaced the incomplete text with the full advert, including how to apply.
