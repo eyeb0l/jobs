@@ -480,13 +480,17 @@ export function updateJobDetails(id: string, j: Partial<NormalisedJob>, expected
     if (map.url !== undefined) map.url_identity = identityOf(map.url as string | null);
     if (map.apply_url !== undefined) map.apply_identity = identityOf(map.apply_url as string | null);
     const entries = Object.entries(map).filter(([, v]) => v !== undefined);
-    if (!entries.length) return;
-    run(
-      `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`,
+    if (!entries.length) return editRevision(current);
+    // A draft can advance only to its own write, even if another tab
+    // updates the row before the page is revalidated.
+    const saved = get<EditRow>(
+      `UPDATE jobs SET ${entries.map(([k]) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?
+       RETURNING ${editFields.join(", ")}`,
       ...(entries.map(([, v]) => v) as (string | number | null)[]),
       now(),
       id,
     );
+    return editRevision(saved!);
   });
 }
 

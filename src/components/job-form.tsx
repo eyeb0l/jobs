@@ -5,7 +5,6 @@ import { Field, Input, Select, Textarea } from "./ui";
 export function JobFields({ job }: { job?: EditableJob }) {
   return (
     <div className="grid gap-5 sm:grid-cols-2">
-      {job && <input type="hidden" name="advertRevision" value={job.advertRevision} />}
       <Field label="Job title" htmlFor="title" className="sm:col-span-2">
         <Input id="title" name="title" maxLength={300} required defaultValue={job?.title} />
       </Field>

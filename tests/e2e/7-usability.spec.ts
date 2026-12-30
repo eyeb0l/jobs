@@ -344,6 +344,41 @@ test("an older extension capture can be verified without altering a matching adv
   }
 });
 
+test("the job editor keeps new edits made during a successful save", async ({ page }) => {
+  await login(page);
+  const { id } = fixture("unchecked");
+  const release = Promise.withResolvers<void>();
+  try {
+    await page.goto(`/jobs/${id}`);
+    await page.getByText("Edit details", { exact: true }).click();
+    const salary = page.getByLabel("Salary", { exact: true });
+    const contract = page.getByLabel("Contract", { exact: true });
+    const save = page.getByRole("button", { name: "Save details" });
+    const confirm = page.getByLabel(/checked the original page/);
+    await confirm.check();
+    await salary.fill("£39,000");
+    await page.route(page.url(), async route => {
+      if (route.request().method() === "POST") await release.promise;
+      await route.continue();
+    }, { times: 1 });
+    await save.click();
+    await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+    await contract.fill("Permanent, four days");
+    release.resolve();
+    await expect(save).toBeEnabled();
+    await expect(confirm).toHaveCount(0);
+    await expect(contract).toHaveValue("Permanent, four days");
+    await save.click();
+    await expect(page.getByText(/Job details saved/)).toBeVisible();
+    await page.reload();
+    await expect(salary).toHaveValue("£39,000");
+    await expect(contract).toHaveValue("Permanent, four days");
+  } finally {
+    release.resolve();
+    fixture("clean");
+  }
+});
+
 test("a stale job editor cannot replace a corrected instruction with an unchecked salary edit", async ({ page }) => {
   await login(page);
   const { id } = fixture("unchecked");

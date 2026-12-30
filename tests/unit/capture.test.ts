@@ -203,8 +203,10 @@ test("a legacy board capture is saveable but cannot authorise writing or a form"
     run("UPDATE jobs SET match_basis = 'checked', cover_letter_requested = 1 WHERE id = ?", id);
     assert.equal(updateJobDetails(id, same, "wrong revision"), "stale");
     assert.equal(getJob(id)!.matchBasis, "checked");
-    updateJobDetails(id, same, revision);
+    const savedRevision = updateJobDetails(id, same, revision);
     const verified = getJob(id)!;
+    assert.equal(savedRevision, verified.advertRevision);
+    assert.equal(updateJobDetails(id, { description: text }, savedRevision), savedRevision);
     assert.equal(verified.descriptionTruncated, false);
     assert.equal(verified.descriptionUnverified, false);
     assert.notEqual(verified.advertRevision, revision);
