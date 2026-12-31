@@ -37,9 +37,9 @@ test("usability: filter out job titles, see how many are hidden and bring them b
     await page.goto("/jobs?q=Quillmark");
     await expect(job("Sales Manager")).toBeVisible();
     await page.goto("/profile?tab=preferences");
-    await save("manager\nApprentice");
+    await save("manager\nHead, Finance");
     await page.reload();
-    await expect(titles).toHaveValue("manager\nApprentice");
+    await expect(titles).toHaveValue("manager\nHead, Finance");
     for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto("/profile?tab=preferences");

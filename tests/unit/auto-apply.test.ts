@@ -730,7 +730,9 @@ test("strict full fit, fresh evidence and preference filters, never estimated or
   setTriage(id, "saved");
   saveProfile({ ...getProfile(), excludeKeywords: ["SQL"] });
   assert.match(why()!, /preferences/);
-  saveProfile({ ...getProfile(), excludeKeywords: [] });
+  saveProfile({ ...getProfile(), excludeKeywords: [], excludeTitles: [getJob(id)!.title] });
+  assert.match(why()!, /preferences/);
+  saveProfile({ ...getProfile(), excludeTitles: [] });
   updateJobDetails(id, { description: "Different vacancy with SQL" });
   assert.match(why()!, /Reassess/);
   await assessJob(id);

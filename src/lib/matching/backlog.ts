@@ -64,6 +64,7 @@ function requestSnapshot(jobs: Job[]) {
     // A job can pass its advertised deadline while the estimate is open.
     ids: jobs.map((j) => [j.id, j.prescore, advertRevision(j), deadlinePassed(j.closingDate)]),
     threshold: getConfig().ai.minPrescoreForAI,
+    excludeTitles: profile.excludeTitles,
     model: DECISIONS_MODEL,
     mock: isMockAI(),
   }));

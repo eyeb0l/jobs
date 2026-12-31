@@ -15,7 +15,7 @@ const { db, run } = await import("../../src/lib/db");
 const { semanticMatcher } = await import("../../src/lib/matching/semantic");
 const { belowSalary } = await import("../../src/lib/matching/salary");
 const { insertJob, listJobs, getJob, broadCandidates } = await import("../../src/lib/jobs");
-const { saveCv, saveProfile } = await import("../../src/lib/profile");
+const { getProfile, saveCv, saveProfile } = await import("../../src/lib/profile");
 const { getConfig, saveConfig, getMeta, setSecret } = await import("../../src/lib/settings");
 const { runFetch, lastRun, searchKeywords } = await import("../../src/lib/sources");
 const { cvTerms } = await import("../../src/lib/sources/cv-terms");
@@ -366,7 +366,16 @@ test("broad scheduled ingestion retains weak matches but assesses only promising
   run("UPDATE jobs SET screen_review_only=1 WHERE id=?", stale);
   const open = add(duty, "Different");
   assert.deepEqual(broadCandidates(1, "screen", true).map(j => j.id), [open]);
-  run("UPDATE jobs SET screen_score=90, screen_blocker=1 WHERE id=?", open);
+  // A title exclusion only drops fetched jobs you haven't reviewed.
+  saveProfile({ ...getProfile(), excludeTitles: ["market analyst"] });
+  for (const [source, triage, kept] of [["manual", "new", true], ["reed", "new", false], ["reed", "saved", true]] as const) {
+    run("UPDATE jobs SET source=?, triage=? WHERE id=?", source, triage, open);
+    for (const stage of ["screen", "assess"] as const) {
+      assert.equal(broadCandidates(9, stage, true).some(j => j.id === open), kept, `${source} ${triage} ${stage}`);
+    }
+  }
+  saveProfile({ ...getProfile(), excludeTitles: [] });
+  run("UPDATE jobs SET triage='new', screen_score=90, screen_blocker=1 WHERE id=?", open);
   assert.deepEqual(broadCandidates(1, "assess", true), []);
   saveCv(emptyCv());
   assert.deepEqual(broadCandidates(1, "assess", false), []);

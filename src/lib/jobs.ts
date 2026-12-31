@@ -12,7 +12,7 @@ import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
 import { discoveryMatcher } from "./matching/transfer";
-import { keywordExclusion, titleExclusion } from "./matching/heuristic";
+import { keywordExclusion, titleExcluded } from "./matching/heuristic";
 import { advertWords, deadlinePassed, ukDate, ukDayStart } from "./text";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
@@ -563,7 +563,7 @@ export function hiddenByTitle() {
     `SELECT id, title FROM jobs WHERE triage = 'new' AND source != 'manual' AND location_ok = 1
      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id)`,
   );
-  return JSON.stringify(rows.filter((row) => titleExclusion(row.title, profile)).map((row) => row.id));
+  return JSON.stringify(rows.filter((row) => titleExcluded(row.title, profile)).map((row) => row.id));
 }
 
 /** Bind pendingParams(). */
@@ -853,7 +853,7 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
   const rows = db().prepare(`${SELECT} WHERE ${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed'
     AND a.id IS NULL AND j.match_score IS NULL AND j.match_error IS NULL AND j.screen_review_only = 0
     ${stage === "screen" ? "AND j.screened_at IS NULL AND j.screen_error IS NULL" : ""}
-    ${onlyId ? "AND j.id = ?" : ""}`).iterate(...(onlyId ? [onlyId] : []));
+    AND ${NOT_HIDDEN} ${onlyId ? "AND j.id = ?" : ""}`).iterate(hiddenByTitle(), ...(onlyId ? [onlyId] : []));
   const ranked = [];
   for (const row of rows) {
     // Only ids and scores leave this scan. Resolve document rules when

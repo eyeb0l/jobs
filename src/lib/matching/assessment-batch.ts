@@ -44,7 +44,7 @@ function inputs() {
     const tokens = Math.ceil(((MATCH_SYSTEM.length + input.length + schemaSize) / 3 + 512) * 1.25);
     const usd = mock ? 0 : (tokens * model.inputPerM + ASSESSMENT_OUTPUT_TOKENS * model.outputPerM) / 1e6;
     const basis = sha256(JSON.stringify([job.id, advertRevision(job), job.triage, job.applicationStatus,
-      MATCH_SYSTEM, input, route, monthlyBudgetUsd, limit, mock, usd]));
+      MATCH_SYSTEM, input, profile.excludeTitles, route, monthlyBudgetUsd, limit, mock, usd]));
     return { basis, usd };
   }
   return { inspect, limit, mock, budget: monthlyBudgetUsd, model: model.label };
