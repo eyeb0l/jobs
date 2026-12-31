@@ -10,7 +10,7 @@ const { insertJob } = await import("../../../src/lib/jobs");
 const { setStatus } = await import("../../../src/lib/applications");
 const { createDocument } = await import("../../../src/lib/documents");
 const { masterCv } = await import("../../../src/lib/cv/master");
-const { getProfile, getCv } = await import("../../../src/lib/profile");
+const { getProfile, getCv, saveProfile } = await import("../../../src/lib/profile");
 const { ukDayStart } = await import("../../../src/lib/text");
 
 const source = "browsing-fixture";
@@ -47,6 +47,12 @@ async function seedJobs() {
     run("UPDATE applications SET next_action = 'Arrange a call', next_action_at = '2020-01-01' WHERE job_id = ?", app);
     add("Long title " + "A".repeat(140), 203);
   }
+  if (seed === "titles") {
+    add("Quillmark Sales Manager", 1);
+    add("Quillmark Data Analyst", 2);
+    run("UPDATE jobs SET triage = 'saved' WHERE id = ?", add("Quillmark Office Manager", 3));
+  }
+  if (seed === "clean") saveProfile({ ...getProfile(), excludeTitles: [] });
   if (seed === "deadlines" || seed === "comparison") {
     const today = new Date();
     function saved(title: string, day: number | null, n: number) {

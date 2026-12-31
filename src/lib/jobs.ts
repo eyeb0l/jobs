@@ -12,7 +12,7 @@ import type { MatchResult, ScreenResult } from "./matching/schema";
 import type { CvMatch } from "./matching/cv";
 import { belowSalary } from "./matching/salary";
 import { discoveryMatcher } from "./matching/transfer";
-import { keywordExclusion } from "./matching/heuristic";
+import { keywordExclusion, titleExclusion } from "./matching/heuristic";
 import { advertWords, deadlinePassed, ukDate, ukDayStart } from "./text";
 import { getCv, getProfile } from "./profile";
 import { getConfig } from "./settings";
@@ -551,15 +551,33 @@ export interface JobFilter extends Partial<Omit<JobSearch, "sort" | "page" | "cv
 /** A missing deadline is not evidence that a vacancy has closed. Bind the start of the UK day. */
 export const NO_PAST_DEADLINE = "(julianday(j.closing_date) IS NULL OR julianday(j.closing_date) >= julianday(?))";
 
+/** Bind hiddenByTitle(). */
+export const NOT_HIDDEN = "j.id NOT IN (SELECT value FROM json_each(?))";
+
+/** Fetched jobs awaiting review whose titles are excluded now, as a JSON array of IDs. Changing the
+ * list applies to stored jobs too. Jobs you added, saved, dismissed or tracked are never hidden. */
+export function hiddenByTitle() {
+  const profile = getProfile();
+  if (!profile.excludeTitles.length) return "[]";
+  const rows = all<{ id: string; title: string }>(
+    `SELECT id, title FROM jobs WHERE triage = 'new' AND source != 'manual' AND location_ok = 1
+     AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = jobs.id)`,
+  );
+  return JSON.stringify(rows.filter((row) => titleExclusion(row.title, profile)).map((row) => row.id));
+}
+
+/** Bind pendingParams(). */
 const PENDING_VACANCY = `${HAS_VACANCY} AND j.location_ok = 1 AND j.triage != 'dismissed'
-  AND j.match_score IS NULL AND ${NO_PAST_DEADLINE}`;
+  AND j.match_score IS NULL AND ${NO_PAST_DEADLINE} AND ${NOT_HIDDEN}`;
 const PENDING_ASSESSMENT = `${PENDING_VACANCY} AND j.match_error IS NULL`;
 const PENDING_SCREEN = `${PENDING_VACANCY} AND j.screened_at IS NULL AND j.screen_error IS NULL AND j.screen_review_only = 0`;
+
+const pendingParams = () => [ukDayStart(), hiddenByTitle()];
 
 /** Recheck on dispatch, including when a batch crosses midnight or another tab edits a vacancy. */
 export function stillPending(id: string, stage: "screen" | "assess", automatic = false) {
   const condition = stage === "screen" ? PENDING_SCREEN : PENDING_ASSESSMENT;
-  return !!get(`SELECT 1 FROM jobs j WHERE j.id = ? AND ${condition}${automatic ? " AND j.screen_review_only = 0" : ""}`, id, ukDayStart());
+  return !!get(`SELECT 1 FROM jobs j WHERE j.id = ? AND ${condition}${automatic ? " AND j.screen_review_only = 0" : ""}`, id, ...pendingParams());
 }
 
 function filteredJobs(f: JobFilter, locationIds = idsByLocation) {
@@ -569,7 +587,10 @@ function filteredJobs(f: JobFilter, locationIds = idsByLocation) {
     where.push("j.triage = ?");
     params.push(f.view);
   }
-  if (f.view === "new") where.push("a.id IS NULL");
+  if (f.view === "new") {
+    where.push("a.id IS NULL", NOT_HIDDEN);
+    params.push(hiddenByTitle());
+  }
   if (f.closing === "unknown") {
     where.push("julianday(j.closing_date) IS NULL");
   } else if (f.closing) {
@@ -717,18 +738,20 @@ export function listJobs(f: JobFilter = {}, evidence?: AdaptiveEvidence): Ranked
   return jobsById(ranked.map((job) => job.id)).map((job) => ({ ...job, rankShift: shifts.get(job.id) }));
 }
 
-export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "unscored", number> {
+export function jobCounts(): Record<"new" | "saved" | "dismissed" | "all" | "unscored" | "hidden", number> {
+  const hidden = hiddenByTitle();
   const r = get<Record<string, number>>(
     `SELECT
-      SUM(CASE WHEN j.triage = 'new' AND a.id IS NULL THEN 1 ELSE 0 END) AS new,
+      SUM(CASE WHEN j.triage = 'new' AND a.id IS NULL AND ${NOT_HIDDEN} THEN 1 ELSE 0 END) AS new,
       SUM(CASE WHEN j.triage = 'saved' THEN 1 ELSE 0 END) AS saved,
       SUM(CASE WHEN j.triage = 'dismissed' THEN 1 ELSE 0 END) AS dismissed,
       COUNT(*) AS "all",
       SUM(CASE WHEN ${PENDING_ASSESSMENT} THEN 1 ELSE 0 END) AS unscored
      FROM jobs j LEFT JOIN applications a ON a.job_id = j.id WHERE j.location_ok = 1`,
-    ukDayStart(),
+    hidden, ukDayStart(), hidden,
   );
-  return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0 };
+  return { new: r?.new ?? 0, saved: r?.saved ?? 0, dismissed: r?.dismissed ?? 0, all: r?.all ?? 0, unscored: r?.unscored ?? 0,
+    hidden: (JSON.parse(hidden) as string[]).length };
 }
 
 export function setTriage(id: string, triage: Triage) {
@@ -803,14 +826,14 @@ export const SCREEN_BLOCKER_CUTOFF = 0.8;
 export function unscoredCandidates(minPrescore: number, limit: number, minScreen: number | null = null, automatic = false): Job[] {
   const base = `${SELECT} WHERE ${PENDING_ASSESSMENT}${automatic ? " AND j.screen_review_only = 0" : ""}`;
   if (minScreen === null) {
-    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, ukDayStart(), minPrescore, limit).map(jobReader());
+    return all<JobRow>(`${base} AND COALESCE(j.prescore, 0) >= ? ORDER BY j.prescore DESC, j.created_at DESC LIMIT ?`, ...pendingParams(), minPrescore, limit).map(jobReader());
   }
   return all<JobRow>(
     `${base} AND CASE WHEN j.screen_score IS NOT NULL
          THEN j.screen_score >= ? AND COALESCE(j.screen_blocker, 0) < ?
          ELSE COALESCE(j.prescore, 0) >= ? END
        ORDER BY (j.screen_score IS NULL), COALESCE(j.screen_score, j.prescore) DESC, j.created_at DESC LIMIT ?`,
-    ukDayStart(),
+    ...pendingParams(),
     minScreen,
     SCREEN_BLOCKER_CUTOFF,
     minPrescore,
@@ -851,7 +874,7 @@ export function broadCandidates(limit: number, stage: "screen" | "assess", scree
 /** Jobs that haven't been screened or assessed yet, newest first. Failed screens aren't retried automatically. */
 export function unscreenedCandidates(limit: number): Job[] {
   return all<JobRow>(
-    `${SELECT} WHERE ${PENDING_SCREEN} ORDER BY j.created_at DESC LIMIT ?`, ukDayStart(), limit,
+    `${SELECT} WHERE ${PENDING_SCREEN} ORDER BY j.created_at DESC LIMIT ?`, ...pendingParams(), limit,
   ).map(jobReader());
 }
 

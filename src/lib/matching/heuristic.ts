@@ -1,4 +1,4 @@
-import { tokens } from "../text";
+import { normaliseSpace, tokens } from "../text";
 import type { Cv, NormalisedJob, Profile } from "../types";
 
 const TITLE_NOISE = new Set(["senior", "junior", "lead", "principal", "staff", "head", "mid", "level", "i", "ii", "iii", "iv", "graduate", "trainee", "associate", "remote", "hybrid", "uk", "ni", "belfast", "x", "f", "m"]);
@@ -14,16 +14,24 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   return inter / Math.min(a.size, b.size) * (inter / Math.max(a.size, b.size)) ** 0.25;
 }
 
-export function keywordExclusion(job: Pick<NormalisedJob, "title" | "description">, profile: Profile) {
-  const haystack = `${job.title}\n${job.description}`.toLowerCase();
+/** The first term found as whole words, ignoring case. */
+function firstMention(text: string, terms: string[]) {
+  const haystack = text.toLowerCase();
+  return terms.map((t) => t.trim()).find((t) =>
+    t && new RegExp(`(^|[^a-z0-9])${t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(haystack));
+}
 
-  for (const kw of profile.excludeKeywords) {
-    const k = kw.trim().toLowerCase();
-    if (k && new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(haystack)) {
-      return `Contains excluded keyword “${kw.trim()}”`;
-    }
-  }
-  return null;
+export function titleExclusion(title: string, profile: Pick<Profile, "excludeTitles">) {
+  const term = firstMention(normaliseSpace(title), profile.excludeTitles.map(normaliseSpace));
+  return term ? `Job title contains “${term}”` : null;
+}
+
+/** The user's own exclusions: by title alone, then by anything the advert mentions. */
+export function keywordExclusion(job: Pick<NormalisedJob, "title" | "description">, profile: Profile) {
+  const title = titleExclusion(job.title, profile);
+  if (title) return title;
+  const term = firstMention(`${job.title}\n${job.description}`, profile.excludeKeywords);
+  return term ? `Contains excluded keyword “${term}”` : null;
 }
 
 export interface Prescore {

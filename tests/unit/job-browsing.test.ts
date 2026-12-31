@@ -216,6 +216,44 @@ test("expired adverts stay out of AI queues and counts even after a deadline cha
   assert.equal(jobCounts().unscored, 1);
 });
 
+test("excluding a title hides stored jobs from review and AI queues, but not jobs you chose", async () => {
+  const { stillPending, unscoredCandidates, unscreenedCandidates } = await import("../../src/lib/jobs");
+  const { getProfile, saveProfile } = await import("../../src/lib/profile");
+  const { skippedJobs } = await import("../../src/lib/matching/backlog");
+  let n = 0;
+  const fetched = (title: string, triage: "new" | "saved" = "new") =>
+    insertJob({ ...vacancy, source: "reed", externalId: String(++n), title }, { ...meta, prescore: 5, triage });
+  const hidden = fetched("Sales Manager");
+  const analyst = fetched("Analyst");
+  const saved = fetched("Account manager", "saved");
+  const added = insertJob({ ...vacancy, title: "Office manager" }, meta);
+  const tracked = fetched("Shift manager");
+  setStatus(tracked, "applied");
+  run("UPDATE jobs SET triage = 'new' WHERE id = ?", tracked);
+  const view = (v: "new" | "saved" | "all") => new Set(listJobs({ view: v }).map(j => j.id));
+  try {
+    assert.equal(jobCounts().new, 3);
+    assert.equal(jobCounts().hidden, 0);
+    saveProfile({ ...getProfile(), excludeTitles: ["manager"] });
+    assert.deepEqual(view("new"), new Set([analyst, added]));
+    assert.deepEqual(view("saved"), new Set([saved]));
+    assert.ok(view("all").has(hidden));
+    const { new: review, all, hidden: count, unscored } = jobCounts();
+    assert.deepEqual([review, all, count, unscored], [2, 5, 1, 4]);
+    assert.equal(countJobs({ view: "new", q: "manager", closing: "current" }), 1);
+    for (const batch of [unscoredCandidates(0, 9), unscoredCandidates(0, 9, 50, true), unscreenedCandidates(9)]) {
+      assert.deepEqual(new Set(batch.map(j => j.id)), new Set([analyst, saved, added, tracked]));
+    }
+    assert.equal(stillPending(hidden, "assess", true), false);
+    assert.equal(stillPending(added, "assess"), true);
+    assert.deepEqual(skippedJobs({ limit: 9, q: "", includeClosed: true }).map(j => j.id), [analyst]);
+    saveProfile({ ...getProfile(), excludeTitles: [] });
+    assert.ok(view("new").has(hidden));
+  } finally {
+    saveProfile({ ...getProfile(), excludeTitles: [] });
+  }
+});
+
 test("named searches are encrypted, local and explicit about sort, and cannot overwrite another tab", async () => {
   const { saveSearch, savedSearches, removeSearch, savedHref, savedFilters, SEARCH_LIMIT } = await import("../../src/lib/saved-searches");
   const { getConfig, getMeta } = await import("../../src/lib/settings");

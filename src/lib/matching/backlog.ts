@@ -4,7 +4,7 @@ import { DECISIONS_MODEL } from "../ai/models";
 import { newId, sha256 } from "../crypto";
 import { all, get, now, run, tx } from "../db";
 import { isMockAI } from "../env";
-import { advertRevision, getJob, NO_PAST_DEADLINE, type Job } from "../jobs";
+import { advertRevision, getJob, hiddenByTitle, NO_PAST_DEADLINE, NOT_HIDDEN, type Job } from "../jobs";
 import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
 import { fetchRunning } from "../sources";
@@ -44,11 +44,11 @@ export function skippedJobs(options: BacklogOptions): Job[] {
       AND j.screen_score IS NULL AND j.screened_at IS NULL
       AND j.prescore IS NOT NULL AND j.prescore < ?
       AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.job_id = j.id)
-      AND (? = 1 OR ${NO_PAST_DEADLINE})
+      AND (? = 1 OR ${NO_PAST_DEADLINE}) AND ${NOT_HIDDEN}
       AND (j.title LIKE ? ESCAPE '!' OR j.company LIKE ? ESCAPE '!' OR j.location LIKE ? ESCAPE '!')
       ORDER BY j.created_at DESC, j.id LIMIT ?`,
     getConfig().ai.minPrescoreForAI,
-    options.includeClosed ? 1 : 0, ukDayStart(),
+    options.includeClosed ? 1 : 0, ukDayStart(), hiddenByTitle(),
     ...Array<string>(3).fill(`%${options.q.trim().slice(0, 200).replace(/[!%_]/g, "!$&")}%`),
     options.limit,
   );

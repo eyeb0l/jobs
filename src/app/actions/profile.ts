@@ -67,6 +67,7 @@ export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<
       relocationSupport: text(fd, "relocationSupport") as Profile["relocationSupport"],
       relocationTimeline: text(fd, "relocationTimeline").slice(0, 200),
       contractTypes: fd.getAll("contractTypes").map(String) as Profile["contractTypes"],
+      excludeTitles: lines(fd.get("excludeTitles")),
       excludeKeywords: lines(fd.get("excludeKeywords")),
       goals: text(fd, "goals"),
       writingNotes: text(fd, "writingNotes"),

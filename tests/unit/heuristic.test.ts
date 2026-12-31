@@ -32,6 +32,17 @@ test("exclude keywords are the user's choice", () => {
   assert.ok(r.excluded);
 });
 
+test("excluded titles match whole words in the title only", () => {
+  const titles = { ...profile, excludeTitles: ["Sales  Executive", "manager", "C++"] };
+  const excluded = (title: string, description = "") => prescore(job(title, description), titles, cv).excluded;
+  assert.equal(excluded("Senior sales\u00a0executive (Belfast)"), "Job title contains “Sales Executive”");
+  assert.ok(excluded("Data Manager/Analyst"));
+  assert.ok(excluded("C++ Developer"));
+  assert.equal(excluded("Data Analyst", "Reports to the manager and supports a sales executive."), null);
+  assert.equal(excluded("Data Management Analyst"), null);
+  assert.equal(excluded("Executive Sales Analyst"), null);
+});
+
 test("cover letter detection", () => {
   assert.ok(advertDocuments("Please send your CV and a covering letter to…").requested);
   assert.ok(advertDocuments("Applicants must submit a supporting statement.").requested);
