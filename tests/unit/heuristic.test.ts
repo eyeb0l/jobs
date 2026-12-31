@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { advertDocuments } from "../../src/lib/matching/documents";
-import { prescore } from "../../src/lib/matching/heuristic";
+import { prescore, titleExcluded } from "../../src/lib/matching/heuristic";
 import { CvSchema, emptyProfile, type NormalisedJob } from "../../src/lib/types";
 
 const cv = CvSchema.parse({ skills: ["SQL", "Power BI", "Excel", "Python"].map((name, i) => ({ id: `s${i}`, name, category: "" })) });
@@ -30,6 +30,21 @@ test("title and skills drive relevance", () => {
 test("exclude keywords are the user's choice", () => {
   const r = prescore(job("Data Analyst", "Commission only role."), { ...profile, excludeKeywords: ["commission only"] }, cv);
   assert.ok(r.excluded);
+});
+
+test("excluded titles match whole words in the title only", () => {
+  const titles = { ...profile, excludeTitles: ["Sales  Executive", "manager", "C++", "Head, Finance", "Tier"] };
+  const excluded = (title: string) => titleExcluded(title, titles);
+  assert.ok(excluded("Senior sales\u00a0executive (Belfast)"));
+  assert.ok(excluded("Data Manager/Analyst"));
+  assert.ok(excluded("C++ Developer"));
+  assert.ok(excluded("Head, Finance and Payroll"));
+  assert.ok(excluded("Support analyst (tier 2)"));
+  assert.ok(!excluded("Finance Assistant"));
+  assert.ok(!excluded("Tierärztin"));
+  assert.equal(prescore(job("Data Manager", "SQL"), titles, cv).excluded, null, "the fit estimate is unaffected");
+  assert.ok(!excluded("Data Management Analyst"));
+  assert.ok(!excluded("Executive Sales Analyst"));
 });
 
 test("cover letter detection", () => {

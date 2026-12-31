@@ -29,6 +29,7 @@ function reset() {
   run("DELETE FROM skipped_screen_batches");
   run("DELETE FROM jobs");
   run("DELETE FROM ai_usage");
+  saveProfile({ ...getProfile(), excludeTitles: [] });
   process.env.JOBS_AI_PROVIDER = "mock";
   saveConfig((c) => { c.ai.minPrescoreForAI = 20; c.ai.monthlyBudgetUsd = 20; });
 }
@@ -115,6 +116,7 @@ test("stale, expired and altered candidate data cannot authorise paid work", asy
     (id: string) => run("UPDATE jobs SET description = 'Changed requirements' WHERE id = ?", id),
     () => saveConfig((c) => { c.ai.minPrescoreForAI = 30; }),
     () => saveCv({ ...emptyCv(), summary: "A changed CV" }),
+    () => saveProfile({ ...getProfile(), excludeTitles: ["analyst"] }),
     (id: string) => run("DELETE FROM jobs WHERE id = ?", id),
   ]) {
     reset(); const id = add(); const quote = quoteBacklog(options); mutate(id);

@@ -5,7 +5,7 @@ import { expect, login, signIn, shot, test } from "./helpers";
 
 test.skip(!!process.env.E2E_BASE_URL, "Requires the Playwright-managed isolated database.");
 
-function fixture(command: "pages" | "editor" | "deadlines" | "comparison" | "calls" | "clean" | "unchecked") {
+function fixture(command: "pages" | "editor" | "deadlines" | "comparison" | "calls" | "clean" | "unchecked" | "titles") {
   const output = execFileSync(process.execPath, ["--conditions=react-server", "--import", "tsx", "tests/e2e/fixtures/browsing.ts", command], {
     env: { ...process.env, JOBS_DATA_DIR: `.data/e2e-${process.env.E2E_PORT || 3247}`, JOBS_AI_PROVIDER: "mock", JOBS_KEY_FILE: "" },
   });
@@ -22,6 +22,51 @@ async function receivesTap(target: Locator) {
     return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
   })).toBe(true);
 }
+
+test("usability: filter out job titles, see how many are hidden and bring them back", async ({ page }, info) => {
+  fixture("titles");
+  try {
+    await login(page);
+    const job = (title: string) => page.getByRole("link", { name: `Quillmark ${title}`, exact: true });
+    const titles = page.getByLabel("Job titles to filter out");
+    const save = async (value: string) => {
+      await titles.fill(value);
+      await page.getByRole("button", { name: "Save preferences" }).click();
+      await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+    };
+    await page.goto("/jobs?q=Quillmark");
+    await expect(job("Sales Manager")).toBeVisible();
+    await page.goto("/profile?tab=preferences");
+    await save("manager\nHead, Finance");
+    await page.reload();
+    await expect(titles).toHaveValue("manager\nHead, Finance");
+    for (const [width, height] of [[1440, 1000], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/profile?tab=preferences");
+      await titles.scrollIntoViewIfNeeded();
+      await fits(page);
+      await page.screenshot({ path: info.outputPath(`titles-profile-${width}.png`) });
+      await page.goto("/jobs?q=Quillmark");
+      await expect(job("Data Analyst")).toBeVisible();
+      await expect(job("Sales Manager")).toHaveCount(0);
+      await fits(page);
+      await page.screenshot({ path: info.outputPath(`titles-jobs-${width}.png`) });
+    }
+    await page.goto("/jobs?view=saved&q=Quillmark");
+    await expect(job("Office Manager")).toBeVisible();
+    await page.goto("/jobs?view=all&q=Quillmark");
+    await expect(job("Sales Manager")).toBeVisible();
+    await page.goto("/jobs");
+    await page.getByRole("link", { name: /^\d+ hidden by job title$/ }).click();
+    await expect(titles).toBeInViewport();
+    await save("");
+    await page.goto("/jobs?q=Quillmark");
+    await expect(job("Sales Manager")).toBeVisible();
+    await expect(page.getByRole("link", { name: /hidden by job title/ })).toHaveCount(0);
+  } finally {
+    fixture("clean");
+  }
+});
 
 test("usability: page past 200, keep context, undo and safely delete a job on a phone", async ({ page }, info) => {
   fixture("pages");

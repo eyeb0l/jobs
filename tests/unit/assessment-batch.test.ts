@@ -68,6 +68,7 @@ test("unconfirmed changes to evidence, status or pricing prevent the entire batc
     (id: string) => setTriage(id, "dismissed"),
     (id: string) => setStatus(id, "applied"),
     () => saveProfile({ ...emptyProfile(), goals: "Work on parks" }),
+    () => saveProfile({ ...emptyProfile(), excludeTitles: ["coordinator"] }),
     () => saveCv({ ...emptyCv(), summary: "New experience" }),
     () => saveConfig(c => { c.ai.routes.job_match.effort = "high"; }),
     () => saveConfig(c => { c.ai.monthlyBudgetUsd = 6; }),

@@ -67,6 +67,8 @@ export const ProfileSchema = z.object({
   relocationTimeline: str,
   contractTypes: z.array(z.enum(["permanent", "contract", "temporary", "part_time"])).default(["permanent"]),
   seniority: str,
+  /** Words or phrases that rule a job out by its title alone. */
+  excludeTitles: list,
   excludeKeywords: list,
   /** Career goals / what they're looking for, in their own words. Used for matching and motivation only. */
   goals: str,

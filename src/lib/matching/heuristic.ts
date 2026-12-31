@@ -1,4 +1,4 @@
-import { tokens } from "../text";
+import { normaliseSpace, tokens } from "../text";
 import type { Cv, NormalisedJob, Profile } from "../types";
 
 const TITLE_NOISE = new Set(["senior", "junior", "lead", "principal", "staff", "head", "mid", "level", "i", "ii", "iii", "iv", "graduate", "trainee", "associate", "remote", "hybrid", "uk", "ni", "belfast", "x", "f", "m"]);
@@ -12,6 +12,13 @@ function jaccard(a: Set<string>, b: Set<string>): number {
   let inter = 0;
   for (const t of a) if (b.has(t)) inter++;
   return inter / Math.min(a.size, b.size) * (inter / Math.max(a.size, b.size)) ** 0.25;
+}
+
+/** Whole words in the title, in any script. Kept apart from `prescore`, so a job you add yourself still gets its real estimate. */
+export function titleExcluded(title: string, profile: Pick<Profile, "excludeTitles">) {
+  const text = normaliseSpace(title);
+  return profile.excludeTitles.map(normaliseSpace).some((t) =>
+    t && new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${RegExp.escape(t)}(?![\\p{L}\\p{M}\\p{N}])`, "iu").test(text));
 }
 
 export function keywordExclusion(job: Pick<NormalisedJob, "title" | "description">, profile: Profile) {

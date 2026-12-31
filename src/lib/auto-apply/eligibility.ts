@@ -10,7 +10,7 @@ import { assessLocation, relocationSupportIn } from "../location";
 import { clauses } from "../matching/advert-layout";
 import { visaNotice } from "../matching/advert-processing";
 import { matchBasis } from "../matching/assess";
-import { prescore } from "../matching/heuristic";
+import { prescore, titleExcluded } from "../matching/heuristic";
 import { getCv, getProfile } from "../profile";
 import { getConfig } from "../settings";
 import { dateInput, ukDate, validDateInput } from "../text";
@@ -64,7 +64,8 @@ function exclusion(job: Job, { profile, cv, search }: Inputs, listing: string) {
     return "Check visa sponsorship. The advert may rule it out.";
   }
   const place = assessLocation(job, profile, search);
-  if (!job.locationOk || job.match.locationFit === "poor" || !place.ok || prescore(job, profile, cv).excluded) return "Outside your preferences.";
+  if (!job.locationOk || job.match.locationFit === "poor" || !place.ok ||
+      titleExcluded(job.title, profile) || prescore(job, profile, cv).excluded) return "Outside your preferences.";
   if (profile.relocationSupport === "required" && place.relocation !== "none" && relocationSupportIn(job.description) === "refused") return "Refuses the relocation help you need.";
   if (matchBasis(job, profile, cv) !== job.matchBasis) return "Reassess against the current advert and profile.";
   if (get("SELECT 1 FROM documents WHERE job_id = ? AND status = 'final'", job.id)) return "You already approved a document for this job.";

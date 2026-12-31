@@ -67,6 +67,8 @@ export async function saveProfileAction(_: ActionResult, fd: FormData): Promise<
       relocationSupport: text(fd, "relocationSupport") as Profile["relocationSupport"],
       relocationTimeline: text(fd, "relocationTimeline").slice(0, 200),
       contractTypes: fd.getAll("contractTypes").map(String) as Profile["contractTypes"],
+      // Titles such as “Manager, Finance” contain commas.
+      excludeTitles: text(fd, "excludeTitles").split("\n").map((s) => s.trim()).filter(Boolean),
       excludeKeywords: lines(fd.get("excludeKeywords")),
       goals: text(fd, "goals"),
       writingNotes: text(fd, "writingNotes"),

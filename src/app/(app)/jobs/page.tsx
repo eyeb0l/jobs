@@ -176,6 +176,11 @@ export default async function JobsPage({ searchParams }: { searchParams: Promise
           </p>
           {filtered && total > 0 && <Link href={clear} className="flex min-h-10 items-center gap-1 text-accent hover:underline"><X size={14} /> Clear filters</Link>}
         </div>
+        {view === "new" && counts.hidden > 0 && (
+          <Link href="/profile?tab=preferences#excludeTitles" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
+            {counts.hidden.toLocaleString("en-GB")} hidden by job title
+          </Link>
+        )}
         <Link href="/jobs/bulk" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">Bulk packs</Link>
         <Link href="/jobs/skipped" aria-label="Review skipped vacancies" className="inline-flex min-h-10 items-center font-medium text-accent hover:underline">
           <span className="sm:hidden">Skipped vacancies</span><span className="hidden sm:inline">Review skipped vacancies</span>

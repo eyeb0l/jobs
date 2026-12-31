@@ -8,7 +8,7 @@ import { assessmentBatch, assessMany } from "../matching/assess";
 import { belowSalary } from "../matching/salary";
 import { dateInput, ukDate } from "../text";
 import { discoveryMatcher } from "../matching/transfer";
-import { keywordExclusion, prescore } from "../matching/heuristic";
+import { keywordExclusion, prescore, titleExcluded } from "../matching/heuristic";
 import { screenMany } from "../matching/screen";
 import { getCv, getProfile } from "../profile";
 import { getConfig, getMeta, getSecret, setMeta } from "../settings";
@@ -267,6 +267,10 @@ async function doFetch(): Promise<RunSummary> {
       const loc = assessLocation(job, profile, { includeROI: search.includeROI });
       if (!loc.ok || (broad && job.remote === "remote" && !search.includeRemote)) {
         sum.outOfArea++;
+        continue;
+      }
+      if (titleExcluded(job.title, profile)) {
+        sum.excluded++;
         continue;
       }
       const p = matcher

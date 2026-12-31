@@ -115,6 +115,16 @@ test("manual and scheduled discovery share filters, date handling and competitio
   assert.equal(lastRun()?.trigger, "schedule");
 });
 
+test("a fetch skips excluded job titles but keeps adverts that only mention them", async () => {
+  saveProfile({ ...emptyProfile(), targetTitles: ["Officer"], excludeTitles: ["payroll officer", "research"] });
+  saveConfig((c) => { c.sources.nics.enabled = c.sources.hscni.enabled = true; });
+  const run = await runFetch("manual");
+  assert.equal(run.added, 1, JSON.stringify(run.sources));
+  assert.equal(run.sources.reduce((n, s) => n + s.excluded, 0), 1);
+  assert.match(findByUrl(nicsUrl)!.description, /Policy research/);
+  assert.equal(findByUrl("https://jobs.hscni.net/Job/42/payroll-officer"), null);
+});
+
 test("site errors are isolated and the public boards use local profile relevance", async () => {
   saveProfile({ ...emptyProfile(), targetTitles: ["Policy Officer"] });
   saveConfig((c) => { c.sources.nics.enabled = c.sources.hscni.enabled = true; });

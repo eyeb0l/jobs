@@ -152,7 +152,10 @@ export default async function ProfilePage({ searchParams }: { searchParams: Prom
               ))}
             </div>
           </fieldset>
-          <Field label="Exclude jobs mentioning" htmlFor="excludeKeywords" hint="Comma-separated. These are the only automatic exclusions besides location; employer requirements never rule a job out.">
+          <Field label="Job titles to filter out" htmlFor="excludeTitles" hint="One per line. Matches whole words anywhere in the title, so “manager” also hides “Sales Manager”. Jobs you’ve saved stay put.">
+            <Textarea id="excludeTitles" name="excludeTitles" rows={3} defaultValue={profile.excludeTitles.join("\n")} placeholder={"Sales Executive\nApprentice"} />
+          </Field>
+          <Field label="Exclude jobs mentioning" htmlFor="excludeKeywords" hint="Comma-separated. Checks the whole advert, not just the title. Employer requirements never rule a job out.">
             <Input id="excludeKeywords" name="excludeKeywords" defaultValue={profile.excludeKeywords.join(", ")} placeholder="e.g. commission only, night shifts" />
           </Field>
           <RelocationFields profile={profile} />
