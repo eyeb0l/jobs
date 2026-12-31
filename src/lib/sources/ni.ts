@@ -8,7 +8,9 @@ import { inferRemote, USER_AGENT } from "./http";
 const JOB_APPLY = "https://www.jobapplyni.com";
 const NICS = "https://irecruit-ext.hrconnect.nigov.net";
 const HSC = "https://jobs.hscni.net";
-const DETAIL_LIMIT = 12;
+// JobApplyNI has returned HTTP 403 after 12 requests, including search pages.
+const JOB_APPLY_REQUEST_LIMIT = 12;
+const NICS_DETAIL_LIMIT = 12;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // These are public HTML listings. Never follow redirects, application links or
@@ -113,12 +115,12 @@ function jobApplyDetail($: CheerioAPI, id: string, url: string): NormalisedJob {
 
 // Give deferred detail requests priority over new arrivals and previously
 // rejected adverts. Only visit IDs that are still on the current pages.
-async function fetchDetails(queueKey: string, pending: Set<string>, deadline: AbortSignal, visit: (id: string) => Promise<void>) {
+async function fetchDetails(queueKey: string, pending: Set<string>, deadline: AbortSignal, limit: number, visit: (id: string) => Promise<void>) {
   const deferred = (getMeta(queueKey) ?? "").split(",").filter((id) => pending.has(id));
   const queue = [...new Set([...deferred, ...pending])];
   let attempts = 0;
   for (const id of queue) {
-    if (attempts >= DETAIL_LIMIT || deadline.aborted) break;
+    if (attempts >= limit || deadline.aborted) break;
     attempts++;
     await visit(id);
   }
@@ -156,7 +158,7 @@ export async function fetchJobApplyNI(keywords: string[], known: (id: string, ur
         const more = $(".paginationBar .page-link").toArray().some(a => normaliseSpace($(a).text()) === "Next");
         nextPage = more ? current + 1 : 1;
         const unread = pages.flat().filter(id => id && !known(id, jobApplyUrl(id), references.get(id)));
-        if (!more || unread.length >= DETAIL_LIMIT) break;
+        if (!more || unread.length >= JOB_APPLY_REQUEST_LIMIT - pages.length) break;
         current++;
       }
     } catch (err) {
@@ -179,7 +181,7 @@ export async function fetchJobApplyNI(keywords: string[], known: (id: string, ur
   const jobs: NormalisedJob[] = [];
   const pending = new Set([...ids].filter((id) => !known(id, jobApplyUrl(id), references.get(id))));
   const duplicates = ids.size - pending.size;
-  const deferred = await fetchDetails(queueKey, pending, deadline, async (id) => {
+  const deferred = await fetchDetails(queueKey, pending, deadline, JOB_APPLY_REQUEST_LIMIT - pages.length, async (id) => {
     const url = jobApplyUrl(id);
     try {
       jobs.push(jobApplyDetail(await page(url, deadline), id, url));
@@ -236,7 +238,7 @@ export async function fetchNics(known: (id: string) => boolean): Promise<Normali
   }
   const open = stillOpen(jobs);
   const pending = new Map(open.filter((job) => !known(job.externalId!)).map((job) => [job.externalId!, job]));
-  await fetchDetails("nics_deferred", new Set(pending.keys()), deadline, async (id) => {
+  await fetchDetails("nics_deferred", new Set(pending.keys()), deadline, NICS_DETAIL_LIMIT, async (id) => {
     const job = pending.get(id)!;
     try {
       const detail = await page(job.url!, deadline);

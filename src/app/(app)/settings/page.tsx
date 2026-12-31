@@ -233,7 +233,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
 
                 <Section id="ni" title="Northern Ireland" description={`No API keys needed. These sources cover the whole region, regardless of your search radius.${beyondNI ? " For your relocation places outside Northern Ireland, use the UK job boards and company career boards below." : ""}`} className="border-t border-line">
                   <div className="grid gap-4">
-                    <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Checks each search term or works through all sectors when collecting all vacancies. Opens up to 12 new adverts per fetch." defaultChecked={c.sources.jobapplyni.enabled} />
+                    <Toggle name="jobapplyni" label={SOURCE_LABELS.jobapplyni} hint="Checks each search term or works through all sectors when collecting all vacancies. Each fetch reads up to 12 pages, including search results and adverts." defaultChecked={c.sources.jobapplyni.enabled} />
                     <Toggle name="nics" label={SOURCE_LABELS.nics} hint="Matches vacancies locally. Open the advert for the candidate information booklet." defaultChecked={c.sources.nics.enabled} />
                     <Toggle name="hscni" label={SOURCE_LABELS.hscni} hint="Matches Health and Social Care vacancy summaries locally. Open the advert for the full job description." defaultChecked={c.sources.hscni.enabled} />
                   </div>

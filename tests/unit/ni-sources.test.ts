@@ -156,8 +156,8 @@ test("bound detail requests, reject mismatched and expired adverts and keep part
   };
   const batch = await fetchJobApplyNI(["first", "second"], () => false);
   assert.deepEqual(ids.slice(0, 4), [1, 11, 2, 12]);
-  assert.equal(ids.length, 12);
-  assert.equal(batch.jobs.length, 10);
+  assert.equal(ids.length, 10);
+  assert.equal(batch.jobs.length, 8);
   assert.ok(batch.warning);
   globalThis.fetch = async () => new Response('<h1 class="mb-3">0 jobs in Any Sector</h1>');
   assert.equal((await fetchJobApplyNI(["none"], () => false)).jobs.length, 0);
@@ -179,11 +179,11 @@ test("JobApplyNI advances past rejected results without exceeding the detail lim
     requests.push(id);
     return new Response(detail(id, "Example", id === 7 ? "Belfast" : "Republic of Ireland"));
   };
-  assert.equal((await runFetch("manual")).sources[0].outOfArea, 12);
-  assert.equal(requests.length, 12);
+  assert.equal((await runFetch("manual")).sources[0].outOfArea, 10);
+  assert.equal(requests.length, 10);
   requests.length = 0;
   assert.equal((await runFetch("schedule")).added, 1);
-  assert.ok(requests.length <= 12);
+  assert.ok(requests.length <= 10);
   assert.ok(findByUrl("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=7"));
 });
 
@@ -233,7 +233,7 @@ test("changing the first unvisited JobApplyNI result does not restart the queue"
     const url = new URL(String(input));
     if (url.pathname === "/") {
       return new Response(search(url.searchParams.get("keyword") === "first"
-        ? [1, 2, 3, 4, 5, 6, replacement, 8, 9, 10]
+        ? [1, 2, 3, 4, 5, replacement, 7, 8, 9, 10]
         : [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]));
     }
     requests++;
@@ -241,11 +241,11 @@ test("changing the first unvisited JobApplyNI result does not restart the queue"
     return new Response(detail(id, "Example", id === 8 ? "Belfast" : "Republic of Ireland"));
   };
   assert.equal((await runFetch("manual")).added, 0);
-  assert.equal(requests, 12);
+  assert.equal(requests, 10);
   replacement++;
   requests = 0;
   assert.equal((await runFetch("schedule")).added, 1);
-  assert.ok(requests <= 12);
+  assert.ok(requests <= 10);
   assert.ok(findByUrl("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=8"));
 });
 
@@ -289,7 +289,7 @@ test("a failed JobApplyNI keyword page cannot reset progress on the complete res
     return new Response(detail(id, "Example", id === 18 ? "Belfast" : "Republic of Ireland"));
   };
   assert.equal((await runFetch("manual")).added, 0);
-  assert.equal(requests, 12);
+  assert.equal(requests, 10);
   partial = true;
   requests = 0;
   assert.ok((await runFetch("schedule")).sources[0].warning);
@@ -297,7 +297,7 @@ test("a failed JobApplyNI keyword page cannot reset progress on the complete res
   partial = false;
   requests = 0;
   assert.equal((await runFetch("schedule")).added, 1);
-  assert.ok(requests <= 12);
+  assert.ok(requests <= 10);
   assert.ok(findByUrl("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=18"));
 });
 
@@ -323,7 +323,7 @@ test("an empty or shorter keyword page cannot starve other JobApplyNI results", 
   for (; round < 3; round++) {
     requests = 0;
     await runFetch("schedule");
-    assert.ok(requests <= 12);
+    assert.equal(requests, 7);
   }
   assert.ok(findByUrl("https://www.jobapplyni.com/Vacancy/VacancyDetail?Id=24"));
 });
@@ -369,8 +369,37 @@ test("NICS advances past rejected summaries to find a skills-only match in later
   assert.ok(!requests.includes(target));
 });
 
+test("scheduled JobApplyNI searches share the request budget with adverts", async () => {
+  saveConfig(c => {
+    c.search.cvDiscovery = c.search.broadDiscovery = true;
+    c.sources.jobapplyni.enabled = true;
+  });
+  const requests: string[] = [];
+  globalThis.fetch = async input => {
+    const url = new URL(String(input));
+    const page = Number(url.searchParams.get("CurrentPage"));
+    const id = Number(url.searchParams.get("Id"));
+    requests.push(page ? `page ${page}` : `advert ${id}`);
+    if (requests.length > 12) return new Response(null, { status: 403 });
+    if (!page) return new Response(detail(id));
+    return new Response(search(Array.from({ length: 10 }, (_, i) => (page - 1) * 10 + i + 1)) +
+      (page < 3 ? '<div class="paginationBar"><a class="page-link">Next</a></div>' : ""));
+  };
+
+  const [first] = (await runFetch("schedule")).sources;
+  assert.equal(first.warning, undefined);
+  assert.equal(first.added, 10);
+  assert.equal(requests.length, 12);
+  requests.length = 0;
+  const [second] = (await runFetch("schedule")).sources;
+  assert.equal(second.warning, undefined);
+  assert.equal(second.added, 10);
+  assert.deepEqual(requests.slice(0, 3), ["page 2", "page 3", "advert 11"]);
+  assert.equal(requests.length, 12);
+});
+
 test("all-sector JobApplyNI advances past the first page and resumes deferred details", async () => {
-  const seen = new Set<string>();
+  const seen = new Set(Array.from({ length: 11 }, (_, i) => String(i + 1)));
   const requests: number[] = [];
   globalThis.fetch = async input => {
     const url = new URL(String(input));
@@ -379,16 +408,18 @@ test("all-sector JobApplyNI advances past the first page and resumes deferred de
       const page = Number(url.searchParams.get("CurrentPage"));
       requests.push(page);
       return new Response(search(Array.from({ length: 10 }, (_, i) => (page - 1) * 10 + i + 1)) +
-        (page < 2 ? '<div class="paginationBar"><a class="page-link">Next</a></div>' : ""));
+        (page < 3 ? '<div class="paginationBar"><a class="page-link">Next</a></div>' : ""));
     }
     const id = url.searchParams.get("Id")!;
     seen.add(id);
     return new Response(detail(Number(id)));
   };
-  assert.equal((await fetchJobApplyNI([], id => seen.has(id), true)).jobs.length, 12);
-  assert.equal((await fetchJobApplyNI([], id => seen.has(id), true)).jobs.length, 8);
-  assert.equal(seen.size, 20);
-  assert.deepEqual(requests, [1, 2, 2]);
+  const first = await fetchJobApplyNI([], id => seen.has(id), true);
+  assert.equal(first.duplicates, 11);
+  assert.equal(first.jobs.length, 9);
+  assert.equal((await fetchJobApplyNI([], id => seen.has(id), true)).jobs.length, 10);
+  assert.equal(seen.size, 30);
+  assert.deepEqual(requests, [1, 2, 3, 3]);
 });
 
 test("all-sector searches progress when filtered adverts fill the detail allowance", async () => {

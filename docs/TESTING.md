@@ -261,7 +261,7 @@ E2E_BUILT=1 E2E_PORT=3387 E2E_ARTIFACT_DIR=artifacts/preparation-focused pnpm te
 
 ### Northern Ireland vacancy sources
 
-Run the isolated parser and fetch tests, then check opt-in, persistence, source filters and layout in Chromium. Use free ports and the managed mock server.
+Run the isolated parser and fetch tests, then check opt-in, persistence, source filters and layout in Chromium. The JobApplyNI fixture refuses a thirteenth request with HTTP 403. Check that scheduled fetches count searches and adverts together and resume deferred adverts on the next run. Use free ports and the managed mock server.
 
 ```sh
 node --conditions=react-server --import tsx --test tests/unit/ni-sources.test.ts
